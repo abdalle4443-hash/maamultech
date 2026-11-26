@@ -1,0 +1,3166 @@
+import { createServerFn } from "@tanstack/react-start";
+import { deleteCookie, getCookie, getRequestIP, setCookie } from "@tanstack/react-start/server";
+import {
+  createHash as nodeCreateHash,
+  randomBytes,
+  scrypt as scryptCallback,
+  timingSafeEqual,
+} from "node:crypto";
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { promisify } from "node:util";
+import { Pool, type PoolClient } from "pg";
+
+import {
+  ERR_AWAITING_APPROVAL,
+  ERR_FORBIDDEN_PREFIX,
+  ERR_NO_SESSION,
+  ERR_SESSION_EXPIRED,
+} from "./errors";
+import { assertWritable, canReadWorkspace, WRITABLE_KEYS } from "./permissions";
+import { LIST_KEYS, VALUE_KEYS } from "./sync";
+import { validateState } from "./state-validation";
+import { createEmptyState } from "./seed";
+import { projectStudentWorkspace } from "./role-projections";
+import {
+  assertStaffLimit,
+  assertStudentLimit,
+  assertSubscriptionAllowsProvisioning as assertProvisioningStatus,
+} from "./subscription-rules";
+import {
+  BACKUPS_KEPT,
+  buildBackupFile,
+  backupFileName,
+  parseBackupFile,
+  validateBackupAppState,
+  type BackupRow,
+} from "./backup";
+import { invoiceTotals, isTeacherEmployee } from "./school";
+import {
+  planAbsenceSms,
+  planExamSms,
+  planInvoiceReminders,
+  planInvoiceSms,
+  resolveTextbeeApiKey,
+  sendViaTextbee,
+  smsQuotaRetryAt,
+  smsQuotaStatus,
+  SMS_MAX_ATTEMPTS,
+  SMS_RETRY_DELAY_MINUTES,
+  SMS_SEND_GAP_MS,
+  SMS_STALE_SENDING_MINUTES,
+  SMS_WORKER_BATCH_SIZE,
+  SMS_WORKER_INTERVAL_MS,
+  toE164,
+  withSmsDefaults,
+  type SmsCandidate,
+  type SmsQuota,
+} from "./sms";
+import type { AppState } from "./types";
+import { OcrError, ocrConfigured, readResultSheet } from "./ocr/providers.server";
+import type { ExtractedResultRow } from "./ocr/parse";
+
+const scrypt = promisify(scryptCallback);
+const COOKIE_NAME = "saafi_session";
+/** Phase 7: super admin "entering" a school (item 9) — the school id the
+ *  platform admin is currently viewing. Only honoured for super_admin. */
+const ADMIN_SCHOOL_COOKIE = "saafi_admin_school";
+const SESSION_DAYS = 30;
+const BACKUP_EVERY_MS = 60 * 60 * 1000;
+/** Phase 14: BACKUPS_KEPT lives in ./backup (single source). */
+let pool: Pool | undefined;
+
+/**
+ * DATABASE_SSL: "true" (default) verifies the server certificate (set DATABASE_CA
+ * if your provider uses its own certificate authority); "no-verify" encrypts but
+ * does not verify (weaker, only for providers that need it); "false" disables TLS
+ * (trusted local database only).
+ */
+function sslOption(): false | { rejectUnauthorized: boolean; ca?: string } {
+  const mode = (process.env["DATABASE_SSL"] ?? "true").trim().toLowerCase();
+  if (mode === "false" || mode === "disable" || mode === "off") return false;
+  if (mode === "no-verify") return { rejectUnauthorized: false };
+  const ca = process.env["DATABASE_CA"]?.replace(/\\n/g, "\n");
+  return ca ? { rejectUnauthorized: true, ca } : { rejectUnauthorized: true };
+}
+
+function db() {
+  const connectionString = process.env["DATABASE_URL"];
+  if (!connectionString)
+    throw new Error("DATABASE_URL is missing. Add your PostgreSQL connection string to .env.");
+  pool ??= new Pool({ connectionString, ssl: sslOption(), max: 10, idleTimeoutMillis: 30_000 });
+  // Phase 13: the automatic-SMS worker runs in this server process.
+  // It is lazy (first database use) and guarded against tests and HMR.
+  ensureSmsWorkerStarted();
+  return pool;
+}
+
+/** Runs `fn` in a transaction whose row-level-security context is one school. */
+async function withSchool<T>(schoolId: string, fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  const client = await db().connect();
+  try {
+    await client.query("begin");
+    await client.query("select set_config('app.school_id', $1, true)", [schoolId]);
+    const result = await fn(client);
+    await client.query("commit");
+    return result;
+  } catch (error) {
+    await client.query("rollback").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function assertSubscriptionAllowsProvisioning(client: PoolClient, schoolId: string) {
+  const result = await client.query(
+    "select status, ends_at from school_subscriptions where school_id=$1",
+    [schoolId],
+  );
+  const subscription = result.rows[0] as { status: string; ends_at: Date | null } | undefined;
+  if (!subscription) return;
+  assertProvisioningStatus(subscription.status, subscription.ends_at);
+}
+
+async function passwordHash(password: string) {
+  const salt = randomBytes(16).toString("hex");
+  const derived = (await scrypt(password, salt, 64)) as Buffer;
+  return `${salt}:${derived.toString("hex")}`;
+}
+
+async function passwordMatches(password: string, stored: string) {
+  const [salt, hash] = stored.split(":");
+  if (!salt || !hash) return false;
+  const actual = (await scrypt(password, salt, 64)) as Buffer;
+  const expected = Buffer.from(hash, "hex");
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
+
+let dummyHash: Promise<string> | undefined;
+/** Verifying against a throwaway hash makes "unknown email" take as long as "wrong password". */
+async function burnPasswordTime(password: string) {
+  dummyHash ??= passwordHash(randomBytes(8).toString("hex"));
+  await passwordMatches(password, await dummyHash);
+}
+
+function createHash(value: string) {
+  return nodeCreateHash("sha256").update(value).digest("hex");
+}
+
+/** Phase 7 (item 14a): username for a new account — the email local-part,
+ *  cleaned to safe characters. */
+function usernameFromEmail(email: string): string {
+  return (email.split("@")[0] ?? "").toLowerCase().replace(/[^a-z0-9._-]/g, "") || "user";
+}
+
+/** First free username: base, base-2, base-3… (usernames are unique). */
+async function findFreeUsername(base: string): Promise<string> {
+  let candidate = base;
+  let n = 2;
+  for (;;) {
+    const r = await db().query("select 1 from app_users where lower(username) = $1", [candidate]);
+    if (!r.rowCount) return candidate;
+    candidate = `${base}-${n++}`;
+  }
+}
+
+/* ------------------------------ file uploads ------------------------------ */
+/** Phase 7 (item 6): real files live on the server disk (UPLOADS_DIR, default
+ *  ./uploads). Local disk is fine on localhost; a hosted deploy needs object
+ *  storage (Cloudinary/S3) instead — see the Phase 7 report. */
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+function uploadsDir(): string {
+  return process.env["UPLOADS_DIR"] || path.join(process.cwd(), "uploads");
+}
+function storedFileName(originalName: string): string {
+  const ext = path.extname(originalName).slice(0, 10).replace(/[^a-zA-Z0-9.]/g, "");
+  return `${randomBytes(16).toString("hex")}${ext}`;
+}
+function hashToken(token: string) {
+  // SHA-256 is used only to store opaque random session tokens, not passwords.
+  return createHash(token);
+}
+
+async function issueAuthToken(userId: string, purpose: "verify_email" | "reset_password") {
+  const token = randomBytes(32).toString("hex");
+  await db().query(
+    "update auth_tokens set used_at = now() where user_id = $1 and purpose = $2 and used_at is null",
+    [userId, purpose],
+  );
+  await db().query(
+    "insert into auth_tokens (user_id, purpose, token_hash, expires_at) values ($1, $2, $3, now() + $4::interval)",
+    [userId, purpose, hashToken(token), purpose === "verify_email" ? "24 hours" : "1 hour"],
+  );
+  return token;
+}
+
+async function sendEmail(to: string, subject: string, html: string) {
+  const apiKey = process.env["RESEND_API_KEY"];
+  if (!apiKey) return { sent: false, reason: "Email is not configured yet." };
+  const from = process.env["EMAIL_FROM"] ?? "MaamulTech School Hub <onboarding@resend.dev>";
+  try {
+    const response = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ from, to: [to], subject, html }),
+    });
+    if (!response.ok) {
+      const detail = await response.text().catch(() => "");
+      console.error("Resend email delivery failed:", response.status, detail.slice(0, 500));
+      return {
+        sent: false,
+        reason: "Email delivery failed. Check your Resend sender configuration.",
+      };
+    }
+    return { sent: true };
+  } catch (error) {
+    console.error("Resend request failed:", error);
+    return {
+      sent: false,
+      reason: "Email service could not be reached. Check the server connection.",
+    };
+  }
+}
+
+function appUrl(path: string) {
+  const base = (process.env["APP_URL"] ?? "http://localhost:5173").replace(/\/$/, "");
+  return `${base}${path}`;
+}
+
+function emailButton(url: string, label: string) {
+  return `<p><a href="${url}" style="display:inline-block;padding:12px 18px;background:#2563eb;color:#fff;text-decoration:none;border-radius:8px">${label}</a></p><p>If the button does not work, copy this link:</p><p>${url}</p>`;
+}
+
+/* ------------------------------ rate limiting ------------------------------ */
+
+function clientIp(): string {
+  try {
+    return getRequestIP({ xForwardedFor: true }) ?? "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+async function attemptsIn(kind: string, key: string, minutes: number): Promise<number> {
+  const r = await db().query(
+    `select count(*)::int as n from auth_attempts
+      where kind = $1 and key = $2 and created_at > now() - make_interval(mins => $3)`,
+    [kind, key, minutes],
+  );
+  return (r.rows[0] as { n: number }).n;
+}
+async function recordAttempt(kind: string, key: string) {
+  await db().query("insert into auth_attempts (kind, key) values ($1, $2)", [kind, key]);
+}
+function tooManyError(minutes: number) {
+  return new Error(`Too many attempts. Please wait ${minutes} minutes and try again.`);
+}
+
+/* --------------------------------- sessions -------------------------------- */
+
+interface SessionUser {
+  id: string;
+  email: string;
+  full_name: string;
+  platform_role: string;
+  school_id: string | null;
+  role: string | null;
+  school_name: string | null;
+}
+
+/** The signed-in person, with their active school if they have one. */
+async function sessionUser(): Promise<SessionUser & { token_hash: string }> {
+  const token = getCookie(COOKIE_NAME);
+  if (!token) throw new Error(ERR_NO_SESSION);
+  const tokenHash = hashToken(token);
+  const result = await db().query(
+    `select u.id, u.email, u.full_name, u.platform_role, sm.school_id, sm.role, sc.name as school_name
+       from app_sessions s
+       join app_users u on u.id = s.user_id
+       left join lateral (
+         select m.school_id, m.role from school_memberships m
+           join schools c on c.id = m.school_id
+          where m.user_id = u.id and m.status = 'active' and c.status = 'active'
+            and not coalesce(c.is_locked, false)
+          order by m.is_primary desc, m.created_at asc limit 1
+       ) sm on true
+       left join schools sc on sc.id = sm.school_id
+      where s.token_hash = $1 and s.expires_at > now()`,
+    [tokenHash],
+  );
+  if (!result.rowCount) throw new Error(ERR_SESSION_EXPIRED);
+  const user = { ...(result.rows[0] as SessionUser), token_hash: tokenHash };
+  // Phase 7 (item 9): a super admin who "entered" a school works inside that
+  // school (as school_admin) until they exit. Locked schools stay enterable
+  // for the platform admin — the lock blocks the school's own users, not us.
+  if (user.platform_role === "super_admin") {
+    const overrideId = getCookie(ADMIN_SCHOOL_COOKIE);
+    if (overrideId) {
+      const school = await db().query("select id, name from schools where id = $1", [overrideId]);
+      const found = school.rows[0] as { id: string; name: string } | undefined;
+      if (found) {
+        return { ...user, school_id: found.id, role: "school_admin", school_name: found.name };
+      }
+    }
+  }
+  return user;
+}
+
+/** A signed-in person who belongs to an approved school. */
+async function currentUser() {
+  const user = await sessionUser();
+  if (!user.school_id || !user.role) throw new Error(ERR_AWAITING_APPROVAL);
+  return { ...user, school_id: user.school_id, role: user.role };
+}
+
+const READABLE_KEYS: Record<string, readonly string[]> = {
+  school_admin: [...LIST_KEYS, ...VALUE_KEYS, "counters"],
+  teacher: [
+    "classes",
+    "subjects",
+    "students",
+    "attendance",
+    "exams",
+    "examDeadlines",
+    "attendanceSettings",
+    "timetable",
+    "messages",
+    "school",
+    "academicYear",
+    "counters",
+    "employees",
+    "staffAttendance",
+    "assignments",
+    "assignmentSubmissions",
+    "smsProvider",
+    "textbeeDeviceId",
+  ],
+  cashier: [
+    "classes",
+    "students",
+    "serviceCategories",
+    "services",
+    "invoices",
+    "payments",
+    "bankAccounts",
+    "bankTxns",
+    "chartAccounts",
+    "journalEntries",
+    "depreciationRecords",
+    "closingPeriods",
+    "extraPayments",
+    "supplierPayments",
+    "payrollRecords",
+    "suppliers",
+    "purchaseOrders",
+    "stockItems",
+    "assets",
+    "documents",
+    "messages",
+    "school",
+    "academicYear",
+    "counters",
+    "smsProvider",
+    "textbeeDeviceId",
+  ],
+};
+
+function projectWorkspaceForRole(
+  state: AppState,
+  role: string,
+  linkedStudentIds: string[] = [],
+  linkedClassIds: string[] = [],
+  /** Phase 8: the signed-in user's email — links a teacher account to its
+   *  employee record so the teacher sees their own attendance/assignments. */
+  userEmail = "",
+): AppState {
+  if (role === "school_admin") return state;
+  if (role === "student") return projectStudentWorkspace(state, linkedStudentIds);
+  if (role === "teacher") {
+    const classIds = new Set(linkedClassIds);
+    const students = (state.students ?? []).filter((student) => classIds.has(student.classId));
+    const studentIds = new Set(students.map((student) => student.id));
+    const classes = (state.classes ?? []).filter((item) => classIds.has(item.id));
+    const attendance = (state.attendance ?? []).flatMap((record) => {
+      if (!classIds.has(record.classId)) return [];
+      const entries = Object.fromEntries(
+        Object.entries(record.entries ?? {}).filter(([id]) => studentIds.has(id)),
+      );
+      return [{ ...record, entries }];
+    });
+    const exams = (state.exams ?? []).flatMap((exam) => {
+      if (!classIds.has(exam.classId)) return [];
+      const marks = Object.fromEntries(
+        Object.entries(exam.marks ?? {}).filter(([id]) => studentIds.has(id)),
+      );
+      return [{ ...exam, marks }];
+    });
+    // Phase 8: the teacher sees fellow teachers of their classes (for the
+    // Teachers roster) plus their own record, their own staff attendance,
+    // and assignments for their classes / created by them.
+    const ownEmployee = (state.employees ?? []).find(
+      (e) =>
+        isTeacherEmployee(e) &&
+        typeof e.email === "string" &&
+        userEmail &&
+        e.email.toLowerCase() === userEmail.toLowerCase(),
+    );
+    const ownEmployeeId = ownEmployee?.id ?? "";
+    const teachers = (state.employees ?? []).filter(
+      (e) =>
+        isTeacherEmployee(e) &&
+        (e.id === ownEmployeeId ||
+          (e.classIds ?? []).some((c) => classIds.has(c))),
+    );
+    const teacherIds = new Set(teachers.map((e) => e.id));
+    const teacherStaffAttendance = (state.staffAttendance ?? []).filter((r) =>
+      teacherIds.has(r.employeeId),
+    );
+    const teacherAssignments = (state.assignments ?? []).filter(
+      (a) => classIds.has(a.classId) || a.createdBy === ownEmployeeId,
+    );
+    const teacherAssignmentIds = new Set(teacherAssignments.map((a) => a.id));
+    const teacherSubmissions = (state.assignmentSubmissions ?? []).filter((s) =>
+      teacherAssignmentIds.has(s.assignmentId),
+    );
+    return {
+      ...createEmptyState(),
+      school: state.school,
+      academicYear: state.academicYear,
+      classes,
+      students,
+      attendance,
+      exams,
+      examDeadlines: (state.examDeadlines ?? []).filter((d) => classIds.has(d.classId)),
+      attendanceSettings: state.attendanceSettings,
+      timetable: (state.timetable ?? []).filter((e) => classIds.has(e.classId)),
+      subjects: state.subjects ?? [],
+      messages: state.messages ?? [],
+      counters: state.counters ?? {},
+      employees: teachers,
+      staffAttendance: teacherStaffAttendance,
+      assignments: teacherAssignments,
+      assignmentSubmissions: teacherSubmissions,
+    };
+  }
+  if (role === "parent") {
+    const ids = new Set(linkedStudentIds);
+    const students = (state.students ?? []).filter((student) => ids.has(student.id));
+    const linkedClasses = new Set(students.map((student) => student.classId));
+    const classes = (state.classes ?? []).filter((item) => linkedClasses.has(item.id));
+    const attendance = (state.attendance ?? []).flatMap((record) => {
+      const entries = Object.fromEntries(
+        Object.entries(record.entries ?? {}).filter(([id]) => ids.has(id)),
+      );
+      return Object.keys(entries).length ? [{ ...record, entries }] : [];
+    });
+    const exams = (state.exams ?? []).flatMap((exam) => {
+      const marks = Object.fromEntries(
+        Object.entries(exam.marks ?? {}).filter(([id]) => ids.has(id)),
+      );
+      return Object.keys(marks).length ? [{ ...exam, marks }] : [];
+    });
+    const subjectIds = new Set(exams.map((exam) => exam.subjectId));
+    const invoices = (state.invoices ?? []).filter((invoice) => ids.has(invoice.studentId));
+    const invoiceIds = new Set(invoices.map((invoice) => invoice.id));
+    const payments = (state.payments ?? []).filter((payment) => invoiceIds.has(payment.invoiceId));
+    // Phase 8: assignments due for the child's class, and the child's own
+    // submission marks (tick = submitted, cross = not submitted).
+    const parentAssignments = (state.assignments ?? []).filter((a) =>
+      linkedClasses.has(a.classId),
+    );
+    for (const a of parentAssignments) subjectIds.add(a.subjectId);
+    const parentSubmissions = (state.assignmentSubmissions ?? []).filter((s) =>
+      ids.has(s.studentId),
+    );
+    return {
+      ...createEmptyState(),
+      school: state.school,
+      academicYear: state.academicYear,
+      students,
+      classes,
+      subjects: (state.subjects ?? []).filter((subject) => subjectIds.has(subject.id)),
+      attendance,
+      exams,
+      invoices,
+      payments,
+      assignments: parentAssignments,
+      assignmentSubmissions: parentSubmissions,
+    };
+  }
+  const empty = createEmptyState();
+  const allowed = READABLE_KEYS[role] ?? [];
+  const projected = { ...state } as unknown as Record<string, unknown>;
+  for (const key of LIST_KEYS) if (!allowed.includes(key)) projected[key] = [];
+  for (const key of VALUE_KEYS)
+    if (!allowed.includes(key)) projected[key] = (empty as unknown as Record<string, unknown>)[key];
+  if (!allowed.includes("counters")) projected["counters"] = {};
+  return projected as unknown as AppState;
+}
+
+function preserveRestrictedWorkspace(
+  previous: AppState,
+  submitted: AppState,
+  role: string,
+  linkedClassIds: string[] = [],
+  /** Phase 8: the teacher's own employee id (matched by account email), so a
+   *  teacher can only change their own attendance, assignments and
+   *  submissions. Null = no employee record linked: those keys stay as-is. */
+  ownEmployeeId: string | null = null,
+): AppState {
+  if (role === "school_admin") return submitted;
+  const merged = { ...previous } as unknown as Record<string, unknown>;
+  const allowed = WRITABLE_KEYS[role as keyof typeof WRITABLE_KEYS] ?? [];
+  for (const key of allowed) {
+    if (
+      role === "teacher" &&
+      (key === "attendance" ||
+        key === "exams" ||
+        key === "staffAttendance" ||
+        key === "assignments" ||
+        key === "assignmentSubmissions")
+    )
+      continue;
+    merged[key] = (submitted as unknown as Record<string, unknown>)[key];
+  }
+  if (role === "teacher") {
+    const classIds = new Set(linkedClassIds);
+    const assignedStudentIds = new Set(
+      (previous.students ?? [])
+        .filter((student) => classIds.has(student.classId))
+        .map((student) => student.id),
+    );
+    const oldAttendance = (previous.attendance ?? []).filter(
+      (record) => !classIds.has(record.classId),
+    );
+    const newAttendance = (submitted.attendance ?? [])
+      .filter((record) => classIds.has(record.classId))
+      .map((record) => ({
+        ...record,
+        entries: Object.fromEntries(
+          Object.entries(record.entries ?? {}).filter(([studentId]) =>
+            assignedStudentIds.has(studentId),
+          ),
+        ),
+      }));
+    merged["attendance"] = [...oldAttendance, ...newAttendance];
+    const oldExams = (previous.exams ?? []).filter((exam) => !classIds.has(exam.classId));
+    const newExams = (submitted.exams ?? [])
+      .filter((exam) => classIds.has(exam.classId))
+      .map((exam) => ({
+        ...exam,
+        marks: Object.fromEntries(
+          Object.entries(exam.marks ?? {}).filter(([studentId]) =>
+            assignedStudentIds.has(studentId),
+          ),
+        ),
+      }));
+    merged["exams"] = [...oldExams, ...newExams];
+    // Phase 8: a teacher may only change their own staff-attendance rows,
+    // assignments they created, and submissions for their own assignments.
+    // Colleagues' rows and other teachers' assignments stay exactly as they
+    // were. With no linked employee record, nothing in these keys changes.
+    if (ownEmployeeId) {
+      const prevStaff = previous.staffAttendance ?? [];
+      const nextStaff = (submitted.staffAttendance ?? []).filter(
+        (r) => r.employeeId === ownEmployeeId,
+      );
+      merged["staffAttendance"] = [
+        ...prevStaff.filter((r) => r.employeeId !== ownEmployeeId),
+        ...nextStaff,
+      ];
+      const prevOwnAssignments = (previous.assignments ?? []).filter(
+        (a) => a.createdBy === ownEmployeeId,
+      );
+      const nextOwnAssignments = (submitted.assignments ?? []).filter(
+        (a) => a.createdBy === ownEmployeeId,
+      );
+      merged["assignments"] = [
+        ...(previous.assignments ?? []).filter((a) => a.createdBy !== ownEmployeeId),
+        ...nextOwnAssignments,
+      ];
+      const prevOwnIds = new Set(prevOwnAssignments.map((a) => a.id));
+      const nextOwnIds = new Set(nextOwnAssignments.map((a) => a.id));
+      merged["assignmentSubmissions"] = [
+        // Submissions for assignments this teacher never owned stay as-is;
+        // submissions for assignments they deleted go away with them.
+        ...(previous.assignmentSubmissions ?? []).filter((s) => !prevOwnIds.has(s.assignmentId)),
+        ...(submitted.assignmentSubmissions ?? []).filter((s) =>
+          nextOwnIds.has(s.assignmentId),
+        ),
+      ];
+    }
+  }
+  return merged as unknown as AppState;
+}
+
+async function requireSuperAdmin() {
+  const user = await sessionUser();
+  if (user.platform_role !== "super_admin")
+    throw new Error(`${ERR_FORBIDDEN_PREFIX} for platform administration.`);
+  return user;
+}
+
+/* ---------------------------------- auth ----------------------------------- */
+
+export const postgresSignUp = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: { email: string; password: string; fullName: string; schoolName: string }) => data,
+  )
+  .handler(async ({ data }) => {
+    const ip = clientIp();
+    if ((await attemptsIn("signup", ip, 60)) >= 5) throw tooManyError(60);
+    await recordAttempt("signup", ip);
+
+    const email = data.email.trim().toLowerCase();
+    const fullName = data.fullName.trim();
+    const schoolName = data.schoolName.trim();
+    if (!email || !email.includes("@") || email.length > 200)
+      throw new Error("Enter a valid email address.");
+    if (data.password.length < 8) throw new Error("Password must contain at least 8 characters.");
+    if (!fullName || !schoolName || fullName.length > 120 || schoolName.length > 160) {
+      throw new Error("Enter your name and school name.");
+    }
+    const password_hash = await passwordHash(data.password);
+    // Phase 7 (item 14a): the account's username comes from the email
+    // local-part. The user signs in with this username, never with email.
+    const username = await findFreeUsername(usernameFromEmail(email));
+    const client = await db().connect();
+    try {
+      await client.query("begin");
+      const inserted = await client.query(
+        // Email verification was removed (2026-11-22): Resend test mode never
+        // delivers the verification email, so it blocked every new school.
+        // New accounts are usable immediately.
+        "insert into app_users (email, username, full_name, password_hash, email_verified_at) values ($1, $2, $3, $4, now()) returning id",
+        [email, username, fullName, password_hash],
+      );
+      const userId = (inserted.rows[0] as { id: string }).id;
+      const slugBase =
+        schoolName
+          .toLowerCase()
+          .normalize("NFKD")
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "")
+          .slice(0, 42) || "school";
+      const slug = `${slugBase}-${randomBytes(3).toString("hex")}`;
+      // Auto-approve (2026-11-22, user decision): a newly registered
+      // school is active immediately — no manual approval is needed to
+      // sign in. The login pending-school check stays as a safety net
+      // for old pending records and locked schools, and the owner can
+      // still reject/lock a school later from /admin.
+      const school = await client.query(
+        "insert into schools (name, slug, email, status) values ($1, $2, $3, 'active') returning id",
+        [schoolName, slug, email],
+      );
+      const schoolId = (school.rows[0] as { id: string }).id;
+      await client.query(
+        "insert into school_memberships (school_id, user_id, role, status, is_primary) values ($1, $2, 'school_admin', 'active', true)",
+        [schoolId, userId],
+      );
+      // The application row is still recorded (default status 'pending'):
+      // /admin keeps listing new schools, and an admin can still reject
+      // one later — that only affects the record and the reject path,
+      // the school itself is already active.
+      await client.query(
+        "insert into school_applications (school_id, requested_by) values ($1, $2)",
+        [schoolId, userId],
+      );
+      await client.query(
+        "insert into school_subscriptions (school_id, plan, billing_cycle, status) values ($1, 'trial', 'free', 'trial')",
+        [schoolId],
+      );
+      await client.query("commit");
+    } catch (error) {
+      await client.query("rollback").catch(() => undefined);
+      if ((error as { code?: string }).code === "23505")
+        throw new Error("An account with this email already exists.");
+      throw error;
+    } finally {
+      client.release();
+    }
+    // No verification email is sent any more (see the insert above), and
+    // no approval wait either (auto-approve, 2026-11-22): a new account
+    // can sign in immediately after signup.
+    return {
+      needsApproval: false,
+      email,
+      username,
+    };
+  });
+
+export const postgresSignIn = createServerFn({ method: "POST" })
+  .inputValidator((data: { username?: string; email?: string; password: string }) => data)
+  .handler(async ({ data }) => {
+    // Phase 7 (item 14a): sign-in is username + password only. `email` is
+    // accepted only as a legacy alias for the same field while old clients
+    // are still cached — it is looked up as a username, never as an email.
+    const login = (data.username ?? data.email ?? "").trim().toLowerCase();
+    const ip = clientIp();
+    const loginKey = `username:${login}`;
+    const ipKey = `ip:${ip}`;
+    if (
+      (await attemptsIn("login", loginKey, 15)) >= 8 ||
+      (await attemptsIn("login", ipKey, 15)) >= 30
+    ) {
+      throw tooManyError(15);
+    }
+
+    const result = await db().query(
+      `select id, email, username, full_name, password_hash, platform_role from app_users where lower(username) = $1`,
+      [login],
+    );
+    const user = result.rows[0] as
+      | {
+          id: string;
+          email: string;
+          username: string;
+          full_name: string;
+          password_hash: string;
+          platform_role: string;
+        }
+      | undefined;
+    if (!user) await burnPasswordTime(data.password);
+    if (!user || !(await passwordMatches(data.password, user.password_hash))) {
+      await recordAttempt("login", loginKey);
+      await recordAttempt("login", ipKey);
+      throw new Error("Incorrect username or password.");
+    }
+    // Email verification was removed (2026-11-22): login is username +
+    // password only. The school-approval gate below still applies.
+
+    // Prefer a membership that is usable (active school + active membership).
+    const membership = await db().query(
+      `select sm.school_id, sm.role, sm.status as membership_status,
+              sc.name as school_name, sc.status as school_status,
+              coalesce(sc.is_locked, false) as school_locked
+         from school_memberships sm join schools sc on sc.id = sm.school_id
+        where sm.user_id = $1
+        order by (sm.status = 'active' and sc.status = 'active') desc, sm.is_primary desc, sm.created_at asc
+        limit 1`,
+      [user.id],
+    );
+    const member = membership.rows[0] as
+      | {
+          school_id: string;
+          role: string;
+          school_name: string;
+          school_status: string;
+          membership_status: string;
+          school_locked: boolean;
+        }
+      | undefined;
+    const usable =
+      !!member && member.school_status === "active" && member.membership_status === "active";
+    const isPlatformAdmin = user.platform_role === "super_admin";
+    // Phase 7 (item 14b): a locked school's users cannot sign in at all.
+    if (!!member && member.school_locked && !isPlatformAdmin) {
+      throw new Error(
+        "This school is locked by MaamulTech. Contact the administrator to unlock it.",
+      );
+    }
+    if (!usable && !isPlatformAdmin) {
+      throw new Error(
+        "Your school registration is pending approval. You can sign in after MaamulTech approves the school.",
+      );
+    }
+
+    const token = randomBytes(32).toString("hex");
+    const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000);
+    await db().query("delete from app_sessions where expires_at < now()");
+    await db().query("delete from auth_attempts where kind = 'login' and key = $1", [loginKey]);
+    await db().query(
+      "insert into app_sessions (user_id, token_hash, expires_at) values ($1, $2, $3)",
+      [user.id, hashToken(token), expiresAt],
+    );
+    setCookie(COOKIE_NAME, token, {
+      httpOnly: true,
+      secure: process.env["NODE_ENV"] === "production",
+      sameSite: "lax",
+      path: "/",
+      expires: expiresAt,
+    });
+    return {
+      user: {
+        id: user.id,
+        email: user.email,
+        user_metadata: {
+          full_name: user.full_name,
+          school_id: usable ? member.school_id : "",
+          school_name: usable ? member.school_name : "",
+          role: usable ? member.role : "",
+          platform_role: user.platform_role,
+        },
+      },
+    };
+  });
+
+export const postgresSignOut = createServerFn({ method: "POST" }).handler(async () => {
+  const token = getCookie(COOKIE_NAME);
+  if (token) await db().query("delete from app_sessions where token_hash = $1", [hashToken(token)]);
+  deleteCookie(COOKIE_NAME, { path: "/" });
+  return { success: true };
+});
+
+export const postgresChangePassword = createServerFn({ method: "POST" })
+  .inputValidator((data: { currentPassword: string; newPassword: string }) => data)
+  .handler(async ({ data }) => {
+    const user = await sessionUser();
+    if (data.newPassword.length < 8)
+      throw new Error("New password must contain at least 8 characters.");
+    const row = await db().query("select password_hash from app_users where id = $1", [user.id]);
+    const stored = (row.rows[0] as { password_hash: string } | undefined)?.password_hash ?? "";
+    if (!(await passwordMatches(data.currentPassword, stored)))
+      throw new Error("Your current password is not correct.");
+    await db().query("update app_users set password_hash = $1 where id = $2", [
+      await passwordHash(data.newPassword),
+      user.id,
+    ]);
+    // Sign out every other device.
+    await db().query("delete from app_sessions where user_id = $1 and token_hash <> $2", [
+      user.id,
+      user.token_hash,
+    ]);
+    return { success: true };
+  });
+
+/* -------------------------- email and invitations -------------------------- */
+
+export const postgresVerifyEmail = createServerFn({ method: "POST" })
+  .inputValidator((data: { token: string }) => data)
+  .handler(async ({ data }) => {
+    if (!data.token || data.token.length > 200) throw new Error("Invalid verification link.");
+    const client = await db().connect();
+    try {
+      await client.query("begin");
+      const r = await client.query(
+        `update auth_tokens set used_at = now()
+          where token_hash = $1 and purpose = 'verify_email' and used_at is null and expires_at > now()
+          returning user_id`,
+        [hashToken(data.token)],
+      );
+      if (!r.rowCount) throw new Error("This verification link is invalid or has expired.");
+      await client.query("update app_users set email_verified_at = now() where id = $1", [
+        (r.rows[0] as { user_id: string }).user_id,
+      ]);
+      await client.query("commit");
+      return { success: true };
+    } catch (error) {
+      await client.query("rollback").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  });
+
+export const postgresResendVerification = createServerFn({ method: "POST" })
+  .inputValidator((data: { email: string }) => data)
+  .handler(async ({ data }) => {
+    const email = data.email.trim().toLowerCase();
+    if (!email || !email.includes("@") || email.length > 200)
+      throw new Error("Enter a valid email address.");
+    if ((await attemptsIn("verify_email", `email:${email}`, 15)) >= 4) throw tooManyError(15);
+    await recordAttempt("verify_email", `email:${email}`);
+    const found = await db().query(
+      "select id,full_name,email_verified_at from app_users where email=$1",
+      [email],
+    );
+    if (
+      found.rowCount &&
+      !(found.rows[0] as { email_verified_at: Date | null }).email_verified_at
+    ) {
+      const row = found.rows[0] as { id: string; full_name: string };
+      const token = await issueAuthToken(row.id, "verify_email");
+      const url = appUrl(`/verify-email?token=${encodeURIComponent(token)}`);
+      await sendEmail(
+        email,
+        "Verify your MaamulTech School Hub email",
+        `<h2>Email verification</h2><p>Hello ${row.full_name.replace(/[&<>"']/g, "")}, verify your email address to activate your account.</p>${emailButton(url, "Verify email address")}<p>This link expires in 24 hours.</p>`,
+      );
+    }
+    return {
+      success: true,
+      message: "If this account needs verification, a new verification email has been sent.",
+    };
+  });
+
+export const postgresRequestPasswordReset = createServerFn({ method: "POST" })
+  .inputValidator((data: { email: string }) => data)
+  .handler(async ({ data }) => {
+    const email = data.email.trim().toLowerCase();
+    if (!email || !email.includes("@") || email.length > 200)
+      throw new Error("Enter a valid email address.");
+    if ((await attemptsIn("password_reset", `email:${email}`, 15)) >= 5) throw tooManyError(15);
+    await recordAttempt("password_reset", `email:${email}`);
+    const found = await db().query("select id from app_users where email = $1", [email]);
+    // Always return the same message to avoid exposing registered email addresses.
+    if (found.rowCount) {
+      const userId = (found.rows[0] as { id: string }).id;
+      const token = await issueAuthToken(userId, "reset_password");
+      const url = appUrl(`/reset-password?token=${encodeURIComponent(token)}`);
+      await sendEmail(
+        email,
+        "Reset your MaamulTech password",
+        `<h2>Password reset</h2><p>Use the secure link below to choose a new password.</p>${emailButton(url, "Reset password")}<p>This link expires in one hour. If you did not request this, ignore this email.</p>`,
+      );
+    }
+    return {
+      success: true,
+      message: "If the email is registered, a password reset link has been sent.",
+    };
+  });
+
+export const postgresResetPassword = createServerFn({ method: "POST" })
+  .inputValidator((data: { token: string; newPassword: string }) => data)
+  .handler(async ({ data }) => {
+    if (!data.token || data.token.length > 200) throw new Error("Invalid reset link.");
+    if (data.newPassword.length < 8)
+      throw new Error("Password must contain at least 8 characters.");
+    const client = await db().connect();
+    try {
+      await client.query("begin");
+      const r = await client.query(
+        `update auth_tokens set used_at = now()
+          where token_hash = $1 and purpose = 'reset_password' and used_at is null and expires_at > now()
+          returning user_id`,
+        [hashToken(data.token)],
+      );
+      if (!r.rowCount) throw new Error("This password reset link is invalid or has expired.");
+      const userId = (r.rows[0] as { user_id: string }).user_id;
+      await client.query("update app_users set password_hash = $1 where id = $2", [
+        await passwordHash(data.newPassword),
+        userId,
+      ]);
+      await client.query("delete from app_sessions where user_id = $1", [userId]);
+      await client.query("commit");
+      return { success: true };
+    } catch (error) {
+      await client.query("rollback").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  });
+
+export interface InvitationRow {
+  id: string;
+  email: string;
+  role: string;
+  expires_at: string;
+  created_at: string;
+  accepted_at: string | null;
+}
+
+export const postgresListInvitations = createServerFn({ method: "GET" }).handler(
+  async (): Promise<InvitationRow[]> => {
+    const user = await currentUser();
+    if (user.role !== "school_admin")
+      throw new Error(`${ERR_FORBIDDEN_PREFIX} to manage invitations.`);
+    const r = await withSchool(user.school_id, (client) =>
+      client.query(
+        `select id,email,role,expires_at,created_at,accepted_at from school_invitations
+      where school_id=$1 and revoked_at is null order by created_at desc limit 100`,
+        [user.school_id],
+      ),
+    );
+    return (
+      r.rows as (Omit<InvitationRow, "expires_at" | "created_at" | "accepted_at"> & {
+        expires_at: Date;
+        created_at: Date;
+        accepted_at: Date | null;
+      })[]
+    ).map((x) => ({
+      ...x,
+      expires_at: x.expires_at.toISOString(),
+      created_at: x.created_at.toISOString(),
+      accepted_at: x.accepted_at?.toISOString() ?? null,
+    }));
+  },
+);
+
+export const postgresCreateInvitation = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      email: string;
+      role: "teacher" | "cashier" | "parent" | "student" | "school_admin";
+      studentIds?: string[];
+      classIds?: string[];
+    }) => data,
+  )
+  .handler(async ({ data }) => {
+    const user = await currentUser();
+    if (user.role !== "school_admin")
+      throw new Error(`${ERR_FORBIDDEN_PREFIX} to invite staff, parents or students.`);
+    const email = data.email.trim().toLowerCase();
+    if (!email || !email.includes("@") || email.length > 200)
+      throw new Error("Enter a valid email address.");
+    if (!["teacher", "cashier", "parent", "student", "school_admin"].includes(data.role))
+      throw new Error("Invalid invitation role.");
+    const studentIds = [
+      ...new Set(
+        (data.studentIds ?? []).filter((id) => typeof id === "string" && id.length <= 100),
+      ),
+    ];
+    const classIds = [
+      ...new Set((data.classIds ?? []).filter((id) => typeof id === "string" && id.length <= 100)),
+    ];
+    if (data.role === "parent" && studentIds.length === 0)
+      throw new Error("Select at least one child for this parent account.");
+    if (data.role === "student" && studentIds.length !== 1)
+      throw new Error("Select exactly one student for this student account.");
+    if (data.role === "teacher" && classIds.length === 0)
+      throw new Error("Select at least one class for this teacher.");
+    const inviteToken = randomBytes(32).toString("hex");
+    const inviteId = await withSchool(user.school_id, async (client) => {
+      if (data.role === "teacher" || data.role === "cashier" || data.role === "student") {
+        // Serialize account provisioning with subscription changes and concurrent invitations.
+        await client.query("select id from schools where id=$1 for update", [user.school_id]);
+        await assertSubscriptionAllowsProvisioning(client, user.school_id);
+      }
+      if (data.role === "teacher" || data.role === "cashier") {
+        const [subscription, members] = await Promise.all([
+          client.query("select staff_limit from school_subscriptions where school_id=$1", [
+            user.school_id,
+          ]),
+          client.query(
+            `select
+            (select count(*)::int from school_memberships where school_id=$1 and status='active' and role in ('teacher','cashier')) +
+            (select count(*)::int from school_invitations where school_id=$1 and role in ('teacher','cashier') and accepted_at is null and revoked_at is null and expires_at>now()) as n`,
+            [user.school_id],
+          ),
+        ]);
+        const limit =
+          (subscription.rows[0] as { staff_limit: number } | undefined)?.staff_limit ?? 50;
+        const count = (members.rows[0] as { n: number }).n;
+        assertStaffLimit(count, limit);
+      }
+      if (data.role === "parent" || data.role === "teacher" || data.role === "student") {
+        const workspace = await client.query(
+          "select app_state->'students' as students, app_state->'classes' as classes from school_workspace_data where school_id=$1",
+          [user.school_id],
+        );
+        const dataRow = workspace.rows[0] as
+          { students?: { id: string }[]; classes?: { id: string }[] } | undefined;
+        if (data.role === "parent" || data.role === "student") {
+          const available = new Set((dataRow?.students ?? []).map((student) => student.id));
+          if (studentIds.some((id) => !available.has(id)))
+            throw new Error("One or more selected students do not belong to this school.");
+          if (data.role === "student") {
+            const existing = await client.query(
+              `select 1 from school_student_accounts where school_id=$1 and student_id=$2
+               union all
+               select 1 from school_invitations where school_id=$1 and role='student' and student_ids @> $3::jsonb
+                 and accepted_at is null and revoked_at is null and expires_at>now() limit 1`,
+              [user.school_id, studentIds[0], JSON.stringify([studentIds[0]])],
+            );
+            if (existing.rowCount)
+              throw new Error(
+                "This student already has an account or a pending student invitation.",
+              );
+          }
+        }
+        if (data.role === "teacher") {
+          const available = new Set((dataRow?.classes ?? []).map((item) => item.id));
+          if (classIds.some((id) => !available.has(id)))
+            throw new Error("One or more selected classes do not belong to this school.");
+        }
+      }
+      if (data.role === "school_admin") {
+        const dup = await client.query(
+          `select 1 from school_invitations where school_id=$1 and email=$2 and role='school_admin'
+            and accepted_at is null and revoked_at is null and expires_at>now()`,
+          [user.school_id, email],
+        );
+        if (dup.rowCount)
+          throw new Error(
+            "This email already has a pending school admin invitation for this school.",
+          );
+      }
+      const r = await client.query(
+        `insert into school_invitations(school_id,email,role,token_hash,invited_by,expires_at,student_ids,class_ids)
+         values($1,$2,$3,$4,$5,now()+interval '7 days',$6::jsonb,$7::jsonb) returning id`,
+        [
+          user.school_id,
+          email,
+          data.role,
+          hashToken(inviteToken),
+          user.id,
+          JSON.stringify(data.role === "parent" || data.role === "student" ? studentIds : []),
+          JSON.stringify(data.role === "teacher" ? classIds : []),
+        ],
+      );
+      return (r.rows[0] as { id: string }).id;
+    });
+    const link = appUrl(`/accept-invitation?token=${encodeURIComponent(inviteToken)}`);
+    const inviteLine =
+      data.role === "school_admin"
+        ? `You have been invited as <strong>School Admin</strong> of ${user.school_name ?? "a school"}. As school admin you manage only this school's data.`
+        : `You have been invited as <strong>${data.role}</strong>.`;
+    const delivery = await sendEmail(
+      email,
+      data.role === "school_admin"
+        ? `Invitation to manage ${user.school_name ?? "a school"} on MaamulTech`
+        : `Invitation to join ${user.school_name ?? "a school"} on MaamulTech`,
+      `<h2>You are invited to MaamulTech School Hub</h2><p>${inviteLine}</p>${emailButton(link, "Accept invitation")}<p>This invitation expires in 7 days. Use the invited email address to accept.</p>`,
+    );
+    return {
+      success: true,
+      id: inviteId,
+      emailSent: delivery.sent,
+      emailMessage: delivery.reason,
+      invitationUrl: link,
+    };
+  });
+
+export interface InvitationPreview {
+  email: string;
+  role: string;
+  schoolName: string;
+  expiresAt: string;
+}
+
+/** Public invitation details, so the accept page can show what is being accepted. */
+export const postgresInvitationPreview = createServerFn({ method: "GET" })
+  .inputValidator((data: { token: string }) => data)
+  .handler(async ({ data }): Promise<InvitationPreview> => {
+    if (!data.token || data.token.length > 200) throw new Error("This invitation link is invalid.");
+    const r = await db().query(
+      `select i.email, i.role, i.expires_at, s.name as school_name
+         from school_invitations i join schools s on s.id = i.school_id
+        where i.token_hash=$1 and i.accepted_at is null and i.revoked_at is null and i.expires_at>now()`,
+      [hashToken(data.token)],
+    );
+    if (!r.rowCount)
+      throw new Error(
+        "This invitation link has expired or was already used. Ask the school administrator to send a new invitation.",
+      );
+    const preview = r.rows[0] as {
+      email: string;
+      role: string;
+      expires_at: Date;
+      school_name: string;
+    };
+    return {
+      email: preview.email,
+      role: preview.role,
+      schoolName: preview.school_name,
+      expiresAt: preview.expires_at.toISOString(),
+    };
+  });
+
+export const postgresAcceptInvitation = createServerFn({ method: "POST" })
+  .inputValidator((data: { token: string; fullName?: string; password?: string }) => data)
+  .handler(async ({ data }) => {
+    if (!data.token || data.token.length > 200) throw new Error("Invalid invitation link.");
+    const invite = await db().query(
+      `select id,school_id,email,role,student_ids,class_ids from school_invitations
+        where token_hash=$1 and accepted_at is null and revoked_at is null and expires_at>now()`,
+      [hashToken(data.token)],
+    );
+    if (!invite.rowCount) throw new Error("This invitation is invalid, expired, or already used.");
+    const row = invite.rows[0] as {
+      id: string;
+      school_id: string;
+      email: string;
+      role: string;
+      student_ids: string[];
+      class_ids: string[];
+    };
+    const school = await db().query("select status from schools where id=$1", [row.school_id]);
+    if ((school.rows[0] as { status: string } | undefined)?.status !== "active")
+      throw new Error("This school is not active. Ask the school administrator for help.");
+    let userId: string | null = null;
+    let createNewAccount = false;
+    let newFullName = "";
+    let newPassword = "";
+    let alreadySignedIn = false;
+    try {
+      const user = await sessionUser();
+      if (user.email.toLowerCase() !== row.email.toLowerCase())
+        throw new Error(`Sign in using ${row.email} to accept this invitation.`);
+      userId = user.id;
+      alreadySignedIn = true;
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith("Sign in using ")) throw error;
+      if (
+        !(error instanceof Error) ||
+        ![ERR_NO_SESSION, ERR_SESSION_EXPIRED].includes(error.message)
+      )
+        throw error;
+      const existing = await db().query("select id,password_hash from app_users where email=$1", [
+        row.email.toLowerCase(),
+      ]);
+      newPassword = data.password ?? "";
+      if (existing.rowCount) {
+        const account = existing.rows[0] as { id: string; password_hash: string };
+        if (!(await passwordMatches(newPassword, account.password_hash)))
+          throw new Error(
+            `An account already exists for ${row.email}. Enter its current password, or sign in first and reopen this invitation.`,
+          );
+        userId = account.id;
+      } else {
+        newFullName = (data.fullName ?? "").trim();
+        if (!newFullName || newFullName.length > 120)
+          throw new Error("Enter your full name to create your MaamulTech account.");
+        if (newPassword.length < 8) throw new Error("Password must contain at least 8 characters.");
+        createNewAccount = true;
+      }
+    }
+    await withSchool(row.school_id, async (client) => {
+      const locked = await client.query(
+        "select id from school_invitations where id=$1 and accepted_at is null and revoked_at is null and expires_at>now() for update",
+        [row.id],
+      );
+      if (!locked.rowCount)
+        throw new Error("This invitation has already been accepted or has expired.");
+      if (createNewAccount) {
+        const created = await client.query(
+          "insert into app_users(email,username,full_name,password_hash,email_verified_at) values($1,$2,$3,$4,now()) returning id",
+          [
+            row.email.toLowerCase(),
+            await findFreeUsername(usernameFromEmail(row.email.toLowerCase())),
+            newFullName,
+            await passwordHash(newPassword),
+          ],
+        );
+        userId = (created.rows[0] as { id: string }).id;
+      }
+      if (!userId) throw new Error("Could not identify the invited account.");
+      await client.query("update school_memberships set is_primary=false where user_id=$1", [
+        userId,
+      ]);
+      await client.query(
+        `insert into school_memberships(school_id,user_id,role,status,is_primary)
+         values($1,$2,$3,'active',true)
+         on conflict(school_id,user_id) do update set role=excluded.role,status='active',is_primary=true`,
+        [row.school_id, userId, row.role],
+      );
+      await client.query(
+        "update app_users set email_verified_at=coalesce(email_verified_at,now()) where id=$1",
+        [userId],
+      );
+      if (row.role === "parent" || row.role === "student") {
+        const ids = Array.isArray(row.student_ids) ? row.student_ids : [];
+        const workspace = await client.query(
+          "select app_state->'students' as students from school_workspace_data where school_id=$1",
+          [row.school_id],
+        );
+        const available = new Set(
+          ((workspace.rows[0] as { students?: { id: string }[] } | undefined)?.students ?? []).map(
+            (student) => student.id,
+          ),
+        );
+        if (!ids.length || ids.some((id) => !available.has(id)))
+          throw new Error(
+            "A linked student record no longer exists. Ask the school to send a new invitation.",
+          );
+        if (row.role === "student") {
+          await client.query(
+            "insert into school_student_accounts(school_id,user_id,student_id) values($1,$2,$3) on conflict (school_id,user_id) do update set student_id=excluded.student_id",
+            [row.school_id, userId, ids[0]],
+          );
+        } else {
+          for (const studentId of ids)
+            await client.query(
+              "insert into school_parent_students(school_id,parent_user_id,student_id) values($1,$2,$3) on conflict do nothing",
+              [row.school_id, userId, studentId],
+            );
+        }
+      }
+      if (row.role === "teacher") {
+        const ids = Array.isArray(row.class_ids) ? row.class_ids : [];
+        const workspace = await client.query(
+          "select app_state->'classes' as classes from school_workspace_data where school_id=$1",
+          [row.school_id],
+        );
+        const available = new Set(
+          ((workspace.rows[0] as { classes?: { id: string }[] } | undefined)?.classes ?? []).map(
+            (item) => item.id,
+          ),
+        );
+        if (!ids.length || ids.some((id) => !available.has(id)))
+          throw new Error(
+            "An assigned class no longer exists. Ask the school to send a new invitation.",
+          );
+        for (const classId of ids)
+          await client.query(
+            "insert into school_teacher_classes(school_id,teacher_user_id,class_id) values($1,$2,$3) on conflict do nothing",
+            [row.school_id, userId, classId],
+          );
+      }
+      await client.query(
+        "update school_invitations set accepted_at=now(),accepted_by=$2 where id=$1",
+        [row.id, userId],
+      );
+      await client.query(
+        "insert into school_audit_log(school_id,actor_user_id,action,entity_type,entity_id) values($1,$2,'invitation.accepted','membership',$3)",
+        [row.school_id, userId, row.id],
+      );
+    });
+    if (!userId) throw new Error("Could not identify the invited account.");
+    if (!alreadySignedIn) {
+      // The acceptor just proved who they are with a password (new account or
+      // existing account), so sign them in: they land on the invited school
+      // dashboard instead of having to sign in again.
+      const token = randomBytes(32).toString("hex");
+      const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000);
+      await db().query("delete from app_sessions where expires_at < now()");
+      await db().query(
+        "insert into app_sessions (user_id, token_hash, expires_at) values ($1, $2, $3)",
+        [userId, hashToken(token), expiresAt],
+      );
+      setCookie(COOKIE_NAME, token, {
+        httpOnly: true,
+        secure: process.env["NODE_ENV"] === "production",
+        sameSite: "lax",
+        path: "/",
+        expires: expiresAt,
+      });
+    }
+    return { success: true, signedIn: !alreadySignedIn };
+  });
+
+/** Cancel a pending invitation (school administrator only). */
+export const postgresRevokeInvitation = createServerFn({ method: "POST" })
+  .inputValidator((data: { id: string }) => data)
+  .handler(async ({ data }) => {
+    const user = await currentUser();
+    if (user.role !== "school_admin")
+      throw new Error(`${ERR_FORBIDDEN_PREFIX} to manage invitations.`);
+    const r = await db().query(
+      "update school_invitations set revoked_at=now() where id=$1 and school_id=$2 and accepted_at is null and revoked_at is null returning id",
+      [data.id, user.school_id],
+    );
+    if (!r.rowCount)
+      throw new Error("This invitation cannot be cancelled (already accepted or cancelled).");
+    return { success: true };
+  });
+
+/**
+ * Re-send a pending invitation email. The link gets a fresh token and a fresh
+ * 7-day expiry, so an old forwarded link stops working.
+ */
+export const postgresResendInvitation = createServerFn({ method: "POST" })
+  .inputValidator((data: { id: string }) => data)
+  .handler(async ({ data }) => {
+    const user = await currentUser();
+    if (user.role !== "school_admin")
+      throw new Error(`${ERR_FORBIDDEN_PREFIX} to manage invitations.`);
+    const r = await db().query(
+      `select id,email,role from school_invitations
+        where id=$1 and school_id=$2 and accepted_at is null and revoked_at is null`,
+      [data.id, user.school_id],
+    );
+    if (!r.rowCount)
+      throw new Error("This invitation cannot be resent (already accepted or cancelled).");
+    const row = r.rows[0] as { id: string; email: string; role: string };
+    const inviteToken = randomBytes(32).toString("hex");
+    await db().query(
+      "update school_invitations set token_hash=$1, expires_at=now()+interval '7 days' where id=$2",
+      [hashToken(inviteToken), row.id],
+    );
+    const link = appUrl(`/accept-invitation?token=${encodeURIComponent(inviteToken)}`);
+    const delivery = await sendEmail(
+      row.email,
+      `Invitation to join ${user.school_name ?? "a school"} on MaamulTech`,
+      `<h2>You are invited to MaamulTech School Hub</h2><p>You have been invited as <strong>${row.role}</strong>.</p>${emailButton(link, "Accept invitation")}<p>This invitation expires in 7 days. Use the invited email address to accept.</p>`,
+    );
+    return {
+      success: true,
+      emailSent: delivery.sent,
+      emailMessage: delivery.reason,
+      invitationUrl: link,
+    };
+  });
+
+/**
+ * Invite a school administrator (maamule) to one school. Only the platform
+ * super admin can do this, from the platform admin page. The invited admin sees
+ * and manages only that school's data.
+ */
+export const postgresCreateSchoolAdminInvitation = createServerFn({ method: "POST" })
+  .inputValidator((data: { schoolId: string; email: string }) => data)
+  .handler(async ({ data }) => {
+    const admin = await requireSuperAdmin();
+    const email = data.email.trim().toLowerCase();
+    if (!email || !email.includes("@") || email.length > 200)
+      throw new Error("Enter a valid email address.");
+    const school = await db().query("select id,name,status from schools where id=$1", [
+      data.schoolId,
+    ]);
+    if (!school.rowCount) throw new Error("School not found.");
+    const schoolRow = school.rows[0] as { id: string; name: string; status: string };
+    if (schoolRow.status !== "active")
+      throw new Error("Only an active school can receive a school admin invitation.");
+    const existing = await db().query(
+      `select 1 from school_invitations where school_id=$1 and email=$2 and role='school_admin'
+        and accepted_at is null and revoked_at is null and expires_at>now()`,
+      [data.schoolId, email],
+    );
+    if (existing.rowCount)
+      throw new Error("This email already has a pending school admin invitation for this school.");
+    const inviteToken = randomBytes(32).toString("hex");
+    const inviteId = await withSchool(data.schoolId, async (client) => {
+      const r = await client.query(
+        `insert into school_invitations(school_id,email,role,token_hash,invited_by,expires_at,student_ids,class_ids)
+         values($1,$2,'school_admin',$3,$4,now()+interval '7 days','[]'::jsonb,'[]'::jsonb) returning id`,
+        [data.schoolId, email, hashToken(inviteToken), admin.id],
+      );
+      return (r.rows[0] as { id: string }).id;
+    });
+    const link = appUrl(`/accept-invitation?token=${encodeURIComponent(inviteToken)}`);
+    const delivery = await sendEmail(
+      email,
+      `Invitation to manage ${schoolRow.name} on MaamulTech`,
+      `<h2>You are invited to MaamulTech School Hub</h2><p>You have been invited as <strong>School Admin</strong> of ${schoolRow.name}. As school admin you manage only this school's data.</p>${emailButton(link, "Accept invitation")}<p>This invitation expires in 7 days. Use the invited email address to accept.</p>`,
+    );
+    return {
+      success: true,
+      id: inviteId,
+      emailSent: delivery.sent,
+      emailMessage: delivery.reason,
+      invitationUrl: link,
+    };
+  });
+
+/* ------------------------------ school workspace ----------------------------- */
+
+export interface LoadResult {
+  state: AppState | null;
+  version: number;
+}
+export type SaveResult =
+  | { ok: true; version: number }
+  | { ok: false; conflict: true; state: AppState | null; version: number };
+
+export const postgresLoadSchoolData = createServerFn({ method: "GET" }).handler(
+  async (): Promise<LoadResult> => {
+    const user = await currentUser();
+    if (!canReadWorkspace(user.role))
+      throw new Error(`${ERR_FORBIDDEN_PREFIX} to open the school workspace.`);
+    return withSchool(user.school_id, async (client) => {
+      const result = await client.query(
+        "select app_state, version from school_workspace_data where school_id = $1",
+        [user.school_id],
+      );
+      const row = result.rows[0] as { app_state: AppState; version: number } | undefined;
+      let linkedStudentIds: string[] = [];
+      let linkedClassIds: string[] = [];
+      if (user.role === "student") {
+        const links = await client.query(
+          "select student_id from school_student_accounts where school_id=$1 and user_id=$2",
+          [user.school_id, user.id],
+        );
+        linkedStudentIds = (links.rows as { student_id: string }[]).map((link) => link.student_id);
+      } else if (user.role === "parent") {
+        const links = await client.query(
+          "select student_id from school_parent_students where school_id=$1 and parent_user_id=$2",
+          [user.school_id, user.id],
+        );
+        linkedStudentIds = (links.rows as { student_id: string }[]).map((link) => link.student_id);
+      } else if (user.role === "teacher") {
+        const links = await client.query(
+          "select class_id from school_teacher_classes where school_id=$1 and teacher_user_id=$2",
+          [user.school_id, user.id],
+        );
+        linkedClassIds = (links.rows as { class_id: string }[]).map((link) => link.class_id);
+      }
+      return {
+        state: row?.app_state
+          ? projectWorkspaceForRole(
+              row.app_state,
+              user.role,
+              linkedStudentIds,
+              linkedClassIds,
+              user.email,
+            )
+          : null,
+        version: row?.version ?? 0,
+      };
+    });
+  },
+);
+
+function removedCounts(prev: AppState | null, next: AppState): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!prev) return out;
+  for (const key of LIST_KEYS) {
+    const before = ((prev as unknown as Record<string, unknown[]>)[key] ?? []).length;
+    const after = ((next as unknown as Record<string, unknown[]>)[key] ?? []).length;
+    if (after < before) out[key] = before - after;
+  }
+  return out;
+}
+
+async function syncFinancialRecords(client: PoolClient, schoolId: string, state: AppState) {
+  // Replace the school's normalized financial snapshot inside the same save transaction.
+  // The JSONB workspace remains the compatibility source for the existing UI.
+  await client.query("delete from school_payments where school_id=$1", [schoolId]);
+  await client.query("delete from school_invoices where school_id=$1", [schoolId]);
+  for (const invoice of state.invoices ?? []) {
+    const total = invoiceTotals(invoice).total;
+    await client.query(
+      `insert into school_invoices(school_id,id,invoice_number,student_id,invoice_date,total,payload)
+       values($1,$2,$3,$4,$5,$6,$7::jsonb)`,
+      [
+        schoolId,
+        invoice.id,
+        invoice.number || invoice.id,
+        invoice.studentId || "",
+        invoice.date || null,
+        total,
+        JSON.stringify(invoice),
+      ],
+    );
+  }
+  for (const payment of state.payments ?? []) {
+    await client.query(
+      `insert into school_payments(school_id,id,payment_number,invoice_id,amount,payment_date,method,payload)
+       values($1,$2,$3,$4,$5,$6,$7,$8::jsonb)`,
+      [
+        schoolId,
+        payment.id,
+        payment.number || payment.id,
+        payment.invoiceId,
+        Number(payment.amount || 0),
+        payment.date || null,
+        payment.method || "Cash",
+        JSON.stringify(payment),
+      ],
+    );
+  }
+}
+
+export const postgresSaveSchoolData = createServerFn({ method: "POST" })
+  .inputValidator((data: { state: AppState; baseVersion: number }) => data)
+  .handler(async ({ data }): Promise<SaveResult> => {
+    const user = await currentUser();
+    const submitted = validateState(data.state);
+    const baseVersion = Number.isInteger(data.baseVersion) ? data.baseVersion : -1;
+
+    return withSchool(user.school_id, async (client) => {
+      const current = await client.query(
+        "select app_state, version from school_workspace_data where school_id = $1 for update",
+        [user.school_id],
+      );
+      const row = current.rows[0] as { app_state: AppState; version: number } | undefined;
+      let linkedClassIds: string[] = [];
+      let linkedStudentIds: string[] = [];
+      if (user.role === "teacher") {
+        const links = await client.query(
+          "select class_id from school_teacher_classes where school_id=$1 and teacher_user_id=$2",
+          [user.school_id, user.id],
+        );
+        linkedClassIds = (links.rows as { class_id: string }[]).map((link) => link.class_id);
+      } else if (user.role === "student") {
+        const links = await client.query(
+          "select student_id from school_student_accounts where school_id=$1 and user_id=$2",
+          [user.school_id, user.id],
+        );
+        linkedStudentIds = (links.rows as { student_id: string }[]).map((link) => link.student_id);
+      } else if (user.role === "parent") {
+        const links = await client.query(
+          "select student_id from school_parent_students where school_id=$1 and parent_user_id=$2",
+          [user.school_id, user.id],
+        );
+        linkedStudentIds = (links.rows as { student_id: string }[]).map((link) => link.student_id);
+      }
+      // Phase 8: link the teacher account to its employee record (by email)
+      // so a teacher can only change their own attendance, assignments and
+      // submissions. Null when no employee record matches the account.
+      const ownEmployeeId =
+        user.role === "teacher"
+          ? ((row?.app_state?.employees ?? []).find(
+              (e) =>
+                isTeacherEmployee(e) &&
+                typeof e.email === "string" &&
+                e.email.toLowerCase() === user.email.toLowerCase(),
+            )?.id ?? null)
+          : null;
+      const next = row
+        ? preserveRestrictedWorkspace(
+            row.app_state,
+            submitted,
+            user.role,
+            linkedClassIds,
+            ownEmployeeId,
+          )
+        : submitted;
+      if (!row) {
+        if (user.role === "school_admin") {
+          if ((next.students?.length ?? 0) > 0) {
+            await client.query("select id from schools where id=$1 for update", [user.school_id]);
+            await assertSubscriptionAllowsProvisioning(client, user.school_id);
+          }
+          const subscription = await client.query(
+            "select student_limit from school_subscriptions where school_id=$1",
+            [user.school_id],
+          );
+          const limit =
+            (subscription.rows[0] as { student_limit: number } | undefined)?.student_limit ?? 500;
+          assertStudentLimit(0, next.students?.length ?? 0, limit);
+        }
+        if (user.role !== "school_admin")
+          throw new Error(`${ERR_FORBIDDEN_PREFIX} to create the school workspace.`);
+        await client.query(
+          "insert into school_workspace_data (school_id, app_state, version) values ($1, $2::jsonb, 1)",
+          [user.school_id, JSON.stringify(next)],
+        );
+        await syncFinancialRecords(client, user.school_id, next);
+        await client.query(
+          `insert into school_audit_log (school_id, actor_user_id, action, entity_type, details) values ($1, $2, 'workspace.create', 'workspace', $3::jsonb)`,
+          [user.school_id, user.id, JSON.stringify({ role: user.role })],
+        );
+        return { ok: true, version: 1 };
+      }
+
+      // Someone else saved since this device last synced: do not overwrite, hand back the newer copy.
+      if (baseVersion !== row.version)
+        return {
+          ok: false,
+          conflict: true,
+          state: projectWorkspaceForRole(
+            row.app_state,
+            user.role,
+            linkedStudentIds,
+            linkedClassIds,
+            user.email,
+          ),
+          version: row.version,
+        };
+
+      const changed = assertWritable(user.role, row.app_state, next);
+      if (changed.length === 0) return { ok: true, version: row.version };
+      if (user.role === "school_admin" && changed.includes("students")) {
+        const currentStudentCount = row.app_state?.students?.length ?? 0;
+        const nextStudentCount = next.students?.length ?? 0;
+        if (nextStudentCount > currentStudentCount) {
+          await client.query("select id from schools where id=$1 for update", [user.school_id]);
+          await assertSubscriptionAllowsProvisioning(client, user.school_id);
+          const subscription = await client.query(
+            "select student_limit from school_subscriptions where school_id=$1",
+            [user.school_id],
+          );
+          const limit =
+            (subscription.rows[0] as { student_limit: number } | undefined)?.student_limit ?? 500;
+          assertStudentLimit(currentStudentCount, nextStudentCount, limit);
+        }
+      }
+
+      const removed = removedCounts(row.app_state, next);
+      const bigDrop = Object.entries(removed).some(([key, n]) => {
+        const before = ((row.app_state as unknown as Record<string, unknown[]>)[key] ?? []).length;
+        return before >= 5 && n / before >= 0.5;
+      });
+      const last = await client.query(
+        "select max(created_at) as at from school_workspace_backups where school_id = $1",
+        [user.school_id],
+      );
+      const lastAt = (last.rows[0] as { at: Date | null }).at;
+      if (bigDrop || !lastAt || Date.now() - lastAt.getTime() > BACKUP_EVERY_MS) {
+        await client.query(
+          "insert into school_workspace_backups (school_id, version, app_state, reason) values ($1, $2, $3::jsonb, $4)",
+          [
+            user.school_id,
+            row.version,
+            JSON.stringify(row.app_state),
+            bigDrop ? "before-large-deletion" : "periodic",
+          ],
+        );
+        await client.query(
+          `delete from school_workspace_backups where school_id = $1
+             and id not in (select id from school_workspace_backups where school_id = $1 order by created_at desc limit ${BACKUPS_KEPT})`,
+          [user.school_id],
+        );
+      }
+
+      const version = row.version + 1;
+      await client.query(
+        "update school_workspace_data set app_state = $2::jsonb, version = $3, updated_at = now() where school_id = $1",
+        [user.school_id, JSON.stringify(next), version],
+      );
+      await syncFinancialRecords(client, user.school_id, next);
+      await client.query(
+        `insert into school_audit_log (school_id, actor_user_id, action, entity_type, entity_id, details)
+         values ($1, $2, 'workspace.save', 'workspace', $3, $4::jsonb)`,
+        [
+          user.school_id,
+          user.id,
+          String(version),
+          JSON.stringify({ role: user.role, changed, removed }),
+        ],
+      );
+      return { ok: true, version };
+    });
+  });
+
+/* --------------------------- OCR result-sheet reading --------------------------- */
+
+export type { ExtractedResultRow } from "./ocr/parse";
+
+const OCR_ALLOWED_MIME = ["image/jpeg", "image/png", "application/pdf"];
+const OCR_MAX_BYTES = 6 * 1024 * 1024;
+const OCR_HOURLY_LIMIT = 20;
+
+/**
+ * Reads a result sheet (JPG, PNG or PDF) with the configured OCR provider (OCR_PROVIDER: openai,
+ * gemini, azure or tesseract; see src/lib/ocr) and returns the rows it sees.
+ * It saves nothing: the teacher reviews the rows in the browser and saves through the normal
+ * workspace save, which keeps the usual role checks.
+ */
+export const postgresExtractResults = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: { mime: string; data: string; subject: string; className: string; maxMarks: number }) =>
+      data,
+  )
+  .handler(async ({ data }): Promise<{ rows: ExtractedResultRow[] }> => {
+    const user = await currentUser();
+    if (user.role !== "school_admin" && user.role !== "teacher")
+      throw new Error(`${ERR_FORBIDDEN_PREFIX} to import results.`);
+
+    if (!ocrConfigured())
+      throw new Error(
+        "Reading result sheets is not set up on this server (set OCR_PROVIDER and its API key). You can still type marks by hand.",
+      );
+    if (!OCR_ALLOWED_MIME.includes(data.mime)) throw new Error("Upload a JPG, PNG or PDF file.");
+    const payload = String(data.data ?? "");
+    if (!payload || !/^[A-Za-z0-9+/=]+$/.test(payload))
+      throw new Error("The file could not be read.");
+    if (Math.floor((payload.length * 3) / 4) > OCR_MAX_BYTES)
+      throw new Error("The file is too large. Use a file under 6 MB.");
+
+    if ((await attemptsIn("ai-results", `user:${user.id}`, 60)) >= OCR_HOURLY_LIMIT)
+      throw tooManyError(60);
+    await recordAttempt("ai-results", `user:${user.id}`);
+
+    try {
+      return {
+        rows: await readResultSheet({
+          mime: data.mime,
+          data: payload,
+          subject: data.subject,
+          className: data.className,
+          maxMarks: data.maxMarks,
+        }),
+      };
+    } catch (error) {
+      if (error instanceof OcrError) throw new Error(error.message);
+      throw error;
+    }
+  });
+
+/* ------------------------------ platform admin ------------------------------- */
+
+/* ------------------------------ file uploads ------------------------------ */
+
+export interface UploadedFileRow {
+  id: string;
+  schoolId: string;
+  name: string;
+  mime: string;
+  size: number;
+  category: string;
+  studentId: string | null;
+  uploadedBy: string;
+  createdAt: string;
+}
+
+function uploadedFileRow(row: Record<string, unknown>): UploadedFileRow {
+  return {
+    id: String(row["id"]),
+    schoolId: String(row["school_id"]),
+    name: String(row["name"]),
+    mime: String(row["mime"]),
+    size: Number(row["size"] ?? 0),
+    category: String(row["category"]),
+    studentId: (row["student_id"] as string | null) ?? null,
+    uploadedBy: String(row["uploaded_by"] ?? ""),
+    createdAt: (row["created_at"] as Date).toISOString(),
+  };
+}
+
+/** Phase 7 (item 6): upload a real file. The bytes go to disk under
+ *  UPLOADS_DIR/<schoolId>/; only metadata is stored in `uploaded_files`. */
+export const postgresUploadFile = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: { name: string; mime: string; data: string; category: string; studentId?: string | null }) => data,
+  )
+  .handler(async ({ data }): Promise<UploadedFileRow> => {
+    const user = await currentUser();
+    const name = (data.name ?? "").trim().slice(0, 200);
+    if (!name) throw new Error("Enter a file name.");
+    if (typeof data.data !== "string" || !data.data) throw new Error("No file data received.");
+    const bytes = Buffer.from(data.data, "base64");
+    if (bytes.length === 0 || bytes.length > MAX_UPLOAD_BYTES)
+      throw new Error("File must be between 1 byte and 10 MB.");
+    const mime = (data.mime || "application/octet-stream").slice(0, 100);
+    const category = (data.category || "Documents").trim().slice(0, 60);
+    const studentId = data.studentId || null;
+    const stored = storedFileName(name);
+    const dir = path.join(uploadsDir(), user.school_id);
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, stored), bytes);
+    try {
+      const inserted = await db().query(
+        `insert into uploaded_files(school_id,name,mime,size,category,student_id,uploaded_by,stored_name)
+         values($1,$2,$3,$4,$5,$6,$7,$8) returning *`,
+        [user.school_id, name, mime, bytes.length, category, studentId, user.full_name, stored],
+      );
+      return uploadedFileRow(inserted.rows[0] as Record<string, unknown>);
+    } catch (error) {
+      await unlink(path.join(dir, stored)).catch(() => undefined);
+      throw error;
+    }
+  });
+
+/** List this school's uploaded files, newest first. */
+export const postgresListFiles = createServerFn({ method: "GET" }).handler(
+  async (): Promise<UploadedFileRow[]> => {
+    const user = await currentUser();
+    const r = await db().query(
+      "select * from uploaded_files where school_id=$1 order by created_at desc limit 500",
+      [user.school_id],
+    );
+    return (r.rows as Record<string, unknown>[]).map(uploadedFileRow);
+  },
+);
+
+/** Download one file (base64). The browser turns it into a download / image. */
+export const postgresDownloadFile = createServerFn({ method: "GET" })
+  .inputValidator((data: { id: string }) => data)
+  .handler(async ({ data }): Promise<{ name: string; mime: string; data: string }> => {
+    const user = await currentUser();
+    const r = await db().query(
+      "select * from uploaded_files where id=$1 and school_id=$2",
+      [data.id, user.school_id],
+    );
+    const row = r.rows[0] as Record<string, unknown> | undefined;
+    if (!row) throw new Error("File not found.");
+    const bytes = await readFile(
+      path.join(uploadsDir(), user.school_id, String(row["stored_name"])),
+    ).catch(() => {
+      throw new Error("The file is missing from the server disk.");
+    });
+    return {
+      name: String(row["name"]),
+      mime: String(row["mime"]),
+      data: bytes.toString("base64"),
+    };
+  });
+
+/** Delete a file's metadata row and its bytes from disk. */
+export const postgresDeleteFile = createServerFn({ method: "POST" })
+  .inputValidator((data: { id: string }) => data)
+  .handler(async ({ data }) => {
+    const user = await currentUser();
+    if (user.role !== "school_admin")
+      throw new Error("Only the school administrator can delete uploaded files.");
+    const r = await db().query(
+      "delete from uploaded_files where id=$1 and school_id=$2 returning stored_name",
+      [data.id, user.school_id],
+    );
+    const row = r.rows[0] as { stored_name: string } | undefined;
+    if (!row) throw new Error("File not found.");
+    await unlink(path.join(uploadsDir(), user.school_id, row.stored_name)).catch(() => undefined);
+    return { success: true };
+  });
+
+/* --------------------------- Phase 14: Backup & Restore --------------------------- */
+
+export type { BackupRow } from "./backup";
+
+/** Backups are the school administrator's job (a super admin who entered a
+ *  school acts as that school's admin — see sessionUser). */
+function requireBackupAdmin(user: { role: string }): void {
+  if (user.role !== "school_admin")
+    throw new Error("Only the school administrator can use backups.");
+}
+
+function backupRow(row: Record<string, unknown>): BackupRow {
+  const createdAt = row["created_at"];
+  return {
+    id: String(row["id"]),
+    version: Number(row["version"]),
+    reason: String(row["reason"]),
+    createdAt: createdAt instanceof Date ? createdAt.toISOString() : String(createdAt ?? ""),
+    sizeBytes: Number(row["size_bytes"] ?? 0),
+  };
+}
+
+/** Insert one backup row for this school (same shape the save path writes). */
+async function insertBackupRow(
+  client: PoolClient,
+  schoolId: string,
+  version: number,
+  appState: AppState,
+  reason: string,
+): Promise<void> {
+  await client.query(
+    "insert into school_workspace_backups (school_id, version, app_state, reason) values ($1, $2, $3::jsonb, $4)",
+    [schoolId, version, JSON.stringify(appState), reason],
+  );
+}
+
+/** Keep only the newest BACKUPS_KEPT rows for this school. */
+async function pruneBackups(client: PoolClient, schoolId: string): Promise<void> {
+  await client.query(
+    `delete from school_workspace_backups where school_id = $1
+       and id not in (select id from school_workspace_backups where school_id = $1 order by created_at desc limit ${BACKUPS_KEPT})`,
+    [schoolId],
+  );
+}
+
+/**
+ * Replace the school's live workspace with `state`. The caller must have
+ * validated `state` already. Runs inside one transaction: a safety backup of
+ * the current data (reason "before-restore") is written FIRST, so a restore
+ * can always be undone; only then is the workspace overwritten. On any
+ * failure the transaction rolls back and live data is untouched.
+ */
+async function restoreWorkspace(
+  client: PoolClient,
+  user: { id: string; school_id: string },
+  state: AppState,
+  backupMeta: { backupId: string; reason: string; createdAt: string },
+): Promise<number> {
+  const current = await client.query(
+    "select app_state, version from school_workspace_data where school_id = $1 for update",
+    [user.school_id],
+  );
+  const row = current.rows[0] as { app_state: AppState; version: number } | undefined;
+  if (!row) throw new Error("No school data to restore over yet.");
+  // Safety net first: the current data becomes a backup of its own.
+  await insertBackupRow(client, user.school_id, row.version, row.app_state, "before-restore");
+  const version = row.version + 1;
+  await client.query(
+    "update school_workspace_data set app_state = $2::jsonb, version = $3, updated_at = now() where school_id = $1",
+    [user.school_id, JSON.stringify(state), version],
+  );
+  await syncFinancialRecords(client, user.school_id, state);
+  await pruneBackups(client, user.school_id);
+  await client.query(
+    `insert into school_audit_log (school_id, actor_user_id, action, entity_type, entity_id, details)
+     values ($1, $2, 'workspace.restore', 'workspace', $3, $4::jsonb)`,
+    [
+      user.school_id,
+      user.id,
+      backupMeta.backupId,
+      JSON.stringify({
+        backupReason: backupMeta.reason,
+        backupCreatedAt: backupMeta.createdAt,
+        restoredVersion: version,
+      }),
+    ],
+  );
+  return version;
+}
+
+/** List this school's automatic backups, newest first (no workspace data). */
+export const postgresListBackups = createServerFn({ method: "GET" }).handler(
+  async (): Promise<BackupRow[]> => {
+    const user = await currentUser();
+    requireBackupAdmin(user);
+    const r = await db().query(
+      `select id, version, reason, created_at, octet_length(app_state::text)::int as size_bytes
+         from school_workspace_backups where school_id = $1 order by created_at desc limit 100`,
+      [user.school_id],
+    );
+    return (r.rows as Record<string, unknown>[]).map(backupRow);
+  },
+);
+
+/** Take a backup of the current workspace right now. */
+export const postgresCreateBackup = createServerFn({ method: "POST" }).handler(
+  async (): Promise<BackupRow> => {
+    const user = await currentUser();
+    requireBackupAdmin(user);
+    return withSchool(user.school_id, async (client) => {
+      const current = await client.query(
+        "select app_state, version from school_workspace_data where school_id = $1",
+        [user.school_id],
+      );
+      const row = current.rows[0] as { app_state: AppState; version: number } | undefined;
+      if (!row) throw new Error("No school data to back up yet.");
+      await insertBackupRow(client, user.school_id, row.version, row.app_state, "manual");
+      await pruneBackups(client, user.school_id);
+      const created = await client.query(
+        `select id, version, reason, created_at, octet_length(app_state::text)::int as size_bytes
+           from school_workspace_backups where school_id = $1 and reason = 'manual'
+          order by id desc limit 1`,
+        [user.school_id],
+      );
+      return backupRow(created.rows[0] as Record<string, unknown>);
+    });
+  },
+);
+
+/** Download one backup as a JSON file (base64). The browser turns it into a file. */
+export const postgresDownloadBackup = createServerFn({ method: "GET" })
+  .inputValidator((data: { id: string }) => data)
+  .handler(async ({ data }): Promise<{ name: string; mime: string; data: string }> => {
+    const user = await currentUser();
+    requireBackupAdmin(user);
+    const r = await db().query(
+      "select * from school_workspace_backups where id = $1 and school_id = $2",
+      [data.id, user.school_id],
+    );
+    const row = r.rows[0] as Record<string, unknown> | undefined;
+    if (!row) throw new Error("Backup not found.");
+    const createdAt = row["created_at"];
+    const file = buildBackupFile({
+      id: String(row["id"]),
+      schoolId: user.school_id,
+      version: Number(row["version"]),
+      reason: String(row["reason"]),
+      createdAt: createdAt instanceof Date ? createdAt.toISOString() : String(createdAt ?? ""),
+      appState: validateBackupAppState(row["app_state"]),
+    });
+    return {
+      name: backupFileName({ createdAt: file.createdAt }),
+      mime: "application/json",
+      data: Buffer.from(JSON.stringify(file)).toString("base64"),
+    };
+  });
+
+/** Restore the workspace from one of this school's listed backups. */
+export const postgresRestoreBackup = createServerFn({ method: "POST" })
+  .inputValidator((data: { id: string }) => data)
+  .handler(async ({ data }): Promise<{ ok: true; version: number }> => {
+    const user = await currentUser();
+    requireBackupAdmin(user);
+    return withSchool(user.school_id, async (client) => {
+      const r = await client.query(
+        "select * from school_workspace_backups where id = $1 and school_id = $2",
+        [data.id, user.school_id],
+      );
+      const row = r.rows[0] as Record<string, unknown> | undefined;
+      if (!row) throw new Error("Backup not found.");
+      // Validate BEFORE anything is written: a corrupt stored backup must
+      // never touch live data.
+      const state = validateBackupAppState(row["app_state"]);
+      const createdAt = row["created_at"];
+      const version = await restoreWorkspace(client, user, state, {
+        backupId: String(row["id"]),
+        reason: String(row["reason"]),
+        createdAt: createdAt instanceof Date ? createdAt.toISOString() : String(createdAt ?? ""),
+      });
+      return { ok: true as const, version };
+    });
+  });
+
+/** Restore the workspace from a downloaded backup file (JSON text). */
+export const postgresRestoreBackupFile = createServerFn({ method: "POST" })
+  .inputValidator((data: { file: string }) => data)
+  .handler(async ({ data }): Promise<{ ok: true; version: number }> => {
+    const user = await currentUser();
+    requireBackupAdmin(user);
+    if (typeof data.file !== "string" || !data.file || data.file.length > 12 * 1024 * 1024)
+      throw new Error("The backup file is not valid.");
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(data.file) as unknown;
+    } catch {
+      throw new Error("The backup file is not valid.");
+    }
+    // Validates the envelope, the school match and the workspace shape.
+    // Throws before any write, so a wrong or corrupt file changes nothing.
+    const state = parseBackupFile(parsed, user.school_id);
+    const file = parsed as Record<string, unknown>;
+    return withSchool(user.school_id, async (client) => {
+      const version = await restoreWorkspace(client, user, state, {
+        backupId: typeof file["backupId"] === "string" ? file["backupId"] : "file",
+        reason: typeof file["reason"] === "string" ? file["reason"] : "file",
+        createdAt: typeof file["createdAt"] === "string" ? file["createdAt"] : "",
+      });
+      return { ok: true as const, version };
+    });
+  });
+
+export interface PlatformSchoolRow {
+  id: string;
+  name: string;
+  email: string;
+  status: string;
+  /** Phase 7 (item 14b): true when the super admin locked the school. */
+  is_locked: boolean;
+  created_at: string;
+  member_count: number;
+  /** Phase 7 (item 9): all users of the school (any membership status). */
+  user_count: number;
+  student_count: number;
+  plan: "trial" | "basic" | "standard" | "premium" | "custom";
+  billing_cycle: "monthly" | "yearly" | "free";
+  subscription_status: "trial" | "active" | "past_due" | "cancelled" | "suspended";
+  subscription_ends_at: string | null;
+  amount: number;
+  currency: string;
+  student_limit: number;
+  staff_limit: number;
+  subscription_notes: string;
+}
+
+export const postgresAdminListSchools = createServerFn({ method: "GET" }).handler(
+  async (): Promise<PlatformSchoolRow[]> => {
+    await requireSuperAdmin();
+    const r = await db().query(
+      `select s.id,s.name,s.email,s.status,coalesce(s.is_locked,false) as is_locked,s.created_at,
+        (select count(*)::int from school_memberships m where m.school_id=s.id and m.status='active') as member_count,
+        (select count(*)::int from school_memberships m where m.school_id=s.id) as user_count,
+        coalesce(ss.plan,'trial') as plan, coalesce(ss.billing_cycle,'free') as billing_cycle,
+        coalesce(ss.status,'trial') as subscription_status, ss.ends_at as subscription_ends_at,
+        coalesce(ss.amount,0)::float8 as amount, coalesce(ss.currency,'USD') as currency,
+        coalesce(ss.student_limit,500) as student_limit, coalesce(ss.staff_limit,50) as staff_limit,
+        coalesce(ss.notes,'') as subscription_notes
+       from schools s left join school_subscriptions ss on ss.school_id=s.id
+       order by s.created_at desc limit 500`,
+    );
+    const rows = await Promise.all(
+      (
+        r.rows as (Omit<
+          PlatformSchoolRow,
+          "created_at" | "student_count" | "subscription_ends_at"
+        > & { created_at: Date; subscription_ends_at: Date | null })[]
+      ).map(async (x) => {
+        const studentCount = await withSchool(x.id, async (client) => {
+          const count = await client.query(
+            "select coalesce(jsonb_array_length(app_state->'students'),0)::int as n from school_workspace_data where school_id=$1",
+            [x.id],
+          );
+          return (count.rows[0] as { n: number } | undefined)?.n ?? 0;
+        });
+        return {
+          ...x,
+          created_at: x.created_at.toISOString(),
+          subscription_ends_at: x.subscription_ends_at?.toISOString() ?? null,
+          student_count: studentCount,
+        };
+      }),
+    );
+    return rows;
+  },
+);
+
+export const postgresAdminSetSchoolStatus = createServerFn({ method: "POST" })
+  .inputValidator((data: { schoolId: string; status: "active" | "suspended" }) => data)
+  .handler(async ({ data }) => {
+    const admin = await requireSuperAdmin();
+    if (!["active", "suspended"].includes(data.status)) throw new Error("Invalid school status.");
+    await withSchool(data.schoolId, async (client) => {
+      const r = await client.query(
+        "update schools set status=$2,updated_at=now() where id=$1 returning id",
+        [data.schoolId, data.status],
+      );
+      if (!r.rowCount) throw new Error("School not found.");
+      if (data.status === "active") {
+        await client.query(
+          "update school_memberships set status='active' where school_id=$1 and role='school_admin' and status='suspended'",
+          [data.schoolId],
+        );
+      }
+      await client.query(
+        "insert into school_audit_log(school_id,actor_user_id,action,entity_type,entity_id) values($1,$2,$3,'school',$1)",
+        [
+          data.schoolId,
+          admin.id,
+          data.status === "active" ? "school.reactivated" : "school.suspended",
+        ],
+      );
+    });
+    return { success: true };
+  });
+
+/** Phase 7 (item 14b): lock or unlock a school. Locked schools' users cannot
+ *  sign in (and active sessions stop loading the school) until unlocked. */
+export const postgresAdminSetSchoolLock = createServerFn({ method: "POST" })
+  .inputValidator((data: { schoolId: string; locked: boolean }) => data)
+  .handler(async ({ data }) => {
+    const admin = await requireSuperAdmin();
+    await withSchool(data.schoolId, async (client) => {
+      const r = await client.query(
+        "update schools set is_locked=$2,updated_at=now() where id=$1 returning id",
+        [data.schoolId, data.locked],
+      );
+      if (!r.rowCount) throw new Error("School not found.");
+      await client.query(
+        "insert into school_audit_log(school_id,actor_user_id,action,entity_type,entity_id) values($1,$2,$3,'school',$1)",
+        [data.schoolId, admin.id, data.locked ? "school.locked" : "school.unlocked"],
+      );
+    });
+    return { success: true };
+  });
+
+/** Phase 7 (item 9): super admin enters a school — later requests run inside
+ *  that school (as school_admin) until postgresAdminExitSchool is called.
+ *  The browser also keeps the entered school id in localStorage for the
+ *  banner and navigation; the server cookie is what actually authorises it. */
+export const postgresAdminEnterSchool = createServerFn({ method: "POST" })
+  .inputValidator((data: { schoolId: string }) => data)
+  .handler(async ({ data }) => {
+    await requireSuperAdmin();
+    const school = await db().query("select id, name from schools where id = $1", [data.schoolId]);
+    if (!school.rowCount) throw new Error("School not found.");
+    setCookie(ADMIN_SCHOOL_COOKIE, data.schoolId, {
+      httpOnly: true,
+      secure: process.env["NODE_ENV"] === "production",
+      sameSite: "lax",
+      path: "/",
+      expires: new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000),
+    });
+    return { success: true, schoolName: (school.rows[0] as { name: string }).name };
+  });
+
+export const postgresAdminExitSchool = createServerFn({ method: "POST" }).handler(async () => {
+  await requireSuperAdmin();
+  deleteCookie(ADMIN_SCHOOL_COOKIE, { path: "/" });
+  return { success: true };
+});
+
+/** Phase 7 (item 9): how many users belong to the caller's own school. */
+export const postgresMySchoolUserCount = createServerFn({ method: "GET" }).handler(
+  async (): Promise<{ active: number; total: number }> => {
+    const user = await currentUser();
+    const r = await db().query(
+      `select count(*)::int filter (where status='active') as active,
+              count(*)::int as total
+         from school_memberships where school_id=$1`,
+      [user.school_id],
+    );
+    return (r.rows[0] as { active: number; total: number }) ?? { active: 0, total: 0 };
+  },
+);
+
+/* ------------------------- Phase 8: Users page ------------------------- */
+/** Phase 8 (feature 5): school users, like the Sanabil Users table.
+ *  Passwords are hashed with scrypt and can NEVER be read back — no
+ *  password column exists anywhere in the UI or in these rows. An admin
+ *  can only set a NEW temporary password (postgresAdminResetPassword),
+ *  which is shown once and then cleared. */
+
+export interface SchoolUserRow {
+  id: string;
+  username: string;
+  fullName: string;
+  email: string;
+  role: string;
+  status: string;
+  schoolId: string;
+  schoolName: string;
+  createdAt: string;
+}
+
+type SchoolUserDbRow = {
+  id: string;
+  username: string | null;
+  full_name: string;
+  email: string;
+  role: string;
+  status: string;
+  school_id: string;
+  school_name: string | null;
+  created_at: Date | string;
+};
+
+/** Maps a snake_case DB row to the camelCase SchoolUserRow the UI uses. */
+export function toSchoolUserRow(row: SchoolUserDbRow): SchoolUserRow {
+  return {
+    id: row.id,
+    username: row.username ?? "",
+    fullName: row.full_name,
+    email: row.email,
+    role: row.role,
+    status: row.status,
+    schoolId: row.school_id,
+    schoolName: row.school_name ?? "",
+    createdAt:
+      row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
+  };
+}
+
+/** DB-free validation for an admin password reset. Returns an error
+ *  message, or null when the input is valid. */
+export function validateResetPasswordInput(userId: string, newPassword: string): string | null {
+  if (!userId || !userId.trim()) return "Select a user first.";
+  if (!newPassword || newPassword.length < 8)
+    return "New password must contain at least 8 characters.";
+  return null;
+}
+
+const SCHOOL_USER_SELECT = `select u.id, coalesce(u.username,'') as username, u.full_name, u.email,
+       m.role, m.status, m.school_id, s.name as school_name, u.created_at
+  from app_users u
+  join school_memberships m on m.user_id = u.id
+  join schools s on s.id = m.school_id`;
+
+/** Phase 8 (feature 5): list users. A super admin sees every user who has
+ *  a membership in any school; a school admin sees only their own school's
+ *  users. password_hash is never selected. */
+export const postgresListSchoolUsers = createServerFn({ method: "GET" }).handler(
+  async (): Promise<SchoolUserRow[]> => {
+    const caller = await sessionUser();
+    let r;
+    if (caller.platform_role === "super_admin") {
+      r = await db().query(`${SCHOOL_USER_SELECT} order by u.full_name asc limit 500`);
+    } else {
+      const user = await currentUser();
+      r = await db().query(
+        `${SCHOOL_USER_SELECT} where m.school_id = $1 order by u.full_name asc limit 500`,
+        [user.school_id],
+      );
+    }
+    return (r.rows as SchoolUserDbRow[]).map(toSchoolUserRow);
+  },
+);
+
+/** Phase 8 (feature 5): an admin sets a NEW temporary password for a user.
+ *  The password is hashed with scrypt and never returned. The target is
+ *  signed out everywhere, and the reset is recorded in
+ *  admin_password_resets — but a missing audit table (migration not run
+ *  yet) never blocks the reset itself. A school admin may reset only users
+ *  of their own school, and nobody but a super admin may reset a
+ *  super admin's password. */
+export const postgresAdminResetPassword = createServerFn({ method: "POST" })
+  .inputValidator((data: { userId: string; newPassword: string }) => data)
+  .handler(async ({ data }) => {
+    const inputError = validateResetPasswordInput(data.userId, data.newPassword);
+    if (inputError) throw new Error(inputError);
+    const caller = await sessionUser();
+    const isSuperAdmin = caller.platform_role === "super_admin";
+    let callerSchoolId: string | null = null;
+    if (!isSuperAdmin) {
+      const user = await currentUser();
+      callerSchoolId = user.school_id;
+    }
+    const target = await db().query("select id, platform_role from app_users where id = $1", [
+      data.userId,
+    ]);
+    if (!target.rowCount) throw new Error("User not found.");
+    const targetRole = (target.rows[0] as { platform_role: string }).platform_role;
+    if (targetRole === "super_admin" && !isSuperAdmin)
+      throw new Error(`${ERR_FORBIDDEN_PREFIX} to reset this user's password.`);
+    let auditSchoolId: string | null = null;
+    if (isSuperAdmin) {
+      const membership = await db().query(
+        "select school_id from school_memberships where user_id = $1 order by is_primary desc, created_at asc limit 1",
+        [data.userId],
+      );
+      auditSchoolId = (membership.rows[0] as { school_id: string } | undefined)?.school_id ?? null;
+    } else {
+      const membership = await db().query(
+        "select school_id from school_memberships where user_id = $1 and school_id = $2 limit 1",
+        [data.userId, callerSchoolId],
+      );
+      if (!membership.rowCount)
+        throw new Error(`${ERR_FORBIDDEN_PREFIX} to reset this user's password.`);
+      auditSchoolId = callerSchoolId;
+    }
+    await db().query("update app_users set password_hash = $1 where id = $2", [
+      await passwordHash(data.newPassword),
+      data.userId,
+    ]);
+    // Sign the user out everywhere — the old password stops working at once.
+    await db().query("delete from app_sessions where user_id = $1", [data.userId]);
+    if (auditSchoolId) {
+      try {
+        await db().query(
+          "insert into admin_password_resets (school_id, admin_user_id, target_user_id) values ($1, $2, $3)",
+          [auditSchoolId, caller.id, data.userId],
+        );
+      } catch {
+        // The phase8.sql migration has not run yet — the reset already
+        // succeeded, so a missing audit table must not block it.
+      }
+    }
+    return { success: true };
+  });
+
+export const postgresAdminUpdateSubscription = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      schoolId: string;
+      plan: "trial" | "basic" | "standard" | "premium" | "custom";
+      billingCycle: "monthly" | "yearly" | "free";
+      status: "trial" | "active" | "past_due" | "cancelled" | "suspended";
+      endsAt: string | null;
+      amount: number;
+      currency: string;
+      studentLimit: number;
+      staffLimit: number;
+      notes?: string;
+    }) => data,
+  )
+  .handler(async ({ data }) => {
+    const admin = await requireSuperAdmin();
+    const plans = ["trial", "basic", "standard", "premium", "custom"];
+    const cycles = ["monthly", "yearly", "free"];
+    const statuses = ["trial", "active", "past_due", "cancelled", "suspended"];
+    if (
+      !data.schoolId ||
+      !plans.includes(data.plan) ||
+      !cycles.includes(data.billingCycle) ||
+      !statuses.includes(data.status)
+    )
+      throw new Error("Invalid subscription details.");
+    if (!Number.isFinite(data.amount) || data.amount < 0 || data.amount > 100000000)
+      throw new Error("Subscription amount must be a valid non-negative number.");
+    if (
+      !Number.isInteger(data.studentLimit) ||
+      data.studentLimit < 1 ||
+      data.studentLimit > 10000000 ||
+      !Number.isInteger(data.staffLimit) ||
+      data.staffLimit < 1 ||
+      data.staffLimit > 1000000
+    )
+      throw new Error("Student and staff limits must be positive whole numbers.");
+    const currency = data.currency.trim().toUpperCase();
+    if (!/^[A-Z]{3}$/.test(currency))
+      throw new Error("Currency must be a three-letter code, such as USD.");
+    const endsAt = data.endsAt ? new Date(data.endsAt) : null;
+    if (data.endsAt && (!endsAt || Number.isNaN(endsAt.getTime())))
+      throw new Error("Enter a valid subscription end date.");
+    const notes = (data.notes ?? "").trim().slice(0, 1000);
+    const client = await db().connect();
+    try {
+      await client.query("begin");
+      await client.query("select set_config('app.school_id',$1,true)", [data.schoolId]);
+      const school = await client.query("select id from schools where id=$1 for update", [
+        data.schoolId,
+      ]);
+      if (!school.rowCount) throw new Error("School not found.");
+      const old = await client.query(
+        `select plan,billing_cycle,status,ends_at,amount,currency,student_limit,staff_limit,notes
+           from school_subscriptions where school_id=$1 for update`,
+        [data.schoolId],
+      );
+      const previous = old.rows[0] ?? {};
+      const saved = await client.query(
+        `insert into school_subscriptions(school_id,plan,billing_cycle,status,ends_at,amount,currency,student_limit,staff_limit,notes,updated_at,updated_by)
+         values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now(),$11)
+         on conflict(school_id) do update set plan=excluded.plan,billing_cycle=excluded.billing_cycle,status=excluded.status,
+           ends_at=excluded.ends_at,amount=excluded.amount,currency=excluded.currency,student_limit=excluded.student_limit,
+           staff_limit=excluded.staff_limit,notes=excluded.notes,updated_at=now(),updated_by=excluded.updated_by
+         returning id`,
+        [
+          data.schoolId,
+          data.plan,
+          data.billingCycle,
+          data.status,
+          endsAt,
+          data.amount,
+          currency,
+          data.studentLimit,
+          data.staffLimit,
+          notes,
+          admin.id,
+        ],
+      );
+      const next = {
+        plan: data.plan,
+        billing_cycle: data.billingCycle,
+        status: data.status,
+        ends_at: endsAt?.toISOString() ?? null,
+        amount: data.amount,
+        currency,
+        student_limit: data.studentLimit,
+        staff_limit: data.staffLimit,
+        notes,
+      };
+      await client.query(
+        "insert into school_subscription_events(school_id,actor_user_id,previous_values,new_values) values($1,$2,$3::jsonb,$4::jsonb)",
+        [data.schoolId, admin.id, JSON.stringify(previous), JSON.stringify(next)],
+      );
+      await client.query(
+        "insert into school_audit_log(school_id,actor_user_id,action,entity_type,entity_id,details) values($1,$2,'subscription.updated','subscription',$1,$3::jsonb)",
+        [
+          data.schoolId,
+          admin.id,
+          JSON.stringify({ plan: data.plan, status: data.status, billingCycle: data.billingCycle }),
+        ],
+      );
+      await client.query("commit");
+      return { success: true, id: (saved.rows[0] as { id: string }).id };
+    } catch (error) {
+      await client.query("rollback").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  });
+
+export interface ApplicationRow {
+  application_id: string;
+  status: string;
+  created_at: string;
+  school_id: string;
+  school_name: string;
+  school_email: string;
+  applicant_name: string;
+  applicant_email: string;
+  review_note: string | null;
+}
+
+export const postgresAdminListApplications = createServerFn({ method: "GET" }).handler(
+  async (): Promise<ApplicationRow[]> => {
+    await requireSuperAdmin();
+    const r = await db().query(
+      `select a.id as application_id, a.status, a.created_at, a.review_note,
+            s.id as school_id, s.name as school_name, s.email as school_email,
+            u.full_name as applicant_name, u.email as applicant_email
+       from school_applications a
+       join schools s on s.id = a.school_id
+       join app_users u on u.id = a.requested_by
+      order by (a.status = 'pending') desc, a.created_at desc
+      limit 200`,
+    );
+    return (r.rows as (Omit<ApplicationRow, "created_at"> & { created_at: Date })[]).map((x) => ({
+      ...x,
+      created_at: x.created_at.toISOString(),
+    }));
+  },
+);
+
+export const postgresAdminReviewApplication = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: { schoolId: string; decision: "approve" | "reject"; note?: string }) => data,
+  )
+  .handler(async ({ data }) => {
+    const admin = await requireSuperAdmin();
+    if (data.decision !== "approve" && data.decision !== "reject")
+      throw new Error("Unknown decision.");
+    const note = (data.note ?? "").slice(0, 500);
+    const approve = data.decision === "approve";
+    if (approve) {
+      // Email verification was removed (2026-11-22): approval no longer
+      // depends on it — the admin's decision is the gate. Just confirm
+      // the application exists.
+      const owner = await db().query(
+        `select 1 from school_applications a where a.school_id = $1`,
+        [data.schoolId],
+      );
+      if (!owner.rowCount) throw new Error("School application not found.");
+    }
+    await withSchool(data.schoolId, async (client) => {
+      const school = await client.query(
+        "update schools set status = $2, updated_at = now() where id = $1 returning id",
+        [data.schoolId, approve ? "active" : "rejected"],
+      );
+      if (!school.rowCount) throw new Error("School not found.");
+      await client.query(
+        "update school_memberships set status = $2 where school_id = $1 and role = 'school_admin'",
+        [data.schoolId, approve ? "active" : "suspended"],
+      );
+      await client.query(
+        `update school_applications set status = $2, reviewed_by = $3, reviewed_at = now(), review_note = $4 where school_id = $1`,
+        [data.schoolId, approve ? "approved" : "rejected", admin.id, note || null],
+      );
+      await client.query(
+        `insert into school_audit_log (school_id, actor_user_id, action, entity_type, entity_id, details) values ($1, $2, $3, 'school', $4, $5::jsonb)`,
+        [
+          data.schoolId,
+          admin.id,
+          approve ? "school.approved" : "school.rejected",
+          data.schoolId,
+          JSON.stringify({ note }),
+        ],
+      );
+    });
+    return { success: true };
+  });
+
+/* ---------------------------------------------------------------------------
+ * Phase 13 — automatic SMS (textbee gateway).
+ *
+ * The outbox is the `message_queue` table (database/phase13.sql). Triggers
+ * only ever PLAN messages and insert them with ON CONFLICT DO NOTHING on
+ * (school_id, dedupe_key), so re-saving attendance, re-sending exam
+ * results or re-running the monthly job can never double-send. The worker
+ * below drains the queue; nothing sends synchronously inside a user action.
+ *
+ * Provider "manual" means the existing wa.me queue: the triggers insert
+ * nothing and the manual WhatsApp flow works exactly as before.
+ * The textbee API key is PER SCHOOL (Settings → Automatic SMS), with the
+ * server .env TEXTBEE_API_KEY only as a fallback; it is never logged,
+ * never returned to the browser and never in the ZIP. Phase 13.1: the
+ * worker enforces the free-plan caps per school (50/day, 300/month) —
+ * rows wait for the next UTC day / 1st of next month when a cap is hit;
+ * nothing is dropped and nothing is sent over the cap.
+ * ------------------------------------------------------------------------ */
+
+/** The caller's school workspace, or null when it has no saved state yet. */
+async function loadSchoolAppState(schoolId: string): Promise<AppState | null> {
+  const r = await db().query(
+    "select app_state from school_workspace_data where school_id = $1",
+    [schoolId],
+  );
+  const row = r.rows[0] as { app_state: AppState } | undefined;
+  return row?.app_state ?? null;
+}
+
+/** This school's textbee key: its own key in Settings, else server .env. */
+function schoolTextbeeApiKey(state: AppState | null): string | undefined {
+  if (!state) return process.env["TEXTBEE_API_KEY"]?.trim() || undefined;
+  return resolveTextbeeApiKey(withSmsDefaults(state), process.env["TEXTBEE_API_KEY"]);
+}
+
+/**
+ * How many SMS this school has sent in the current UTC day / month
+ * (textbee's free-plan caps run on UTC days/months; Neon runs UTC).
+ * Only rows the gateway accepted count — pending/failed rows do not.
+ */
+async function smsSentCounts(schoolId: string): Promise<{
+  sentToday: number;
+  sentThisMonth: number;
+}> {
+  const r = await db().query(
+    `select
+       count(*) filter (where sent_at >= date_trunc('day', now()))::int as today,
+       count(*) filter (where sent_at >= date_trunc('month', now()))::int as month
+     from message_queue where school_id = $1 and status = 'sent'`,
+    [schoolId],
+  );
+  const row = r.rows[0] as { today: number; month: number } | undefined;
+  return { sentToday: row?.today ?? 0, sentThisMonth: row?.month ?? 0 };
+}
+
+/** Quota for one school, from its sent rows (see smsQuotaStatus). */
+async function smsQuotaForSchool(schoolId: string): Promise<SmsQuota> {
+  const counts = await smsSentCounts(schoolId);
+  return smsQuotaStatus(counts.sentToday, counts.sentThisMonth);
+}
+
+async function insertSmsCandidates(
+  schoolId: string,
+  kind: "absence" | "exam_result" | "invoice_reminder",
+  candidates: SmsCandidate[],
+  deviceId: string | null,
+): Promise<number> {
+  let queued = 0;
+  for (const c of candidates) {
+    const r = await db().query(
+      `insert into message_queue
+         (school_id, kind, status, recipient_phone, message, provider, device_id,
+          dedupe_key, student_id, invoice_id, month)
+       values ($1, $2, 'pending', $3, $4, 'textbee', $5, $6, $7, $8, $9)
+       on conflict (school_id, dedupe_key) do nothing`,
+      [
+        schoolId,
+        kind,
+        c.to,
+        c.body,
+        deviceId,
+        c.dedupeKey,
+        c.studentId,
+        c.invoiceId,
+        c.month,
+      ],
+    );
+    queued += r.rowCount ?? 0;
+  }
+  return queued;
+}
+
+/**
+ * Queue invoice reminders for one school + month. Shared by the manual
+ * server function and the worker's monthly check — the dedupe keys make
+ * both idempotent, so calling it twice in one month queues nothing new.
+ */
+async function queueInvoiceRemindersForSchool(
+  schoolId: string,
+  state: AppState,
+  month: string,
+): Promise<{ queued: number; skippedAlreadyQueued: number; skippedNoPhone: number }> {
+  const existing = await db().query(
+    "select dedupe_key from message_queue where school_id = $1 and kind = 'invoice_reminder' and month = $2",
+    [schoolId, month],
+  );
+  const existingKeys = new Set(
+    (existing.rows as { dedupe_key: string }[]).map((r) => r.dedupe_key),
+  );
+  const plan = planInvoiceReminders(state, month, existingKeys);
+  const queued = await insertSmsCandidates(
+    schoolId,
+    "invoice_reminder",
+    plan.candidates,
+    withSmsDefaults(state).textbeeDeviceId || null,
+  );
+  return {
+    queued,
+    skippedAlreadyQueued: plan.skippedAlreadyQueued,
+    skippedNoPhone: plan.skippedNoPhone,
+  };
+}
+
+/** Only a school admin (or a super admin) may touch SMS settings / test sends. */
+function requireSmsAdmin(user: { role: string; platform_role?: string }): void {
+  if (user.role !== "school_admin" && user.platform_role !== "super_admin")
+    throw new Error(`${ERR_FORBIDDEN_PREFIX} to use automatic SMS.`);
+}
+
+export const postgresQueueAbsenceSms = createServerFn({ method: "POST" })
+  .inputValidator((data: { date: string; classId: string; studentIds: string[] }) => data)
+  .handler(async ({ data }) => {
+    const user = await currentUser();
+    const state = await loadSchoolAppState(user.school_id);
+    if (!state) return { queued: 0, provider: "manual" as const, skippedNoPhone: 0 };
+    const s = withSmsDefaults(state);
+    if (s.smsProvider !== "textbee" || !s.smsTriggers.absence)
+      return { queued: 0, provider: "manual" as const, skippedNoPhone: 0 };
+    // Refuse early (instead of queueing rows that would only fail):
+    // a failed row keeps its dedupe key, so the same absence could never
+    // be queued again. The admin sees this error and can use WhatsApp.
+    if (!schoolTextbeeApiKey(s))
+      throw new Error(
+        "No textbee API key for this school. Add it in Settings → Automatic SMS, or set TEXTBEE_API_KEY in the server .env file and restart.",
+      );
+    const plan = planAbsenceSms(s, data.date, data.classId, data.studentIds);
+    // A correction after saving must not leave a stale SMS behind: drop
+    // pending absence rows for this class + date whose student is no
+    // longer absent. Sent rows are untouched — they already left.
+    const classStudents = s.students
+      .filter((st) => st.classId === data.classId)
+      .map((st) => st.id);
+    if (classStudents.length > 0) {
+      await db().query(
+        `delete from message_queue
+          where school_id = $1 and kind = 'absence' and status = 'pending'
+            and student_id = any($2) and not (student_id = any($3))
+            and dedupe_key like $4`,
+        [user.school_id, classStudents, data.studentIds, `absence:%:${data.date}`],
+      );
+    }
+    const queued = await insertSmsCandidates(
+      user.school_id,
+      "absence",
+      plan.candidates,
+      s.textbeeDeviceId || null,
+    );
+    return { queued, provider: "textbee" as const, skippedNoPhone: plan.skippedNoPhone };
+  });
+
+export const postgresQueueExamSms = createServerFn({ method: "POST" })
+  .inputValidator((data: { examKey: string; items: { studentId: string; body: string }[] }) => data)
+  .handler(async ({ data }) => {
+    const user = await currentUser();
+    const state = await loadSchoolAppState(user.school_id);
+    if (!state) return { queued: 0, provider: "manual" as const, skippedNoPhone: 0 };
+    const s = withSmsDefaults(state);
+    if (s.smsProvider !== "textbee" || !s.smsTriggers.exam_result)
+      return { queued: 0, provider: "manual" as const, skippedNoPhone: 0 };
+    if (!schoolTextbeeApiKey(s))
+      throw new Error(
+        "No textbee API key for this school. Add it in Settings → Automatic SMS, or set TEXTBEE_API_KEY in the server .env file and restart.",
+      );
+    const clean = data.items
+      .filter(
+        (i) =>
+          typeof i.studentId === "string" &&
+          typeof i.body === "string" &&
+          i.body.trim().length > 0,
+      )
+      .slice(0, 500);
+    const plan = planExamSms(s, data.examKey, clean);
+    const queued = await insertSmsCandidates(
+      user.school_id,
+      "exam_result",
+      plan.candidates,
+      s.textbeeDeviceId || null,
+    );
+    return { queued, provider: "textbee" as const, skippedNoPhone: plan.skippedNoPhone };
+  });
+
+export const postgresQueueInvoiceReminders = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: { month: string; items?: { studentId: string; body: string }[] }) => data,
+  )
+  .handler(async ({ data }) => {
+    const user = await currentUser();
+    if (!/^\d{4}-\d{2}$/.test(data.month)) throw new Error("Invalid month.");
+    const state = await loadSchoolAppState(user.school_id);
+    if (!state)
+      return {
+        queued: 0,
+        provider: "manual" as const,
+        skippedAlreadyQueued: 0,
+        skippedNoPhone: 0,
+      };
+    const s = withSmsDefaults(state);
+    if (s.smsProvider !== "textbee" || !s.smsTriggers.invoice_reminder)
+      return {
+        queued: 0,
+        provider: "manual" as const,
+        skippedAlreadyQueued: 0,
+        skippedNoPhone: 0,
+      };
+    if (!schoolTextbeeApiKey(s))
+      throw new Error(
+        "No textbee API key for this school. Add it in Settings → Automatic SMS, or set TEXTBEE_API_KEY in the server .env file and restart.",
+      );
+    // From the Messages page: the user may have edited the texts, so use
+    // them as shown. From the monthly job (no items): recompute them.
+    if (data.items && data.items.length > 0) {
+      const clean = data.items
+        .filter(
+          (i) =>
+            typeof i.studentId === "string" &&
+            typeof i.body === "string" &&
+            i.body.trim().length > 0,
+        )
+        .slice(0, 500);
+      const plan = planInvoiceSms(s, data.month, clean);
+      const queued = await insertSmsCandidates(
+        user.school_id,
+        "invoice_reminder",
+        plan.candidates,
+        s.textbeeDeviceId || null,
+      );
+      return {
+        queued,
+        provider: "textbee" as const,
+        skippedAlreadyQueued: 0,
+        skippedNoPhone: plan.skippedNoPhone,
+      };
+    }
+    const result = await queueInvoiceRemindersForSchool(user.school_id, s, data.month);
+    return { ...result, provider: "textbee" as const };
+  });
+
+export interface SmsQueueStats {
+  /** True when this school has a textbee key (its own in Settings, or the
+   *  server .env fallback) — the key itself is never returned. */
+  configured: boolean;
+  provider: "manual" | "textbee";
+  deviceId: string;
+  counts: { pending: number; sent: number; failed: number };
+  /** Free-plan quota for this school (50/day, 300/month per school). */
+  quota: {
+    sentToday: number;
+    sentThisMonth: number;
+    dailyLimit: number;
+    monthlyLimit: number;
+    remaining: number;
+    blockedBy: "daily" | "monthly" | null;
+  };
+  recentFailed: {
+    recipient: string;
+    kind: string;
+    error: string;
+    attempts: number;
+    createdAt: string;
+  }[];
+}
+
+export const postgresSmsQueueStats = createServerFn({ method: "GET" }).handler(
+  async (): Promise<SmsQueueStats> => {
+    const user = await currentUser();
+    requireSmsAdmin(user);
+    const state = await loadSchoolAppState(user.school_id);
+    const s = state ? withSmsDefaults(state) : null;
+    const counts = await db().query(
+      "select status, count(*)::int as n from message_queue where school_id = $1 group by status",
+      [user.school_id],
+    );
+    let pending = 0;
+    let sent = 0;
+    let failed = 0;
+    for (const row of counts.rows as { status: string; n: number }[]) {
+      if (row.status === "sent") sent += row.n;
+      else if (row.status === "failed") failed += row.n;
+      else pending += row.n; // "pending" and transient "sending" both wait to go out
+    }
+    const recent = await db().query(
+      `select recipient_phone, kind, last_error, attempts, created_at
+         from message_queue
+        where school_id = $1 and status = 'failed'
+        order by created_at desc limit 10`,
+      [user.school_id],
+    );
+    const quota = await smsQuotaForSchool(user.school_id);
+    return {
+      configured: Boolean(schoolTextbeeApiKey(state)),
+      provider: s?.smsProvider ?? "manual",
+      deviceId: s?.textbeeDeviceId ?? "",
+      counts: { pending, sent, failed },
+      quota: {
+        sentToday: quota.sentToday,
+        sentThisMonth: quota.sentThisMonth,
+        dailyLimit: quota.dailyLimit,
+        monthlyLimit: quota.monthlyLimit,
+        remaining: quota.remaining,
+        blockedBy: quota.blockedBy,
+      },
+      recentFailed: (
+        recent.rows as {
+          recipient_phone: string;
+          kind: string;
+          last_error: string | null;
+          attempts: number;
+          created_at: Date;
+        }[]
+      ).map((r) => ({
+        recipient: r.recipient_phone,
+        kind: r.kind,
+        error: r.last_error ?? "",
+        attempts: r.attempts,
+        createdAt: r.created_at.toISOString(),
+      })),
+    };
+  },
+);
+
+export const postgresSendTestSms = createServerFn({ method: "POST" })
+  .inputValidator((data: { phone: string; message: string }) => data)
+  .handler(async ({ data }) => {
+    const user = await currentUser();
+    requireSmsAdmin(user);
+    const state = await loadSchoolAppState(user.school_id);
+    const s = state ? withSmsDefaults(state) : null;
+    if (s?.smsProvider !== "textbee")
+      throw new Error("Automatic SMS is off. Turn it on in Settings first.");
+    const apiKey = schoolTextbeeApiKey(state);
+    if (!apiKey)
+      throw new Error(
+        "No textbee API key for this school. Add it in Settings → Automatic SMS.",
+      );
+    const to = toE164(data.phone);
+    if (!to) throw new Error("That phone number does not look valid.");
+    const message = data.message.trim().slice(0, 1000);
+    if (!message) throw new Error("Write a message first.");
+    // A test send is a real send against the same free-plan caps — refuse
+    // at the cap instead of pushing the school over it.
+    const quota = await smsQuotaForSchool(user.school_id);
+    if (quota.blockedBy === "daily")
+      throw new Error("Daily textbee limit reached (50/day). Try again tomorrow.");
+    if (quota.blockedBy === "monthly")
+      throw new Error("Monthly textbee limit reached (300/month). Try again next month.");
+    const result = await sendViaTextbee(to, message, {
+      apiKey,
+      baseUrl: process.env["TEXTBEE_API_URL"]?.trim() || undefined,
+      deviceId: s.textbeeDeviceId || undefined,
+    });
+    if (!result.ok) throw new Error(result.error ?? "The test SMS could not be sent.");
+    // Record it as sent, so the quota counts stay exact (a test is a send).
+    await db().query(
+      `insert into message_queue
+         (school_id, kind, status, recipient_phone, message, provider, device_id,
+          dedupe_key, student_id, invoice_id, month, sent_at)
+       values ($1, 'test', 'sent', $2, $3, 'textbee', $4, $5, null, null, null, now())`,
+      [
+        user.school_id,
+        to,
+        message,
+        s.textbeeDeviceId || null,
+        `test:${to}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
+      ],
+    );
+    return { ok: true, smsBatchId: result.smsBatchId ?? null };
+  });
+
+/* ------------------------------ the SMS worker ------------------------------ */
+
+/**
+ * Background worker: drains message_queue and runs the monthly invoice
+ * reminders. It starts lazily on the first database use in a server
+ * process (dev server, Render/Fly) and keeps running on its own interval
+ * after that — it only runs while the server runs, so on localhost it
+ * works while the user's PC and dev server are on. Never starts in tests
+ * (VITEST/NODE_ENV=test) or when SMS_WORKER=off, and never starts twice
+ * in one process (HMR reloads share the globalThis flag).
+ */
+let smsWorkerTimer: ReturnType<typeof setInterval> | undefined;
+let smsWorkerRunning = false;
+let smsWorkerLastMonthlyAt = 0;
+
+function smsWorkerEnabled(): boolean {
+  if (process.env["SMS_WORKER"] === "off") return false;
+  if (
+    process.env["VITEST_WORKER_ID"] ||
+    process.env["VITEST"] ||
+    process.env["NODE_ENV"] === "test"
+  )
+    return false;
+  return true;
+}
+
+function ensureSmsWorkerStarted(): void {
+  if (smsWorkerTimer || !smsWorkerEnabled()) return;
+  const g = globalThis as { __maamultechSmsWorker?: boolean };
+  if (g.__maamultechSmsWorker) return;
+  g.__maamultechSmsWorker = true;
+  smsWorkerTimer = setInterval(() => {
+    void smsWorkerTick().catch((error) => console.error("[sms-worker] tick failed", error));
+  }, SMS_WORKER_INTERVAL_MS);
+  smsWorkerTimer.unref?.();
+  const first = setTimeout(() => {
+    void smsWorkerTick().catch((error) => console.error("[sms-worker] tick failed", error));
+  }, 5000);
+  first.unref?.();
+}
+
+async function smsWorkerTick(): Promise<void> {
+  if (smsWorkerRunning) return;
+  smsWorkerRunning = true;
+  try {
+    await smsMonthlyReminderCheck();
+    await smsProcessQueueBatch();
+  } catch (error) {
+    console.error("[sms-worker] tick failed", error);
+  } finally {
+    smsWorkerRunning = false;
+  }
+}
+
+/**
+ * Monthly invoice reminders, fully automatic: in the first week of the
+ * month, queue reminders for every school whose provider is textbee and
+ * that has no reminders queued for this month yet. The dedupe keys make
+ * it safe to run on every tick — a second run queues nothing new.
+ */
+async function smsMonthlyReminderCheck(): Promise<void> {
+  const now = Date.now();
+  if (now - smsWorkerLastMonthlyAt < 60 * 60 * 1000) return;
+  smsWorkerLastMonthlyAt = now;
+  const today = new Date().toISOString().slice(0, 10);
+  if (Number(today.slice(8, 10)) > 7) return;
+  const month = today.slice(0, 7);
+  const schools = await db().query("select school_id, app_state from school_workspace_data");
+  for (const row of schools.rows as { school_id: string; app_state: AppState }[]) {
+    const state = withSmsDefaults(row.app_state);
+    if (state.smsProvider !== "textbee") continue;
+    // Phase 13.1: invoice reminders are off by default (free 300/month
+    // cannot carry them) — only queue when the admin turned them on.
+    if (!state.smsTriggers.invoice_reminder) continue;
+    // Without a key the worker would only queue rows that fail — skip.
+    if (!schoolTextbeeApiKey(state)) continue;
+    try {
+      await queueInvoiceRemindersForSchool(row.school_id, state, month);
+    } catch (error) {
+      console.error("[sms-worker] monthly reminders failed for a school", error);
+    }
+  }
+}
+
+interface ClaimedSmsRow {
+  id: string;
+  recipient_phone: string;
+  message: string;
+  provider: string;
+  device_id: string | null;
+  attempts: number;
+}
+
+/**
+ * Phase 13.1 — the worker enforces the free-plan caps PER SCHOOL:
+ * before claiming a school's rows it counts what that school already
+ * sent today / this month. At a cap, the school's due rows are pushed to
+ * the cap's reset time (next UTC midnight / 1st of next month) and left
+ * pending — never sent over the cap, never dropped. A school with no
+ * key is skipped quietly (its rows stay pending until a key is added);
+ * the Settings page is what tells the admin the key is missing.
+ */
+async function smsProcessQueueBatch(): Promise<void> {
+  const envApiKey = process.env["TEXTBEE_API_KEY"]?.trim() || undefined;
+  const baseUrl = process.env["TEXTBEE_API_URL"]?.trim() || undefined;
+  // Recover rows stuck in "sending" (the server restarted mid-send).
+  await db().query(
+    `update message_queue set status = 'pending', updated_at = now()
+      where status = 'sending'
+        and updated_at < now() - ($1::int * interval '1 minute')`,
+    [SMS_STALE_SENDING_MINUTES],
+  );
+  const dueSchools = await db().query(
+    `select distinct school_id from message_queue
+      where status = 'pending'
+        and (next_attempt_at is null or next_attempt_at <= now())
+      order by school_id`,
+  );
+  let remaining = SMS_WORKER_BATCH_SIZE;
+  let sentInTick = 0;
+  for (const sRow of dueSchools.rows as { school_id: string }[]) {
+    if (remaining <= 0) break;
+    const schoolId = sRow.school_id;
+    const state = await loadSchoolAppState(schoolId);
+    const apiKey = state
+      ? resolveTextbeeApiKey(withSmsDefaults(state), envApiKey)
+      : envApiKey;
+    // No key yet: leave the rows pending — they will go out once the
+    // admin adds the school's key in Settings.
+    if (!apiKey) continue;
+    const quota = await smsQuotaForSchool(schoolId);
+    if (quota.blockedBy) {
+      // Push this school's due rows to the reset time so the worker does
+      // not wake them on every tick until the cap lifts.
+      await db().query(
+        `update message_queue set next_attempt_at = $2, updated_at = now()
+          where school_id = $1 and status = 'pending'
+            and (next_attempt_at is null or next_attempt_at <= now())`,
+        [schoolId, smsQuotaRetryAt(quota.blockedBy).toISOString()],
+      );
+      continue;
+    }
+    const limit = Math.min(remaining, quota.remaining);
+    const claimed = await db().query(
+      `update message_queue set status = 'sending', attempts = attempts + 1, updated_at = now()
+        where id in (
+          select id from message_queue
+           where school_id = $1 and status = 'pending'
+             and (next_attempt_at is null or next_attempt_at <= now())
+           order by created_at asc
+           limit $2
+           for update skip locked
+        )
+        returning id, recipient_phone, message, provider, device_id, attempts`,
+      [schoolId, limit],
+    );
+    const rows = claimed.rows as ClaimedSmsRow[];
+    remaining -= rows.length;
+    for (const row of rows) {
+      // One message at a time, with a gap — the gateway phone sends serially.
+      if (sentInTick > 0) {
+        await new Promise((resolve) => setTimeout(resolve, SMS_SEND_GAP_MS));
+      }
+      sentInTick++;
+      if (row.provider !== "textbee") {
+        await db().query(
+          "update message_queue set status = 'failed', last_error = $2, updated_at = now() where id = $1",
+          [row.id, `Unknown SMS provider: ${row.provider}`],
+        );
+        continue;
+      }
+      const result = await sendViaTextbee(row.recipient_phone, row.message, {
+        apiKey,
+        baseUrl,
+        deviceId: row.device_id ?? undefined,
+      });
+      if (result.ok) {
+        await db().query(
+          "update message_queue set status = 'sent', sent_at = now(), external_id = $2, last_error = null, updated_at = now() where id = $1",
+          [row.id, result.smsBatchId ?? null],
+        );
+      } else if (result.limitHit) {
+        // textbee says the plan limit is hit — wait for the next UTC day;
+        // the quota check gates further sends anyway.
+        await db().query(
+          `update message_queue set status = 'pending', last_error = $2,
+             next_attempt_at = $3, updated_at = now()
+           where id = $1`,
+          [
+            row.id,
+            result.error ?? "Send failed.",
+            smsQuotaRetryAt("daily").toISOString(),
+          ],
+        );
+      } else if (row.attempts >= SMS_MAX_ATTEMPTS || !result.retryable) {
+        await db().query(
+          "update message_queue set status = 'failed', last_error = $2, updated_at = now() where id = $1",
+          [row.id, result.error ?? "Send failed."],
+        );
+      } else {
+        await db().query(
+          `update message_queue set status = 'pending', last_error = $2,
+             next_attempt_at = now() + ($3::int * interval '1 minute'), updated_at = now()
+           where id = $1`,
+          [row.id, result.error ?? "Send failed.", row.attempts * SMS_RETRY_DELAY_MINUTES],
+        );
+      }
+    }
+  }
+}

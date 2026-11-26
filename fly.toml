@@ -1,0 +1,32 @@
+app = "maamultech"
+primary_region = "fra"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  PORT = "8080"
+  NODE_ENV = "production"
+  # 256MB machine: keep Node's heap small so the server does not OOM.
+  NODE_OPTIONS = "--max-old-space-size=192"
+  DATABASE_SSL = "true"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ["app"]
+
+[[vm]]
+  cpu_kind = "shared"
+  cpus = 1
+  memory_mb = 256
+
+# Uploads (school logo, photos, files) live on this volume.
+# Create it BEFORE the first deploy:
+#   fly volumes create maamultech_uploads --size 1 --region fra -a maamultech
+[[mounts]]
+  source = "maamultech_uploads"
+  destination = "/app/uploads"

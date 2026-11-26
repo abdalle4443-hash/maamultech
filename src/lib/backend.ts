@@ -1,0 +1,340 @@
+import type { AppState } from "./types";
+import {
+  postgresAdminListApplications,
+  postgresAdminListSchools,
+  postgresAdminSetSchoolStatus,
+  postgresAdminUpdateSubscription,
+  postgresAdminReviewApplication,
+  postgresAcceptInvitation,
+  postgresCreateInvitation,
+  postgresCreateSchoolAdminInvitation,
+  postgresInvitationPreview,
+  postgresListInvitations,
+  postgresResendInvitation,
+  postgresRevokeInvitation,
+  postgresRequestPasswordReset,
+  postgresResendVerification,
+  postgresResetPassword,
+  postgresVerifyEmail,
+  postgresChangePassword,
+  postgresExtractResults,
+  postgresLoadSchoolData,
+  postgresSaveSchoolData,
+  postgresSignIn,
+  postgresSignOut,
+  postgresSignUp,
+  postgresAdminEnterSchool,
+  postgresAdminExitSchool,
+  postgresAdminSetSchoolLock,
+  postgresCreateBackup,
+  postgresDeleteFile,
+  postgresDownloadBackup,
+  postgresDownloadFile,
+  postgresListBackups,
+  postgresListFiles,
+  postgresMySchoolUserCount,
+  postgresListSchoolUsers,
+  postgresAdminResetPassword,
+  postgresUploadFile,
+  postgresQueueAbsenceSms,
+  postgresQueueExamSms,
+  postgresQueueInvoiceReminders,
+  postgresRestoreBackup,
+  postgresRestoreBackupFile,
+  postgresSmsQueueStats,
+  postgresSendTestSms,
+  type ApplicationRow,
+  type BackupRow,
+  type ExtractedResultRow,
+  type InvitationPreview,
+  type InvitationRow,
+  type PlatformSchoolRow,
+  type SchoolUserRow,
+  type UploadedFileRow,
+  type LoadResult,
+  type SaveResult,
+} from "./backend.server";
+
+const SESSION_KEY = "saafi-postgres-user-v1";
+export interface AuthUser {
+  id: string;
+  email: string;
+  user_metadata?: Record<string, unknown>;
+}
+export interface AuthSession {
+  user: AuthUser;
+}
+export type {
+  ApplicationRow,
+  ExtractedResultRow,
+  InvitationPreview,
+  InvitationRow,
+  PlatformSchoolRow,
+  SchoolUserRow,
+  UploadedFileRow,
+  LoadResult,
+  SaveResult,
+};
+export const backendConfigured = true;
+export const backendSetupMessage =
+  "PostgreSQL setup required. Add DATABASE_URL to .env and run schema.sql, multi_school.sql, hardening.sql, advanced_features.sql and student_subscriptions.sql in order.";
+
+export function getAuthSession(): AuthSession | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(SESSION_KEY);
+    return raw ? (JSON.parse(raw) as AuthSession) : null;
+  } catch {
+    return null;
+  }
+}
+function saveAuthSession(session: AuthSession | null) {
+  if (typeof window === "undefined") return;
+  if (session) window.localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+  else window.localStorage.removeItem(SESSION_KEY);
+}
+export async function createAccount(
+  email: string,
+  password: string,
+  fullName: string,
+  schoolName: string,
+) {
+  return postgresSignUp({ data: { email, password, fullName, schoolName } });
+}
+/** Phase 7 (item 14a): sign in with username + password only (never email). */
+export async function loginAccount(username: string, password: string): Promise<AuthSession> {
+  const session = await postgresSignIn({ data: { username, password } });
+  saveAuthSession(session);
+  return session;
+}
+export async function logoutAccount() {
+  try {
+    await postgresSignOut();
+  } finally {
+    saveAuthSession(null);
+  }
+}
+/** Forget the browser-side login without calling the server (the server session is already gone). */
+export function forgetAuthSession() {
+  saveAuthSession(null);
+}
+export async function loadSchoolData(): Promise<LoadResult> {
+  return postgresLoadSchoolData();
+}
+export async function saveSchoolData(state: AppState, baseVersion: number): Promise<SaveResult> {
+  return postgresSaveSchoolData({ data: { state, baseVersion } });
+}
+export async function changePassword(currentPassword: string, newPassword: string) {
+  return postgresChangePassword({ data: { currentPassword, newPassword } });
+}
+export async function listApplications(): Promise<ApplicationRow[]> {
+  return postgresAdminListApplications();
+}
+export async function reviewApplication(
+  schoolId: string,
+  decision: "approve" | "reject",
+  note?: string,
+) {
+  return postgresAdminReviewApplication({
+    data: { schoolId, decision, ...(note ? { note } : {}) },
+  });
+}
+
+export async function verifyEmail(token: string) {
+  return postgresVerifyEmail({ data: { token } });
+}
+export async function requestPasswordReset(email: string) {
+  return postgresRequestPasswordReset({ data: { email } });
+}
+export async function resendVerification(email: string) {
+  return postgresResendVerification({ data: { email } });
+}
+export async function resetPassword(token: string, newPassword: string) {
+  return postgresResetPassword({ data: { token, newPassword } });
+}
+export async function listInvitations(): Promise<InvitationRow[]> {
+  return postgresListInvitations();
+}
+export async function createInvitation(
+  email: string,
+  role: "teacher" | "cashier" | "parent" | "student" | "school_admin",
+  studentIds: string[] = [],
+  classIds: string[] = [],
+) {
+  return postgresCreateInvitation({
+    data: {
+      email,
+      role,
+      ...(role === "parent" || role === "student" ? { studentIds } : {}),
+      ...(role === "teacher" ? { classIds } : {}),
+    },
+  });
+}
+export async function acceptInvitation(token: string, fullName?: string, password?: string) {
+  return postgresAcceptInvitation({
+    data: { token, ...(fullName ? { fullName } : {}), ...(password ? { password } : {}) },
+  });
+}
+
+export async function getInvitationPreview(token: string): Promise<InvitationPreview> {
+  return postgresInvitationPreview({ data: { token } });
+}
+
+export async function revokeInvitation(id: string) {
+  return postgresRevokeInvitation({ data: { id } });
+}
+
+export async function resendInvitation(id: string) {
+  return postgresResendInvitation({ data: { id } });
+}
+
+export async function createSchoolAdminInvitation(schoolId: string, email: string) {
+  return postgresCreateSchoolAdminInvitation({ data: { schoolId, email } });
+}
+
+export async function listPlatformSchools(): Promise<PlatformSchoolRow[]> {
+  return postgresAdminListSchools();
+}
+export async function setPlatformSchoolStatus(schoolId: string, status: "active" | "suspended") {
+  return postgresAdminSetSchoolStatus({ data: { schoolId, status } });
+}
+export type SubscriptionUpdate = {
+  schoolId: string;
+  plan: "trial" | "basic" | "standard" | "premium" | "custom";
+  billingCycle: "monthly" | "yearly" | "free";
+  status: "trial" | "active" | "past_due" | "cancelled" | "suspended";
+  endsAt: string | null;
+  amount: number;
+  currency: string;
+  studentLimit: number;
+  staffLimit: number;
+  notes?: string;
+};
+export async function updatePlatformSubscription(data: SubscriptionUpdate) {
+  return postgresAdminUpdateSubscription({ data });
+}
+
+/** Phase 7 (item 14b): lock or unlock a school (super admin only). */
+export async function setSchoolLock(schoolId: string, locked: boolean) {
+  return postgresAdminSetSchoolLock({ data: { schoolId, locked } });
+}
+
+/** Phase 7 (item 9): enter a school as super admin; exit again afterwards. */
+export async function enterSchool(schoolId: string) {
+  return postgresAdminEnterSchool({ data: { schoolId } });
+}
+export async function exitSchool() {
+  return postgresAdminExitSchool();
+}
+
+/** Phase 7 (item 9): user count of the caller's own school. */
+export async function mySchoolUserCount(): Promise<{ active: number; total: number }> {
+  return postgresMySchoolUserCount();
+}
+
+/** Phase 8 (feature 5): users of the caller's school — or every school's
+ *  users when the caller is a super admin. Passwords are never included. */
+export async function listSchoolUsers(): Promise<SchoolUserRow[]> {
+  return postgresListSchoolUsers();
+}
+
+/** Phase 8 (feature 5): an admin sets a new temporary password for a user.
+ *  The new password is hashed on the server and never returned. */
+export async function adminResetPassword(userId: string, newPassword: string) {
+  return postgresAdminResetPassword({ data: { userId, newPassword } });
+}
+
+/** Phase 7 (item 6): real file uploads — bytes go to the server disk. */
+export async function uploadFile(input: {
+  name: string;
+  mime: string;
+  data: string;
+  category: string;
+  studentId?: string | null;
+}): Promise<UploadedFileRow> {
+  return postgresUploadFile({ data: input });
+}
+export async function listFiles(): Promise<UploadedFileRow[]> {
+  return postgresListFiles();
+}
+export async function downloadFile(id: string): Promise<{ name: string; mime: string; data: string }> {
+  return postgresDownloadFile({ data: { id } });
+}
+export async function deleteFile(id: string) {
+  return postgresDeleteFile({ data: { id } });
+}
+
+/** Reads a result sheet with AI. Nothing is saved; the teacher reviews the rows first. */
+export async function extractResults(input: {
+  mime: string;
+  data: string;
+  subject: string;
+  className: string;
+  maxMarks: number;
+}): Promise<ExtractedResultRow[]> {
+  const result = await postgresExtractResults({ data: input });
+  return result.rows;
+}
+
+/* ---------------- Phase 13: automatic SMS (textbee) ---------------- */
+
+/** Queue absence SMS for the students just marked absent (textbee only; manual = no-op). */
+export async function queueAbsenceSms(input: { date: string; classId: string; studentIds: string[] }) {
+  return postgresQueueAbsenceSms({ data: input });
+}
+
+/** Queue exam-result SMS for the rows already composed (textbee only; manual = no-op). */
+export async function queueExamSms(input: {
+  examKey: string;
+  items: { studentId: string; body: string }[];
+}) {
+  return postgresQueueExamSms({ data: input });
+}
+
+/** Queue this month's invoice reminders (textbee only; idempotent per month). */
+export async function queueInvoiceReminders(input: {
+  month: string;
+  items?: { studentId: string; body: string }[];
+}) {
+  return postgresQueueInvoiceReminders({ data: input });
+}
+
+/** SMS queue status for Settings (admin only). */
+export async function smsQueueStats() {
+  return postgresSmsQueueStats();
+}
+export type { SmsQueueStats } from "./backend.server";
+
+/** Send one test SMS through the configured gateway (admin only). */
+export async function sendTestSms(input: { phone: string; message: string }) {
+  return postgresSendTestSms({ data: input });
+}
+
+/* ---------------- Phase 14: Backup & Restore ---------------- */
+
+export type { BackupRow } from "./backend.server";
+
+/** This school's automatic backups, newest first (admin only). */
+export async function listBackups(): Promise<BackupRow[]> {
+  return postgresListBackups();
+}
+
+/** Take a backup of the current workspace right now (admin only). */
+export async function createBackup(): Promise<BackupRow> {
+  return postgresCreateBackup();
+}
+
+/** Download one backup as a JSON file (admin only). */
+export async function downloadBackup(id: string): Promise<{ name: string; mime: string; data: string }> {
+  return postgresDownloadBackup({ data: { id } });
+}
+
+/** Restore the workspace from one of this school's backups (admin only). */
+export async function restoreBackup(id: string) {
+  return postgresRestoreBackup({ data: { id } });
+}
+
+/** Restore the workspace from a downloaded backup file's JSON text (admin only). */
+export async function restoreBackupFile(file: string) {
+  return postgresRestoreBackupFile({ data: { file } });
+}

@@ -1,0 +1,557 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { Copy, Eye, KeyRound, Printer, Search } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { toast } from "sonner";
+
+import {
+  Card,
+  CardTitle,
+  EmptyState,
+  Field,
+  NativeSelect,
+  Notice,
+  PageShell,
+  SampleNotice,
+  TableWrap,
+} from "@/components/school/ui";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/ui/password-input";
+import { pageHead } from "@/lib/head";
+import {
+  adminResetPassword,
+  downloadFile,
+  listSchoolUsers,
+  type SchoolUserRow,
+} from "@/lib/backend";
+import { useT } from "@/lib/i18n";
+import { useAppState, useSession } from "@/lib/store";
+import { cn } from "@/lib/utils";
+
+export const Route = createFileRoute("/_school/users")({
+  head: () =>
+    pageHead(
+      "Users",
+      "All users of the school: username, role, status, and admin password reset.",
+    ),
+  component: UsersPage,
+});
+
+/** Phase 8 (feature 5): role shown in the table, translated like the rest. */
+function roleLabel(role: string, t: (s: string) => string): string {
+  switch (role) {
+    case "school_admin":
+      return t("School admin");
+    case "teacher":
+      return t("Teacher");
+    case "cashier":
+      return t("Cashier");
+    case "parent":
+      return t("Parent");
+    case "student":
+      return t("Student");
+    default:
+      return role;
+  }
+}
+
+function initials(name: string): string {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]!.toUpperCase())
+    .join("");
+}
+
+/** Phase 7: cached employee photo data URLs, keyed by uploaded-file id
+ *  (same pattern as the student photo in registration.tsx). */
+const photoCache = new Map<string, string>();
+
+/** Lazily loads an employee photo (if any) as a data URL; cached per file id. */
+function useEmployeePhoto(photoFileId: string | null | undefined): string | null {
+  const [src, setSrc] = useState<string | null>(() =>
+    photoFileId ? (photoCache.get(photoFileId) ?? null) : null,
+  );
+  useEffect(() => {
+    if (!photoFileId) {
+      setSrc(null);
+      return;
+    }
+    const cached = photoCache.get(photoFileId);
+    if (cached) {
+      setSrc(cached);
+      return;
+    }
+    let live = true;
+    void downloadFile(photoFileId)
+      .then((f) => {
+        const url = `data:${f.mime};base64,${f.data}`;
+        photoCache.set(photoFileId, url);
+        if (live) setSrc(url);
+      })
+      .catch(() => {
+        // Photo stays hidden when it cannot be loaded.
+      });
+    return () => {
+      live = false;
+    };
+  }, [photoFileId]);
+  return src;
+}
+
+function UserAvatar({
+  user,
+  photoFileId,
+  size,
+}: {
+  user: SchoolUserRow;
+  photoFileId?: string | null | undefined;
+  size?: string;
+}) {
+  const t = useT();
+  const src = useEmployeePhoto(photoFileId);
+  if (src) {
+    return (
+      <img
+        src={src}
+        alt={t("Photo of {{name}}").replace("{{name}}", user.fullName)}
+        className={cn("shrink-0 rounded-full object-cover", size ?? "size-10")}
+      />
+    );
+  }
+  return (
+    <span
+      className={cn(
+        "grid shrink-0 place-items-center rounded-full bg-primary/15 font-bold text-primary",
+        size ?? "size-10",
+      )}
+      aria-hidden
+    >
+      {initials(user.fullName)}
+    </span>
+  );
+}
+
+function UsersPage() {
+  const session = useSession();
+  const t = useT();
+  if (session?.role !== "school_admin") {
+    return (
+      <PageShell module="users">
+        <Notice tone="warning">{t("Only the school administrator can view users.")}</Notice>
+      </PageShell>
+    );
+  }
+  return (
+    <PageShell
+      module="users"
+      description={t("All users of the school, their role and status. Passwords are never shown — an admin can only set a new temporary password.")}
+      actions={
+        <Button variant="outline" onClick={() => window.print()}>
+          <Printer /> {t("Print")}
+        </Button>
+      }
+    >
+      <SampleNotice />
+      <UsersTable />
+    </PageShell>
+  );
+}
+
+function UsersTable() {
+  const t = useT();
+  const session = useSession();
+  const state = useAppState();
+  const [rows, setRows] = useState<SchoolUserRow[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [q, setQ] = useState("");
+  const [roleFilter, setRoleFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [viewing, setViewing] = useState<SchoolUserRow | null>(null);
+  const [resetting, setResetting] = useState<SchoolUserRow | null>(null);
+
+  const isSuperAdmin = session?.platformRole === "super_admin";
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      setRows(await listSchoolUsers());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t("Could not load users."));
+    } finally {
+      setLoading(false);
+    }
+  }, [t]);
+  useEffect(() => {
+    if (session?.role === "school_admin") void load();
+  }, [session?.role, load]);
+
+  // A user's phone and photo are only known when they are also an employee
+  // (matched by email — app_users has no phone column).
+  const employeeByEmail = useMemo(() => {
+    const map = new Map<string, { phone: string; photoFileId: string | null | undefined }>();
+    for (const employee of state.employees ?? []) {
+      if (employee.email) {
+        map.set(employee.email.trim().toLowerCase(), {
+          phone: employee.phone,
+          photoFileId: employee.photoFileId,
+        });
+      }
+    }
+    return map;
+  }, [state.employees]);
+
+  const roles = useMemo(
+    () => Array.from(new Set(rows.map((row) => row.role))).sort(),
+    [rows],
+  );
+
+  const filtered = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    return rows.filter((row) => {
+      if (roleFilter !== "all" && row.role !== roleFilter) return false;
+      if (statusFilter !== "all") {
+        const active = row.status === "active";
+        if (statusFilter === "active" && !active) return false;
+        if (statusFilter === "inactive" && active) return false;
+      }
+      if (!needle) return true;
+      return (
+        row.fullName.toLowerCase().includes(needle) ||
+        row.username.toLowerCase().includes(needle) ||
+        row.email.toLowerCase().includes(needle)
+      );
+    });
+  }, [rows, q, roleFilter, statusFilter]);
+
+  return (
+    <Card>
+      <CardTitle>
+        {t("Users")} ({filtered.length})
+      </CardTitle>
+      <div className="mb-3 flex flex-wrap gap-2">
+        <div className="relative min-w-52 flex-1">
+          <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            className="h-10 pl-9"
+            placeholder={t("Search name, username or email")}
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+          />
+        </div>
+        <NativeSelect
+          className="h-10 w-auto"
+          value={roleFilter}
+          onChange={(e) => setRoleFilter(e.target.value)}
+          aria-label={t("Filter by role")}
+        >
+          <option value="all">{t("All roles")}</option>
+          {roles.map((role) => (
+            <option key={role} value={role}>
+              {roleLabel(role, t)}
+            </option>
+          ))}
+        </NativeSelect>
+        <NativeSelect
+          className="h-10 w-auto"
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          aria-label={t("Filter by status")}
+        >
+          <option value="all">{t("All statuses")}</option>
+          <option value="active">{t("Active")}</option>
+          <option value="inactive">{t("Inactive")}</option>
+        </NativeSelect>
+      </div>
+      {loading ? (
+        <EmptyState>{t("Loading users…")}</EmptyState>
+      ) : error ? (
+        <Notice tone="warning">{error}</Notice>
+      ) : filtered.length === 0 ? (
+        <EmptyState>
+          {rows.length === 0 ? t("No users yet.") : t("No users match your search.")}
+        </EmptyState>
+      ) : (
+        <TableWrap>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>{t("Username")}</th>
+              <th>{t("Full name")}</th>
+              <th>{t("Email")}</th>
+              <th>{t("Phone")}</th>
+              <th>{t("Role / Level")}</th>
+              <th>{t("Status")}</th>
+              {isSuperAdmin && <th>{t("School")}</th>}
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {filtered.map((row, index) => {
+              const employee = employeeByEmail.get(row.email.trim().toLowerCase());
+              const active = row.status === "active";
+              return (
+                <tr key={row.id}>
+                  <td className="text-muted-foreground">{index + 1}</td>
+                  <td className="font-semibold">{row.username || "—"}</td>
+                  <td>
+                    <div className="flex items-center gap-2">
+                      <UserAvatar user={row} photoFileId={employee?.photoFileId} size="size-8" />
+                      <span className="font-semibold">{row.fullName}</span>
+                    </div>
+                  </td>
+                  <td>{row.email}</td>
+                  <td>{employee?.phone || "—"}</td>
+                  <td>{roleLabel(row.role, t)}</td>
+                  <td>
+                    <span
+                      className={cn(
+                        "inline-flex rounded-full px-2 py-0.5 text-xs font-bold",
+                        active
+                          ? "bg-success/15 text-success"
+                          : "bg-destructive/12 text-destructive",
+                      )}
+                    >
+                      {active ? t("Active") : t("Inactive")}
+                    </span>
+                  </td>
+                  {isSuperAdmin && <td>{row.schoolName || "—"}</td>}
+                  <td>
+                    <div className="flex gap-1">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setViewing(row)}
+                        title={t("View user")}
+                      >
+                        <Eye className="size-4" /> {t("View")}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setResetting(row)}
+                        title={t("Reset password")}
+                      >
+                        <KeyRound className="size-4" /> {t("Reset password")}
+                      </Button>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </TableWrap>
+      )}
+      {viewing && (
+        <UserDetailsDialog
+          user={viewing}
+          photoFileId={employeeByEmail.get(viewing.email.trim().toLowerCase())?.photoFileId}
+          phone={employeeByEmail.get(viewing.email.trim().toLowerCase())?.phone}
+          onClose={() => setViewing(null)}
+        />
+      )}
+      {resetting && (
+        <ResetPasswordDialog user={resetting} onClose={() => setResetting(null)} />
+      )}
+    </Card>
+  );
+}
+
+function UserDetailsDialog({
+  user,
+  photoFileId,
+  phone,
+  onClose,
+}: {
+  user: SchoolUserRow;
+  photoFileId?: string | null | undefined;
+  phone?: string | undefined;
+  onClose: () => void;
+}) {
+  const t = useT();
+  const session = useSession();
+  const active = user.status === "active";
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{user.fullName}</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-4">
+          <div className="flex items-center gap-3">
+            <UserAvatar user={user} photoFileId={photoFileId} size="size-16" />
+            <div>
+              <div className="font-bold">{user.fullName}</div>
+              <div className="text-sm text-muted-foreground">@{user.username || "—"}</div>
+            </div>
+          </div>
+          <dl className="grid gap-2 text-sm sm:grid-cols-2">
+            <div>
+              <dt className="font-semibold text-muted-foreground">{t("Username")}</dt>
+              <dd>{user.username || "—"}</dd>
+            </div>
+            <div>
+              <dt className="font-semibold text-muted-foreground">{t("Full name")}</dt>
+              <dd>{user.fullName}</dd>
+            </div>
+            <div>
+              <dt className="font-semibold text-muted-foreground">{t("Email")}</dt>
+              <dd className="break-all">{user.email}</dd>
+            </div>
+            <div>
+              <dt className="font-semibold text-muted-foreground">{t("Phone")}</dt>
+              <dd>{phone || "—"}</dd>
+            </div>
+            <div>
+              <dt className="font-semibold text-muted-foreground">{t("Role / Level")}</dt>
+              <dd>{roleLabel(user.role, t)}</dd>
+            </div>
+            <div>
+              <dt className="font-semibold text-muted-foreground">{t("Status")}</dt>
+              <dd>{active ? t("Active") : t("Inactive")}</dd>
+            </div>
+            {session?.platformRole === "super_admin" && (
+              <div>
+                <dt className="font-semibold text-muted-foreground">{t("School")}</dt>
+                <dd>{user.schoolName || "—"}</dd>
+              </div>
+            )}
+            <div>
+              <dt className="font-semibold text-muted-foreground">{t("Joined")}</dt>
+              <dd>{new Date(user.createdAt).toLocaleDateString()}</dd>
+            </div>
+          </dl>
+          <p className="text-xs text-muted-foreground">
+            {t("Passwords are never shown. Use Reset password to set a new temporary password.")}
+          </p>
+          <div className="flex justify-end">
+            <Button variant="outline" onClick={onClose}>
+              {t("Close")}
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ResetPasswordDialog({ user, onClose }: { user: SchoolUserRow; onClose: () => void }) {
+  const t = useT();
+  const [newPassword, setNewPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  /** The typed password, shown ONCE after a successful reset. Cleared when
+   *  the dialog closes — it is never stored anywhere else. */
+  const [shownOnce, setShownOnce] = useState<string | null>(null);
+
+  function close() {
+    setNewPassword("");
+    setConfirm("");
+    setShownOnce(null);
+    onClose();
+  }
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setMessage("");
+    if (newPassword.length < 8) {
+      setMessage(t("New password must contain at least 8 characters."));
+      return;
+    }
+    if (newPassword !== confirm) {
+      setMessage(t("The two passwords do not match."));
+      return;
+    }
+    setBusy(true);
+    try {
+      await adminResetPassword(user.id, newPassword);
+      setShownOnce(newPassword);
+      setNewPassword("");
+      setConfirm("");
+      toast.success(t("Password reset"));
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : t("Could not reset the password."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copyPassword() {
+    if (!shownOnce) return;
+    try {
+      await navigator.clipboard.writeText(shownOnce);
+      toast.success(t("Copied"));
+    } catch {
+      toast.error(t("Could not copy. Select the password and copy it manually."));
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && close()}>
+      <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>
+            {t("Reset password for {{name}}").replace("{{name}}", user.fullName)}
+          </DialogTitle>
+        </DialogHeader>
+        {shownOnce === null ? (
+          <form onSubmit={submit} className="space-y-3">
+            <p className="text-sm text-muted-foreground">
+              {t("The user will be signed out everywhere. Give them the new temporary password and tell them to change it after signing in.")}
+            </p>
+            <Field label={t("New password")} required hint={t("At least 8 characters.")}>
+              <PasswordInput
+                className="h-10"
+                autoComplete="new-password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+              />
+            </Field>
+            <Field label={t("Repeat new password")} required>
+              <PasswordInput
+                className="h-10"
+                autoComplete="new-password"
+                value={confirm}
+                onChange={(e) => setConfirm(e.target.value)}
+              />
+            </Field>
+            {message && <Notice tone="warning">{message}</Notice>}
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={close}>
+                {t("Cancel")}
+              </Button>
+              <Button type="submit" disabled={busy}>
+                <KeyRound /> {busy ? t("Please wait…") : t("Reset password")}
+              </Button>
+            </div>
+          </form>
+        ) : (
+          <div className="space-y-3">
+            <Notice tone="records">
+              {t("Give this temporary password to {{name}}:").replace("{{name}}", user.fullName)}
+            </Notice>
+            <div className="flex items-center gap-2">
+              <code className="flex-1 break-all rounded-md border bg-muted px-3 py-2 font-mono text-sm">
+                {shownOnce}
+              </code>
+              <Button variant="outline" onClick={() => void copyPassword()}>
+                <Copy className="size-4" /> {t("Copy")}
+              </Button>
+            </div>
+            <p className="text-sm text-muted-foreground">
+              {t("Tell the user to change this password after signing in. This password is shown only once.")}
+            </p>
+            <div className="flex justify-end">
+              <Button onClick={close}>{t("Done")}</Button>
+            </div>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
