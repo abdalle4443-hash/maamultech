@@ -6,15 +6,19 @@ import { toast } from "sonner";
 import { Card, CardTitle, EmptyState, Notice } from "@/components/school/ui";
 import { Button } from "@/components/ui/button";
 import {
+  createInvite,
   createSchoolAdminInvitation,
   enterSchool,
   listApplications,
+  listInvites,
   listPlatformSchools,
+  revokeInvite,
   reviewApplication,
   setPlatformSchoolStatus,
   setSchoolLock,
   updatePlatformSubscription,
   type ApplicationRow,
+  type InviteRow,
   type PlatformSchoolRow,
   type SubscriptionUpdate,
 } from "@/lib/backend";
@@ -43,6 +47,13 @@ function AdminPage() {
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteLink, setInviteLink] = useState("");
   const [inviteMessage, setInviteMessage] = useState("");
+  // Phase 18: invite a NEW school (the school is created when the invite
+  // is accepted). The link is shown once — only its hash is stored.
+  const [pendingInvites, setPendingInvites] = useState<InviteRow[]>([]);
+  const [newSchoolName, setNewSchoolName] = useState("");
+  const [newSchoolEmail, setNewSchoolEmail] = useState("");
+  const [newSchoolLink, setNewSchoolLink] = useState("");
+  const [newSchoolMessage, setNewSchoolMessage] = useState("");
 
   const isAdmin = session?.platformRole === "super_admin";
 
@@ -56,12 +67,14 @@ function AdminPage() {
     setLoading(true);
     setError("");
     try {
-      const [applications, allSchools] = await Promise.all([
+      const [applications, allSchools, invites] = await Promise.all([
         listApplications(),
         listPlatformSchools(),
+        listInvites(),
       ]);
       setRows(applications);
       setSchools(allSchools);
+      setPendingInvites(invites);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load applications.");
     } finally {
@@ -166,6 +179,57 @@ function AdminPage() {
       setInviteEmail("");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not invite school admin.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  /** Phase 18: invite a NEW school. The link is shown once — copy it and
+   *  share it with the school (e.g. WhatsApp). The school is created when
+   *  the invited admin accepts the link; it expires in 7 days. */
+  async function inviteNewSchool() {
+    if (!newSchoolName.trim()) {
+      setNewSchoolMessage("Enter the new school's name.");
+      return;
+    }
+    if (!newSchoolEmail.trim()) {
+      setNewSchoolMessage("Enter the school admin's email address.");
+      return;
+    }
+    setBusy("new-school");
+    setNewSchoolMessage("");
+    setNewSchoolLink("");
+    try {
+      const result = await createInvite(
+        newSchoolEmail.trim(),
+        "school_admin",
+        newSchoolName.trim(),
+      );
+      setNewSchoolMessage(
+        "Invitation created. Copy the link now — it is shown only once. It works once and expires in 7 days.",
+      );
+      setNewSchoolLink(result.invitationUrl);
+      setNewSchoolName("");
+      setNewSchoolEmail("");
+      await load();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not invite school.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  /** Phase 18: cancel a pending new-school invitation so a fresh link can
+   *  be created (the old link cannot be shown again — only its hash is stored). */
+  async function cancelInvite(invite: InviteRow) {
+    if (!window.confirm(`Cancel the invitation for ${invite.email}?`)) return;
+    setBusy(invite.id);
+    try {
+      await revokeInvite(invite.id);
+      toast.success("Invitation cancelled");
+      await load();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not cancel the invitation.");
     } finally {
       setBusy(null);
     }
@@ -301,6 +365,84 @@ function AdminPage() {
             </div>
           </Card>
         </div>
+        <Card>
+          <CardTitle>Invite a new school</CardTitle>
+          <p className="mb-3 text-sm text-muted-foreground">
+            Public signup is closed — a new school joins only through an invitation link you
+            share (for example on WhatsApp). The school is created when the invited admin
+            accepts the link. The link works once and expires in 7 days.
+          </p>
+          <form
+            className="flex flex-wrap gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void inviteNewSchool();
+            }}
+          >
+            <input
+              className="h-10 min-w-0 flex-1 rounded-md border bg-background px-3"
+              placeholder="School name"
+              value={newSchoolName}
+              onChange={(e) => setNewSchoolName(e.target.value)}
+            />
+            <input
+              type="email"
+              required
+              className="h-10 min-w-0 flex-1 rounded-md border bg-background px-3"
+              placeholder="admin@school.example"
+              value={newSchoolEmail}
+              onChange={(e) => setNewSchoolEmail(e.target.value)}
+            />
+            <Button type="submit" disabled={busy === "new-school"}>
+              {busy === "new-school" ? "Creating…" : "Create invitation link"}
+            </Button>
+          </form>
+          {newSchoolMessage && (
+            <p role="status" className="mt-3 text-sm text-muted-foreground">
+              {newSchoolMessage}
+            </p>
+          )}
+          {newSchoolLink && (
+            <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-muted p-2">
+              <span className="min-w-0 flex-1 truncate text-xs">{newSchoolLink}</span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => void navigator.clipboard.writeText(newSchoolLink)}
+              >
+                Copy invite link
+              </Button>
+            </div>
+          )}
+          {pendingInvites.length > 0 && (
+            <ul className="mt-3 divide-y text-sm">
+              {pendingInvites.map((invite) => (
+                <li
+                  key={invite.id}
+                  className="flex flex-wrap items-center justify-between gap-3 py-2"
+                >
+                  <div className="min-w-0">
+                    <div className="font-semibold">{invite.schoolName}</div>
+                    <div className="text-xs text-muted-foreground">
+                      {invite.email} · expires{" "}
+                      {new Date(invite.expires_at).toLocaleDateString()}
+                    </div>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="text-destructive"
+                    disabled={busy === invite.id}
+                    onClick={() => void cancelInvite(invite)}
+                  >
+                    Cancel
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
         <Card>
           <CardTitle>School directory ({schools.length})</CardTitle>
           {loading ? (

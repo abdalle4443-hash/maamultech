@@ -52,7 +52,9 @@ export default defineConfig(({ command }) => ({
             preset: "node-server",
             // tesseract.js starts worker threads from files inside its own package folder, so it
             // must stay in node_modules next to the server bundle instead of being inlined.
-            traceDeps: ["tesseract.js*", "tesseract.js-core*"],
+            // Phase 18.2: pg is now loaded dynamically (createRequire inside db()), so it must
+            // also stay external — otherwise the production server bundle would miss it.
+            traceDeps: ["tesseract.js*", "tesseract.js-core*", "pg"],
           }),
         ]
       : []),

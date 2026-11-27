@@ -9,7 +9,7 @@ import {
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { Pool, type PoolClient } from "pg";
+import type { Pool, PoolClient } from "pg";
 
 import {
   ERR_AWAITING_APPROVAL,
@@ -71,6 +71,46 @@ const BACKUP_EVERY_MS = 60 * 60 * 1000;
 let pool: Pool | undefined;
 
 /**
+ * Phase 18.3: pg reaches this module ONLY through initDbPool(), which the
+ * server calls once at boot (src/server.ts) — never on the client. A static
+ * `import { Pool } from "pg"` pulled pg into the Vite dev client graph, and
+ * pg uses Buffer/EventEmitter at module scope, so the browser crashed on
+ * every page load with `ReferenceError: Buffer is not defined`. The 18.2
+ * attempt (createRequire inside db()) failed the same way: Vite externalizes
+ * `node:module` to a stub that throws on ANY property access, and the
+ * `import { createRequire }` binding is evaluated at module load — before
+ * any of our code runs. A dynamic `await import("pg")` inside this function
+ * is the only form that never evaluates on the client, because this function
+ * is never called there (server functions are RPC stubs in the browser).
+ * The `import type { Pool }` above is type-only and erased at compile time.
+ * Idempotent (second call is a no-op) and safe to retry after a failure.
+ */
+let poolInitPromise: Promise<void> | undefined;
+export async function initDbPool(): Promise<void> {
+  if (pool) return;
+  if (poolInitPromise) return poolInitPromise;
+  poolInitPromise = (async () => {
+    const connectionString = process.env["DATABASE_URL"];
+    if (!connectionString) {
+      // No database configured: boot anyway (the login page renders without
+      // a DB) and fail later, with a clear error, only when a server function
+      // actually needs the database (see db() below). A missing .env must not
+      // take the whole server down at startup.
+      console.warn("[db] DATABASE_URL is missing — database features will fail until .env is set.");
+      return;
+    }
+    const { Pool } = await import("pg");
+    pool = new Pool({ connectionString, ssl: sslOption(), max: 10, idleTimeoutMillis: 30_000 });
+  })();
+  try {
+    await poolInitPromise;
+  } catch (error) {
+    poolInitPromise = undefined;
+    throw error;
+  }
+}
+
+/**
  * DATABASE_SSL: "true" (default) verifies the server certificate (set DATABASE_CA
  * if your provider uses its own certificate authority); "no-verify" encrypts but
  * does not verify (weaker, only for providers that need it); "false" disables TLS
@@ -84,14 +124,15 @@ function sslOption(): false | { rejectUnauthorized: boolean; ca?: string } {
   return ca ? { rejectUnauthorized: true, ca } : { rejectUnauthorized: true };
 }
 
-function db() {
-  const connectionString = process.env["DATABASE_URL"];
-  if (!connectionString)
-    throw new Error("DATABASE_URL is missing. Add your PostgreSQL connection string to .env.");
-  pool ??= new Pool({ connectionString, ssl: sslOption(), max: 10, idleTimeoutMillis: 30_000 });
+function db(): Pool {
+  if (!pool) {
+    throw new Error("Database pool is not initialized — call initDbPool() at server startup");
+  }
   // Phase 13: the automatic-SMS worker runs in this server process.
   // It is lazy (first database use) and guarded against tests and HMR.
   ensureSmsWorkerStarted();
+  // Phase 18.1: the automatic hourly backup worker, same lazy start.
+  ensureBackupWorkerStarted();
   return pool;
 }
 
@@ -603,11 +644,32 @@ async function requireSuperAdmin() {
 
 /* ---------------------------------- auth ----------------------------------- */
 
+/**
+ * Phase 18: public self-service signup is CLOSED by default — anybody could
+ * create a free school account from the public link without paying.
+ * Set SIGNUP_ENABLED=true (or 1/yes/on) only to re-open registration, e.g.
+ * for a launch window. Admin-created accounts (scripts/admin.mjs
+ * create-school) bypass this flag: they are made by the platform admin,
+ * not by the public.
+ */
+export function isSignupEnabled(): boolean {
+  return ["true", "1", "yes", "on"].includes(
+    (process.env["SIGNUP_ENABLED"] ?? "").trim().toLowerCase(),
+  );
+}
+
+/** Server errors stay English, as elsewhere in this file. */
+export const SIGNUP_CLOSED_MESSAGE =
+  "Registration is closed. New school accounts are created by the MaamulTech administrator — contact them to get an account.";
+
 export const postgresSignUp = createServerFn({ method: "POST" })
   .inputValidator(
     (data: { email: string; password: string; fullName: string; schoolName: string }) => data,
   )
   .handler(async ({ data }) => {
+    // Phase 18: reject before any rate-limit or database work — no account
+    // can be created while public signup is closed.
+    if (!isSignupEnabled()) throw new Error(SIGNUP_CLOSED_MESSAGE);
     const ip = clientIp();
     if ((await attemptsIn("signup", ip, 60)) >= 5) throw tooManyError(60);
     await recordAttempt("signup", ip);
@@ -688,6 +750,15 @@ export const postgresSignUp = createServerFn({ method: "POST" })
       username,
     };
   });
+
+/**
+ * Phase 18: lets the login page know whether public signup is open, so it
+ * can hide the "Create account" link while registration is closed. Public
+ * (no session needed) — it only reveals the flag, never any account data.
+ */
+export const postgresSignupStatus = createServerFn({ method: "GET" }).handler(
+  async () => ({ enabled: isSignupEnabled() }),
+);
 
 export const postgresSignIn = createServerFn({ method: "POST" })
   .inputValidator((data: { username?: string; email?: string; password: string }) => data)
@@ -1423,6 +1494,357 @@ export const postgresCreateSchoolAdminInvitation = createServerFn({ method: "POS
     };
   });
 
+/* --------------------------- Phase 18 invitations -------------------------- */
+/**
+ * Phase 18 (2026-11-27): invitation-only onboarding. Public signup is
+ * closed, so new schools and staff join through a single-use link that the
+ * administrator shares manually (e.g. WhatsApp). No email is sent: Resend
+ * test mode only delivers to one address.
+ * - A platform super-admin invites a NEW SCHOOL admin: the invite carries
+ *   the new school's name; accepting it creates the school (active) +
+ *   admin user + membership, exactly like signup (Phase 9 auto-approve).
+ * - A school admin invites STAFF (teacher / cashier) into their own school.
+ * Only the SHA-256 hash of the token is stored. Links expire after 7 days
+ * and work exactly once.
+ */
+
+export type InviteRole = "school_admin" | "teacher" | "cashier";
+
+export interface InviteRow {
+  id: string;
+  email: string;
+  role: string;
+  schoolId: string | null;
+  schoolName: string | null;
+  expires_at: string;
+  created_at: string;
+}
+
+export interface InvitePreview {
+  email: string;
+  role: string;
+  schoolName: string | null;
+  isNewSchool: boolean;
+  expiresAt: string;
+}
+
+/** Create an invitation and return the one-time link (shown, never emailed). */
+export const postgresCreateInvite = createServerFn({ method: "POST" })
+  .inputValidator((data: { email: string; role: InviteRole; schoolName?: string }) => data)
+  .handler(async ({ data }) => {
+    const email = data.email.trim().toLowerCase();
+    if (!email || !email.includes("@") || email.length > 200)
+      throw new Error("Enter a valid email address.");
+    if (!["school_admin", "teacher", "cashier"].includes(data.role))
+      throw new Error("Invalid invitation role.");
+    const token = randomBytes(32).toString("hex");
+    let inviteId: string;
+    if (data.role === "school_admin") {
+      // New-school invite: only the platform super-admin may create one.
+      const schoolName = (data.schoolName ?? "").trim();
+      if (!schoolName || schoolName.length > 160)
+        throw new Error("Enter the new school's name.");
+      const admin = await requireSuperAdmin();
+      const dup = await db().query(
+        `select 1 from invitations where school_id is null and lower(school_name)=lower($1) and email=$2
+          and used_at is null and expires_at>now()`,
+        [schoolName, email],
+      );
+      if (dup.rowCount)
+        throw new Error("This email already has a pending invitation for this school.");
+      const r = await db().query(
+        `insert into invitations(token_hash,email,role,school_id,school_name,invited_by,expires_at)
+         values($1,$2,'school_admin',null,$3,$4,now()+interval '7 days') returning id`,
+        [hashToken(token), email, schoolName, admin.id],
+      );
+      inviteId = (r.rows[0] as { id: string }).id;
+    } else {
+      const user = await currentUser();
+      if (user.role !== "school_admin")
+        throw new Error(`${ERR_FORBIDDEN_PREFIX} to invite staff.`);
+      const schoolId = user.school_id;
+      inviteId = await withSchool(schoolId, async (client) => {
+        // Same staff-limit rule as the existing invitation flow: active
+        // teacher/cashier members + pending invites (both invitation
+        // tables) must stay within the school's staff limit.
+        await client.query("select id from schools where id=$1 for update", [schoolId]);
+        await assertSubscriptionAllowsProvisioning(client, schoolId);
+        const [subscription, members] = await Promise.all([
+          client.query("select staff_limit from school_subscriptions where school_id=$1", [
+            schoolId,
+          ]),
+          client.query(
+            `select
+            (select count(*)::int from school_memberships where school_id=$1 and status='active' and role in ('teacher','cashier')) +
+            (select count(*)::int from school_invitations where school_id=$1 and role in ('teacher','cashier') and accepted_at is null and revoked_at is null and expires_at>now()) +
+            (select count(*)::int from invitations where school_id=$1 and role in ('teacher','cashier') and used_at is null and expires_at>now()) as n`,
+            [schoolId],
+          ),
+        ]);
+        const limit =
+          (subscription.rows[0] as { staff_limit: number } | undefined)?.staff_limit ?? 50;
+        const count = (members.rows[0] as { n: number }).n;
+        assertStaffLimit(count, limit);
+        const dup = await client.query(
+          `select 1 from invitations where school_id=$1 and email=$2 and role=$3
+            and used_at is null and expires_at>now()`,
+          [schoolId, email, data.role],
+        );
+        if (dup.rowCount)
+          throw new Error("This email already has a pending invitation for this school.");
+        const r = await client.query(
+          `insert into invitations(token_hash,email,role,school_id,school_name,invited_by,expires_at)
+           values($1,$2,$3,$4,null,$5,now()+interval '7 days') returning id`,
+          [hashToken(token), email, data.role, schoolId, user.id],
+        );
+        return (r.rows[0] as { id: string }).id;
+      });
+    }
+    return { success: true, id: inviteId, invitationUrl: appUrl(`/invite/${token}`) };
+  });
+
+/** Pending invitations the caller may manage (super-admin: new-school ones). */
+export const postgresListInvites = createServerFn({ method: "GET" }).handler(
+  async (): Promise<InviteRow[]> => {
+    const user = await sessionUser();
+    let r;
+    if (user.platform_role === "super_admin" && !user.school_id) {
+      r = await db().query(
+        `select id,email,role,school_id,school_name,expires_at,created_at from invitations
+          where school_id is null and used_at is null and expires_at>now()
+          order by created_at desc limit 100`,
+      );
+    } else {
+      if (!user.school_id || user.role !== "school_admin")
+        throw new Error(`${ERR_FORBIDDEN_PREFIX} to manage invitations.`);
+      r = await db().query(
+        `select id,email,role,school_id,school_name,expires_at,created_at from invitations
+          where school_id=$1 and used_at is null and expires_at>now()
+          order by created_at desc limit 100`,
+        [user.school_id],
+      );
+    }
+    return (
+      r.rows as (Omit<InviteRow, "expires_at" | "created_at" | "schoolId" | "schoolName"> & {
+        school_id: string | null;
+        school_name: string | null;
+        expires_at: Date;
+        created_at: Date;
+      })[]
+    ).map((x) => ({
+      id: x.id,
+      email: x.email,
+      role: x.role,
+      schoolId: x.school_id,
+      schoolName: x.school_name,
+      expires_at: x.expires_at.toISOString(),
+      created_at: x.created_at.toISOString(),
+    }));
+  },
+);
+
+/** Public invitation details, so the accept page can show what is being accepted. */
+export const postgresInvitePreview = createServerFn({ method: "GET" })
+  .inputValidator((data: { token: string }) => data)
+  .handler(async ({ data }): Promise<InvitePreview> => {
+    if (!data.token || data.token.length > 200) throw new Error("This invitation link is invalid.");
+    const r = await db().query(
+      `select i.email, i.role, i.school_id, i.school_name, i.expires_at, s.name as existing_school_name
+         from invitations i left join schools s on s.id = i.school_id
+        where i.token_hash=$1 and i.used_at is null and i.expires_at>now()`,
+      [hashToken(data.token)],
+    );
+    if (!r.rowCount)
+      throw new Error(
+        "This invitation link has expired or was already used. Ask the administrator to send a new invitation.",
+      );
+    const row = r.rows[0] as {
+      email: string;
+      role: string;
+      school_id: string | null;
+      school_name: string | null;
+      expires_at: Date;
+      existing_school_name: string | null;
+    };
+    return {
+      email: row.email,
+      role: row.role,
+      schoolName: row.school_name ?? row.existing_school_name ?? null,
+      isNewSchool: row.school_id === null,
+      expiresAt: row.expires_at.toISOString(),
+    };
+  });
+
+/**
+ * Accept an invitation: creates the account (or attaches the invited role
+ * to an existing account after a password check), creates the school for a
+ * new-school invite, marks the token used — all in one transaction, so a
+ * link can never be accepted twice. The acceptor then signs in on the
+ * login page with the returned username.
+ */
+export const postgresAcceptInvite = createServerFn({ method: "POST" })
+  .inputValidator((data: { token: string; fullName?: string; password?: string }) => data)
+  .handler(async ({ data }) => {
+    if (!data.token || data.token.length > 200) throw new Error("Invalid invitation link.");
+    const password = data.password ?? "";
+    const client = await db().connect();
+    try {
+      await client.query("begin");
+      const found = await client.query(
+        `select id,email,role,school_id,school_name from invitations
+          where token_hash=$1 and used_at is null and expires_at>now() for update`,
+        [hashToken(data.token)],
+      );
+      if (!found.rowCount)
+        throw new Error("This invitation is invalid, expired, or already used.");
+      const invite = found.rows[0] as {
+        id: string;
+        email: string;
+        role: string;
+        school_id: string | null;
+        school_name: string | null;
+      };
+      const email = invite.email.toLowerCase();
+      if (invite.school_id) {
+        const school = await client.query("select status from schools where id=$1", [
+          invite.school_id,
+        ]);
+        if ((school.rows[0] as { status: string } | undefined)?.status !== "active")
+          throw new Error("This school is not active. Ask the school administrator for help.");
+      }
+      // Resolve the account: a signed-in user must be the invited email;
+      // otherwise an existing account signs in with its current password,
+      // and a new account is created from the full name + password.
+      let userId: string | null = null;
+      let createNewAccount = false;
+      try {
+        const user = await sessionUser();
+        if (user.email.toLowerCase() !== email)
+          throw new Error(`Sign in using ${email} to accept this invitation.`);
+        userId = user.id;
+      } catch (error) {
+        if (error instanceof Error && error.message.startsWith("Sign in using ")) throw error;
+        if (
+          !(error instanceof Error) ||
+          ![ERR_NO_SESSION, ERR_SESSION_EXPIRED].includes(error.message)
+        )
+          throw error;
+        const existing = await client.query(
+          "select id,password_hash from app_users where email=$1",
+          [email],
+        );
+        if (existing.rowCount) {
+          if (password.length < 8)
+            throw new Error("Enter your current password to accept this invitation.");
+          const account = existing.rows[0] as { id: string; password_hash: string };
+          if (!(await passwordMatches(password, account.password_hash)))
+            throw new Error(
+              `An account already exists for ${email}. Enter its current password, or sign in first and reopen this invitation.`,
+            );
+          userId = account.id;
+        } else {
+          if (password.length < 8)
+            throw new Error("Password must contain at least 8 characters.");
+          const fullName = (data.fullName ?? "").trim();
+          if (!fullName || fullName.length > 120)
+            throw new Error("Enter your full name to create your MaamulTech account.");
+          createNewAccount = true;
+        }
+      }
+      let username = "";
+      if (createNewAccount) {
+        username = await findFreeUsername(usernameFromEmail(email));
+        const created = await client.query(
+          "insert into app_users(email,username,full_name,password_hash,email_verified_at) values($1,$2,$3,$4,now()) returning id",
+          [email, username, (data.fullName ?? "").trim(), await passwordHash(password)],
+        );
+        userId = (created.rows[0] as { id: string }).id;
+      }
+      if (!userId) throw new Error("Could not identify the invited account.");
+      let schoolId = invite.school_id;
+      if (!schoolId) {
+        // New-school invite: create the school exactly like signup —
+        // active immediately (Phase 9 auto-approve), trial subscription.
+        const schoolName = (invite.school_name ?? "").trim();
+        const slugBase =
+          schoolName
+            .toLowerCase()
+            .normalize("NFKD")
+            .replace(/[^a-z0-9]+/g, "-")
+            .replace(/^-|-$/g, "")
+            .slice(0, 42) || "school";
+        const slug = `${slugBase}-${randomBytes(3).toString("hex")}`;
+        const school = await client.query(
+          "insert into schools (name, slug, email, status) values ($1, $2, $3, 'active') returning id",
+          [schoolName, slug, email],
+        );
+        schoolId = (school.rows[0] as { id: string }).id;
+        await client.query(
+          "insert into school_applications (school_id, requested_by) values ($1, $2)",
+          [schoolId, userId],
+        );
+        await client.query(
+          "insert into school_subscriptions (school_id, plan, billing_cycle, status) values ($1, 'trial', 'free', 'trial')",
+          [schoolId],
+        );
+      }
+      await client.query("select set_config('app.school_id', $1, true)", [schoolId]);
+      await client.query("update school_memberships set is_primary=false where user_id=$1", [
+        userId,
+      ]);
+      await client.query(
+        `insert into school_memberships(school_id,user_id,role,status,is_primary)
+         values($1,$2,$3,'active',true)
+         on conflict(school_id,user_id) do update set role=excluded.role,status='active',is_primary=true`,
+        [schoolId, userId, invite.role],
+      );
+      await client.query(
+        "update app_users set email_verified_at=coalesce(email_verified_at,now()) where id=$1",
+        [userId],
+      );
+      await client.query("update invitations set used_at=now() where id=$1", [invite.id]);
+      await client.query("commit");
+      if (!username) {
+        const row = await db().query("select username from app_users where id=$1", [userId]);
+        username = (row.rows[0] as { username: string } | undefined)?.username ?? "";
+      }
+      return { success: true, username, schoolId, role: invite.role };
+    } catch (error) {
+      await client.query("rollback").catch(() => undefined);
+      if ((error as { code?: string }).code === "23505")
+        throw new Error("An account with this email already exists.");
+      throw error;
+    } finally {
+      client.release();
+    }
+  });
+
+/** Cancel a pending invitation. Only its hash is stored, so a lost link
+ *  cannot be shown again — cancelling lets the administrator create a
+ *  fresh one for the same email. */
+export const postgresRevokeInvite = createServerFn({ method: "POST" })
+  .inputValidator((data: { id: string }) => data)
+  .handler(async ({ data }) => {
+    const user = await sessionUser();
+    let r;
+    if (user.platform_role === "super_admin" && !user.school_id) {
+      r = await db().query(
+        "delete from invitations where id=$1 and school_id is null and used_at is null returning id",
+        [data.id],
+      );
+    } else {
+      if (!user.school_id || user.role !== "school_admin")
+        throw new Error(`${ERR_FORBIDDEN_PREFIX} to manage invitations.`);
+      r = await db().query(
+        "delete from invitations where id=$1 and school_id=$2 and used_at is null returning id",
+        [data.id, user.school_id],
+      );
+    }
+    if (!r.rowCount)
+      throw new Error("This invitation cannot be cancelled (already accepted or cancelled).");
+    return { success: true };
+  });
+
 /* ------------------------------ school workspace ----------------------------- */
 
 export interface LoadResult {
@@ -1960,12 +2382,18 @@ export const postgresListBackups = createServerFn({ method: "GET" }).handler(
   async (): Promise<BackupRow[]> => {
     const user = await currentUser();
     requireBackupAdmin(user);
-    const r = await db().query(
-      `select id, version, reason, created_at, octet_length(app_state::text)::int as size_bytes
+    // Phase 18.1: the query MUST run inside withSchool. The backups table
+    // has forced row-level security (school_id = current_school_id()), so
+    // a bare pool query sees no rows at all — the live Backup list was
+    // always empty. postgresCreateBackup already did this correctly.
+    return withSchool(user.school_id, async (client) => {
+      const r = await client.query(
+        `select id, version, reason, created_at, octet_length(app_state::text)::int as size_bytes
          from school_workspace_backups where school_id = $1 order by created_at desc limit 100`,
-      [user.school_id],
-    );
-    return (r.rows as Record<string, unknown>[]).map(backupRow);
+        [user.school_id],
+      );
+      return (r.rows as Record<string, unknown>[]).map(backupRow);
+    });
   },
 );
 
@@ -2000,11 +2428,16 @@ export const postgresDownloadBackup = createServerFn({ method: "GET" })
   .handler(async ({ data }): Promise<{ name: string; mime: string; data: string }> => {
     const user = await currentUser();
     requireBackupAdmin(user);
-    const r = await db().query(
-      "select * from school_workspace_backups where id = $1 and school_id = $2",
-      [data.id, user.school_id],
-    );
-    const row = r.rows[0] as Record<string, unknown> | undefined;
+    // Phase 18.1: same forced-RLS trap as the list above — without the
+    // school context this query saw no rows and every download failed
+    // with "Backup not found".
+    const row = await withSchool(user.school_id, async (client) => {
+      const r = await client.query(
+        "select * from school_workspace_backups where id = $1 and school_id = $2",
+        [data.id, user.school_id],
+      );
+      return r.rows[0] as Record<string, unknown> | undefined;
+    });
     if (!row) throw new Error("Backup not found.");
     const createdAt = row["created_at"];
     const file = buildBackupFile({
@@ -3005,6 +3438,102 @@ async function smsWorkerTick(): Promise<void> {
     console.error("[sms-worker] tick failed", error);
   } finally {
     smsWorkerRunning = false;
+  }
+}
+
+/**
+ * Phase 18.1 — automatic hourly backups.
+ *
+ * The "hourly" backup used to exist only inside the workspace save path:
+ * a backup was written only when somebody saved data and the last backup
+ * was over an hour old — an idle school got no backups at all. This worker
+ * ticks once an hour in the server process (same lazy start as the SMS
+ * worker: first database use, never in tests, never twice per process)
+ * and writes a "periodic" backup of every school's current workspace
+ * whose last backup is over an hour old (or that has none yet), keeping
+ * the newest BACKUPS_KEPT (30) per school. The save path keeps its own
+ * before-large-deletion backup. Set BACKUP_WORKER=off to stop it.
+ */
+const BACKUP_WORKER_INTERVAL_MS = 60 * 60 * 1000;
+const BACKUP_WORKER_FIRST_TICK_MS = 60 * 1000;
+let backupWorkerTimer: ReturnType<typeof setInterval> | undefined;
+let backupWorkerRunning = false;
+
+function backupWorkerEnabled(): boolean {
+  if (process.env["BACKUP_WORKER"] === "off") return false;
+  if (
+    process.env["VITEST_WORKER_ID"] ||
+    process.env["VITEST"] ||
+    process.env["NODE_ENV"] === "test"
+  )
+    return false;
+  return true;
+}
+
+export function ensureBackupWorkerStarted(): void {
+  if (backupWorkerTimer || !backupWorkerEnabled()) return;
+  const g = globalThis as { __maamultechBackupWorker?: boolean };
+  if (g.__maamultechBackupWorker) return;
+  g.__maamultechBackupWorker = true;
+  console.log("[backup-worker] automatic hourly backups enabled");
+  backupWorkerTimer = setInterval(() => {
+    void backupWorkerTick().catch((error) =>
+      console.error("[backup-worker] tick failed", error),
+    );
+  }, BACKUP_WORKER_INTERVAL_MS);
+  backupWorkerTimer.unref?.();
+  // First tick a minute after boot, so a fresh deploy shows its first
+  // automatic backup soon. The "last backup over an hour old" check in
+  // the tick means it writes nothing when a recent backup already exists.
+  const first = setTimeout(() => {
+    void backupWorkerTick().catch((error) =>
+      console.error("[backup-worker] tick failed", error),
+    );
+  }, BACKUP_WORKER_FIRST_TICK_MS);
+  first.unref?.();
+}
+
+/**
+ * One hourly pass: a "periodic" backup for every school whose last backup
+ * is over an hour old (or that has none). Exported so tests can invoke the
+ * scheduled path directly; the timer itself never runs in tests.
+ */
+export async function backupWorkerTick(): Promise<void> {
+  if (backupWorkerRunning) return;
+  backupWorkerRunning = true;
+  try {
+    // The `schools` table has no row-level security, so it is the safe way
+    // to list schools: school_workspace_data is RLS-forced, and a bare
+    // query on it would return no rows (the same trap as the old list bug).
+    const schools = await db().query("select id from schools order by id");
+    for (const sRow of schools.rows as { id: string }[]) {
+      try {
+        await withSchool(sRow.id, async (client) => {
+          const current = await client.query(
+            "select app_state, version from school_workspace_data where school_id = $1",
+            [sRow.id],
+          );
+          const row = current.rows[0] as
+            | { app_state: AppState; version: number }
+            | undefined;
+          if (!row) return; // School has no workspace yet — nothing to back up.
+          const last = await client.query(
+            "select max(created_at) as at from school_workspace_backups where school_id = $1",
+            [sRow.id],
+          );
+          const lastAt = (last.rows[0] as { at: Date | null }).at;
+          if (lastAt && Date.now() - lastAt.getTime() <= BACKUP_EVERY_MS) return;
+          await insertBackupRow(client, sRow.id, row.version, row.app_state, "periodic");
+          await pruneBackups(client, sRow.id);
+        });
+      } catch (error) {
+        console.error("[backup-worker] backup failed for a school", error);
+      }
+    }
+  } catch (error) {
+    console.error("[backup-worker] tick failed", error);
+  } finally {
+    backupWorkerRunning = false;
   }
 }
 

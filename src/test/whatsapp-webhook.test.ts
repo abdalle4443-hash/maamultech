@@ -318,6 +318,9 @@ describe.skipIf(!url)("whatsapp webhook against PostgreSQL", () => {
     process.env["WHATSAPP_VERIFY_TOKEN"] = "verify-me";
     process.env["WHATSAPP_APP_SECRET"] = "test-app-secret";
     api = await import("@/lib/backend.server");
+    // Phase 18.3: the pool is created at server boot in production; in tests
+    // it is created here, after DATABASE_URL is set and the module imported.
+    await api.initDbPool();
     pg = new (await import("pg")).Pool({ connectionString: url });
     // Run the Phase 15 migration itself, so the test also proves the
     // migration file creates the tables the webhook code expects.
@@ -340,6 +343,9 @@ describe.skipIf(!url)("whatsapp webhook against PostgreSQL", () => {
       }),
     );
 
+    // Phase 18: public signup is closed by default — this suite creates
+    // its school through signup, so open it explicitly for this suite.
+    process.env["SIGNUP_ENABLED"] = "true";
     const created = await api.postgresSignUp({
       data: {
         email: "wa-merge@test.com",

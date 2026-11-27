@@ -34,6 +34,41 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
   "Sign in": { so: "Gal", ar: "تسجيل الدخول" },
   "Sign out": { so: "Ka bax", ar: "تسجيل الخروج" },
   "Create account": { so: "Samee account", ar: "إنشاء حساب" },
+  "New school accounts are created by the MaamulTech administrator.": {
+    so: "Akoonnada cusub ee dugsiyada waxaa sameeya maamulaha MaamulTech.",
+    ar: "يتم إنشاء حسابات المدارس الجديدة من قبل مسؤول MaamulTech.",
+  },
+  "Your account was created. Sign in with your username.": {
+    so: "Akoonkaaga waa la sameeyay. Ku gal username-kaaga.",
+    ar: "تم إنشاء حسابك. سجّل الدخول باستخدام اسم المستخدم الخاص بك.",
+  },
+  "Invite staff": { so: "Ku casuum shaqaalaha", ar: "دعوة الموظفين" },
+  "Invite a teacher or cashier. They create their account from the link — it works once and expires in 7 days.":
+    {
+      so: "Ku casuum macallin ama kaashier. Akoonkooda waxay ka sameeyaan linkiga — hal mar ayuu shaqeeyaa wuxuuna dhacayaa 7 maalmood gudahood.",
+      ar: "ادعُ معلماً أو أمين صندوق. ينشئون حسابهم من الرابط — يعمل مرة واحدة وينتهي خلال 7 أيام.",
+    },
+  "Create invitation link": { so: "Samee linkiga casuumaadda", ar: "إنشاء رابط الدعوة" },
+  "Invitation created. Copy the link now — it is shown only once.": {
+    so: "Casuumaadda waa la sameeyay. Koobbi linkiga hadda — hal mar kaliya ayaa la tusayaa.",
+    ar: "تم إنشاء الدعوة. انسخ الرابط الآن — يظهر مرة واحدة فقط.",
+  },
+  "Pending invitations": { so: "Casuumaado sugaya", ar: "الدعوات المعلقة" },
+  "Enter an email address.": { so: "Geli ciwaanka emailka.", ar: "أدخل عنوان بريد إلكتروني." },
+  "Could not create the invitation.": {
+    so: "Casuumaadda lama sameyn karin.",
+    ar: "تعذّر إنشاء الدعوة.",
+  },
+  "Could not cancel the invitation.": {
+    so: "Casuumaadda lama joojin karin.",
+    ar: "تعذّر إلغاء الدعوة.",
+  },
+  "Invitation cancelled": { so: "Casuumaadda waa la joojiyay", ar: "تم إلغاء الدعوة" },
+  "Cancel the invitation for {{email}}?": {
+    so: "Ma joojinaysaa casuumaadda {{email}}?",
+    ar: "هل تريد إلغاء الدعوة لـ {{email}}؟",
+  },
+  Expires: { so: "Wuu dhacayaa", ar: "تنتهي" },
   "Back to sign in": { so: "Ku noqo galitaanka", ar: "العودة إلى تسجيل الدخول" },
   "Welcome, {name}": { so: "Ku soo dhawoow, {name}", ar: "مرحباً، {name}" },
   "MaamulTech School Management · Secure school workspace": {

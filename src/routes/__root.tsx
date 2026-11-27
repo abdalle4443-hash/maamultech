@@ -9,6 +9,7 @@ import {
   type ErrorComponentProps,
 } from "@tanstack/react-router";
 import type { ReactNode } from "react";
+import { useEffect } from "react";
 
 import { Toaster } from "@/components/ui/sonner";
 import { LanguageProvider } from "@/lib/i18n";
@@ -82,6 +83,10 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         content: "School management app: registration, invoices, payments records and attendance.",
       },
       { name: "theme-color", content: "#141d3d" },
+      { name: "mobile-web-app-capable", content: "yes" },
+      { name: "apple-mobile-web-app-capable", content: "yes" },
+      { name: "apple-mobile-web-app-status-bar-style", content: "black-translucent" },
+      { name: "apple-mobile-web-app-title", content: "MaamulTech" },
       { property: "og:title", content: "MaamulTech School Management" },
       {
         property: "og:description",
@@ -102,6 +107,9 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         href: appCss,
       },
       { rel: "icon", href: "/favicon.ico", type: "image/x-icon" },
+      // Phase 17 (PWA): installable on Android ("Add to Home Screen") and iOS.
+      { rel: "manifest", href: "/manifest.webmanifest" },
+      { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
     ],
   }),
   shellComponent: RootShell,
@@ -126,6 +134,17 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+
+  // Phase 17 (PWA): register the service worker in production builds only.
+  // Dev stays unregistered so Vite HMR is never cached; browsers without
+  // service-worker support simply skip this and the app works as before.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (!("serviceWorker" in navigator) || !import.meta.env.PROD) return;
+    navigator.serviceWorker.register("/sw.js").catch(() => {
+      // No PWA on this browser — the app works exactly as before.
+    });
+  }, []);
 
   return (
     <QueryClientProvider client={queryClient}>

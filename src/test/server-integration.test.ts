@@ -76,9 +76,20 @@ describe.skipIf(!url)("server functions against PostgreSQL", () => {
   beforeAll(async () => {
     process.env["DATABASE_URL"] = url as string;
     process.env["DATABASE_SSL"] = "false";
+    // Phase 18: public signup is closed by default — these tests exercise
+    // the signup path itself, so open it explicitly for this suite.
+    process.env["SIGNUP_ENABLED"] = "true";
     api = await import("@/lib/backend.server");
+    // Phase 18.3: the pool is created at server boot in production; in tests
+    // it is created here, after DATABASE_URL is set and the module imported.
+    await api.initDbPool();
     pg = new (await import("pg")).Pool({ connectionString: url });
     // Start clean: remove anything a previous run left behind.
+    // Phase 18: new-school invitations have no school to cascade from,
+    // so delete them before their inviter accounts.
+    await pg.query(
+      "delete from invitations where email like '%@test.com' or invited_by in (select id from app_users where email like '%@test.com')",
+    );
     await pg.query(
       "delete from school_applications where school_id in (select id from schools where email like '%@test.com')",
     );
@@ -397,6 +408,253 @@ describe.skipIf(!url)("server functions against PostgreSQL", () => {
     await api.postgresSignOut();
   });
 
+  // Phase 18: the raw token is the last path segment of the link.
+  const inviteToken = (url: string) => url.split("/invite/")[1] ?? "";
+
+  it("Phase 18: a super-admin invites a new school by link; accept creates the school, single-use only", async () => {
+    // A school admin may not invite a new school.
+    await api.postgresSignIn({ data: { username: "owner", password: "newpassword1" } });
+    await expect(
+      api.postgresCreateInvite({
+        data: { email: "newschool@test.com", role: "school_admin", schoolName: "New School" },
+      }),
+    ).rejects.toThrow(/permission/);
+    await api.postgresSignOut();
+    // The platform super-admin can.
+    await api.postgresSignIn({ data: { username: "root", password: "password1" } });
+    const created = await api.postgresCreateInvite({
+      data: { email: "newschool@test.com", role: "school_admin", schoolName: "New School" },
+    });
+    expect(created.success).toBe(true);
+    expect(created.invitationUrl).toMatch(/^http:\/\/localhost:5173\/invite\/[0-9a-f]{64}$/);
+    const token = inviteToken(created.invitationUrl);
+    // Only the hash is stored — the raw token never appears in the database.
+    const stored = await pg.query(
+      "select token_hash, school_id, school_name from invitations where email = $1",
+      ["newschool@test.com"],
+    );
+    expect(stored.rows[0].school_id).toBeNull();
+    expect(stored.rows[0].school_name).toBe("New School");
+    expect(stored.rows[0].token_hash).not.toBe(token);
+    expect(stored.rows[0].token_hash).toHaveLength(64);
+    // A second pending invite for the same email + school is refused.
+    await expect(
+      api.postgresCreateInvite({
+        data: { email: "newschool@test.com", role: "school_admin", schoolName: "New School" },
+      }),
+    ).rejects.toThrow(/already has a pending invitation/);
+    await api.postgresSignOut();
+    // Preview works before accept.
+    const preview = await api.postgresInvitePreview({ data: { token } });
+    expect(preview.email).toBe("newschool@test.com");
+    expect(preview.role).toBe("school_admin");
+    expect(preview.schoolName).toBe("New School");
+    expect(preview.isNewSchool).toBe(true);
+    // Accept creates the school (active) + admin user + membership.
+    const accepted = await api.postgresAcceptInvite({
+      data: { token, fullName: "New Admin", password: "password1" },
+    });
+    expect(accepted.success).toBe(true);
+    expect(accepted.username).toBe("newschool");
+    expect(accepted.role).toBe("school_admin");
+    const school = await pg.query(
+      "select s.id, s.status from schools s join school_memberships m on m.school_id = s.id join app_users u on u.id = m.user_id where u.email = $1",
+      ["newschool@test.com"],
+    );
+    expect(school.rows[0].status).toBe("active");
+    const sub = await pg.query(
+      "select plan, status from school_subscriptions where school_id = $1",
+      [school.rows[0].id],
+    );
+    expect(sub.rows[0]).toEqual({ plan: "trial", status: "trial" });
+    // Single-use: the same link is dead now.
+    await expect(api.postgresInvitePreview({ data: { token } })).rejects.toThrow(
+      /expired|already used/,
+    );
+    await expect(
+      api.postgresAcceptInvite({ data: { token, fullName: "Again", password: "password1" } }),
+    ).rejects.toThrow(/invalid, expired, or already used/);
+    // The new admin signs in with their username.
+    const login = await api.postgresSignIn({
+      data: { username: "newschool", password: "password1" },
+    });
+    expect(login.user.user_metadata.school_name).toBe("New School");
+    expect(login.user.user_metadata.role).toBe("school_admin");
+    await api.postgresSignOut();
+  });
+
+  it("Phase 18: a school admin invites a teacher; the teacher sees no finance data", async () => {
+    await api.postgresSignIn({ data: { username: "owner", password: "newpassword1" } });
+    // Put real finance data in the school first, so the projection has
+    // something to hide.
+    const { version } = await api.postgresLoadSchoolData();
+    const invoice = {
+      id: "inv-t1",
+      number: "INV-0001",
+      studentId: "t1",
+      address: "",
+      reference: "",
+      location: "",
+      date: "2026-11-27",
+      requiredDate: "2026-11-27",
+      lines: [
+        {
+          id: "l1",
+          serviceId: null,
+          description: "Lacag Bille",
+          unit: "month",
+          quantity: 1,
+          unitPrice: 12,
+          taxPct: 0,
+        },
+      ],
+      discount: 0,
+      batchId: null,
+      createdAt: "2026-11-27",
+    };
+    const payment = {
+      id: "pay-t1",
+      number: "PAY-0001",
+      invoiceId: "inv-t1",
+      amount: 12,
+      method: "Cash" as const,
+      date: "2026-11-27",
+      reference: "",
+      note: "",
+      createdAt: "2026-11-27",
+    };
+    const saved = await api.postgresSaveSchoolData({
+      data: {
+        state: withStudents(["t1"], { invoices: [invoice], payments: [payment] }),
+        baseVersion: version,
+      },
+    });
+    expect(saved.ok).toBe(true);
+    // The school admin invites a teacher.
+    const teacherInvite = await api.postgresCreateInvite({
+      data: { email: "teacher1@test.com", role: "teacher" },
+    });
+    expect(teacherInvite.success).toBe(true);
+    expect(teacherInvite.invitationUrl).toMatch(/\/invite\/[0-9a-f]{64}$/);
+    // A second pending invite for the same email + role is refused.
+    await expect(
+      api.postgresCreateInvite({ data: { email: "teacher1@test.com", role: "teacher" } }),
+    ).rejects.toThrow(/already has a pending invitation/);
+    await api.postgresSignOut();
+    const token = inviteToken(teacherInvite.invitationUrl);
+    const preview = await api.postgresInvitePreview({ data: { token } });
+    expect(preview.role).toBe("teacher");
+    expect(preview.schoolName).toBe("Test School");
+    expect(preview.isNewSchool).toBe(false);
+    const accepted = await api.postgresAcceptInvite({
+      data: { token, fullName: "Teacher One", password: "password1" },
+    });
+    expect(accepted.success).toBe(true);
+    expect(accepted.username).toBe("teacher1");
+    const member = await asSchool(
+      "select role, status from school_memberships m join app_users u on u.id = m.user_id where m.school_id = $1 and u.email = $2",
+      [schoolId, "teacher1@test.com"],
+    );
+    expect(member.rows[0]).toEqual({ role: "teacher", status: "active" });
+    // The teacher signs in and loads the workspace: no finance data, no
+    // students (no classes linked), even though the school has them.
+    const login = await api.postgresSignIn({
+      data: { username: "teacher1", password: "password1" },
+    });
+    expect(login.user.user_metadata.role).toBe("teacher");
+    // A teacher may not invite anyone.
+    await expect(
+      api.postgresCreateInvite({ data: { email: "other@test.com", role: "cashier" } }),
+    ).rejects.toThrow(/permission/);
+    const loaded = await api.postgresLoadSchoolData();
+    expect(loaded.state?.invoices).toEqual([]);
+    expect(loaded.state?.payments).toEqual([]);
+    expect(loaded.state?.students).toEqual([]);
+    // A teacher cannot delete finance data through a direct save either:
+    // the server keeps its stored copy and ignores the edit.
+    const attempt = await api.postgresSaveSchoolData({
+      data: {
+        state: withStudents(["t1"], { invoices: [], payments: [] }),
+        baseVersion: loaded.version,
+      },
+    });
+    expect(attempt.ok).toBe(true);
+    const stored = await asSchool(
+      "select app_state->'invoices' as inv from school_workspace_data where school_id = $1",
+      [schoolId],
+    );
+    expect(JSON.stringify(stored.rows[0].inv ?? [])).toContain("INV-0001");
+    await api.postgresSignOut();
+  });
+
+  it("Phase 18: expired and cancelled invitations are dead, and a cancelled one can be re-created", async () => {
+    await api.postgresSignIn({ data: { username: "owner", password: "newpassword1" } });
+    const expired = await api.postgresCreateInvite({
+      data: { email: "expired@test.com", role: "cashier" },
+    });
+    const expiredToken = inviteToken(expired.invitationUrl);
+    await pg.query(
+      "update invitations set expires_at = now() - interval '1 day' where email = $1",
+      ["expired@test.com"],
+    );
+    await expect(api.postgresInvitePreview({ data: { token: expiredToken } })).rejects.toThrow(
+      /expired|already used/,
+    );
+    await expect(
+      api.postgresAcceptInvite({
+        data: { token: expiredToken, fullName: "Expired", password: "password1" },
+      }),
+    ).rejects.toThrow(/invalid, expired, or already used/);
+    // Cancel a pending invite: the link dies, and a fresh one can be made.
+    const toCancel = await api.postgresCreateInvite({
+      data: { email: "cancelled@test.com", role: "cashier" },
+    });
+    const cancelledToken = inviteToken(toCancel.invitationUrl);
+    const listed = await api.postgresListInvites();
+    const row = listed.find((r: { email: string }) => r.email === "cancelled@test.com");
+    expect(row).toBeDefined();
+    await api.postgresRevokeInvite({ data: { id: row.id } });
+    await expect(api.postgresInvitePreview({ data: { token: cancelledToken } })).rejects.toThrow(
+      /expired|already used/,
+    );
+    const recreated = await api.postgresCreateInvite({
+      data: { email: "cancelled@test.com", role: "cashier" },
+    });
+    expect(recreated.success).toBe(true);
+    await api.postgresSignOut();
+  });
+
+  it("Phase 18: public signup stays closed unless SIGNUP_ENABLED is set", async () => {
+    const saved = process.env["SIGNUP_ENABLED"];
+    try {
+      delete process.env["SIGNUP_ENABLED"];
+      await expect(
+        api.postgresSignUp({
+          data: {
+            email: "closed@test.com",
+            password: "password1",
+            fullName: "Closed",
+            schoolName: "Closed School",
+          },
+        }),
+      ).rejects.toThrow(/Registration is closed/);
+      process.env["SIGNUP_ENABLED"] = "true";
+      const created = await api.postgresSignUp({
+        data: {
+          email: "closed@test.com",
+          password: "password1",
+          fullName: "Closed",
+          schoolName: "Closed School",
+        },
+      });
+      expect(created.username).toBe("closed");
+    } finally {
+      if (saved === undefined) delete process.env["SIGNUP_ENABLED"];
+      else process.env["SIGNUP_ENABLED"] = saved;
+    }
+    await api.postgresSignOut();
+  });
+
   it("backs up, lists, downloads and restores the workspace (Phase 14)", async () => {
     await api.postgresSignIn({ data: { username: "owner", password: "newpassword1" } });
     const v0 = (await api.postgresLoadSchoolData()).version;
@@ -439,6 +697,26 @@ describe.skipIf(!url)("server functions against PostgreSQL", () => {
     expect(audit.rowCount).toBeGreaterThanOrEqual(1);
     // Restoring the same backup again still works (the safety backup is fresh each time).
     await api.postgresRestoreBackup({ data: { id: created.id } });
+    await api.postgresSignOut();
+  });
+
+  it("Phase 18.1: the automatic hourly backup worker writes a periodic backup", async () => {
+    await api.postgresSignIn({ data: { username: "owner", password: "newpassword1" } });
+    // Start from no backups for this school, so the tick must write one.
+    await asSchool("delete from school_workspace_backups where school_id = $1", [schoolId]);
+    await api.backupWorkerTick();
+    const listed = await api.postgresListBackups();
+    const periodic = listed.filter((r: { reason: string }) => r.reason === "periodic");
+    expect(periodic.length).toBe(1);
+    // A second tick within the hour writes nothing new.
+    await api.backupWorkerTick();
+    const again = await api.postgresListBackups();
+    expect(again.filter((r: { reason: string }) => r.reason === "periodic").length).toBe(1);
+    // The other school got its own periodic backup too, but it is not listed here.
+    await api.postgresSignOut();
+    await api.postgresSignIn({ data: { username: "root", password: "password1" } });
+    const theirs = await api.postgresListBackups();
+    expect(theirs.some((r: { id: string }) => r.id === periodic[0].id)).toBe(false);
     await api.postgresSignOut();
   });
 

@@ -21,8 +21,12 @@ import { PasswordInput } from "@/components/ui/password-input";
 import { pageHead } from "@/lib/head";
 import {
   adminResetPassword,
+  createInvite,
   downloadFile,
+  listInvites,
   listSchoolUsers,
+  revokeInvite,
+  type InviteRow,
   type SchoolUserRow,
 } from "@/lib/backend";
 import { useT } from "@/lib/i18n";
@@ -155,8 +159,154 @@ function UsersPage() {
       }
     >
       <SampleNotice />
+      <InviteStaffCard />
       <UsersTable />
     </PageShell>
+  );
+}
+
+/** Phase 18: invite a teacher or cashier. The link is shown once — only
+ *  its hash is stored — so copy it and share it with the new staff member. */
+function InviteStaffCard() {
+  const t = useT();
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState<"teacher" | "cashier">("teacher");
+  const [link, setLink] = useState("");
+  const [message, setMessage] = useState("");
+  const [pending, setPending] = useState<InviteRow[]>([]);
+  const [busy, setBusy] = useState(false);
+
+  const loadPending = useCallback(async () => {
+    try {
+      setPending(await listInvites());
+    } catch {
+      // The invite list is a bonus; the users table still works without it.
+    }
+  }, []);
+  useEffect(() => {
+    void loadPending();
+  }, [loadPending]);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!email.trim()) {
+      setMessage(t("Enter an email address."));
+      return;
+    }
+    setBusy(true);
+    setMessage("");
+    setLink("");
+    try {
+      const result = await createInvite(email.trim(), role);
+      setMessage(t("Invitation created. Copy the link now — it is shown only once."));
+      setLink(result.invitationUrl);
+      setEmail("");
+      await loadPending();
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : t("Could not create the invitation."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function cancel(invite: InviteRow) {
+    if (
+      !window.confirm(
+        t("Cancel the invitation for {{email}}?").replace("{{email}}", invite.email),
+      )
+    )
+      return;
+    setBusy(true);
+    try {
+      await revokeInvite(invite.id);
+      toast.success(t("Invitation cancelled"));
+      await loadPending();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t("Could not cancel the invitation."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card>
+      <CardTitle>{t("Invite staff")}</CardTitle>
+      <p className="mb-3 text-sm text-muted-foreground">
+        {t(
+          "Invite a teacher or cashier. They create their account from the link — it works once and expires in 7 days.",
+        )}
+      </p>
+      <form className="flex flex-wrap gap-2" onSubmit={submit}>
+        <Input
+          type="email"
+          required
+          className="h-10 min-w-0 flex-1"
+          placeholder="name@example.com"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+        />
+        <NativeSelect
+          className="h-10 w-auto"
+          value={role}
+          onChange={(e) => setRole(e.target.value as "teacher" | "cashier")}
+          aria-label={t("Role / Level")}
+        >
+          <option value="teacher">{t("Teacher")}</option>
+          <option value="cashier">{t("Cashier")}</option>
+        </NativeSelect>
+        <Button type="submit" disabled={busy}>
+          {busy ? t("Please wait…") : t("Create invitation link")}
+        </Button>
+      </form>
+      {message && (
+        <p role="status" className="mt-3 text-sm text-muted-foreground">
+          {message}
+        </p>
+      )}
+      {link && (
+        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-muted p-2">
+          <span className="min-w-0 flex-1 truncate text-xs">{link}</span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => void navigator.clipboard.writeText(link)}
+          >
+            {t("Copy invite link")}
+          </Button>
+        </div>
+      )}
+      {pending.length > 0 && (
+        <div className="mt-3">
+          <div className="text-sm font-semibold">{t("Pending invitations")}</div>
+          <ul className="divide-y text-sm">
+            {pending.map((invite) => (
+              <li
+                key={invite.id}
+                className="flex flex-wrap items-center justify-between gap-3 py-2"
+              >
+                <div className="min-w-0">
+                  <div className="font-semibold">{invite.email}</div>
+                  <div className="text-xs text-muted-foreground">
+                    {roleLabel(invite.role, t)} · {t("Expires")}{" "}
+                    {new Date(invite.expires_at).toLocaleDateString()}
+                  </div>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="text-destructive"
+                  disabled={busy}
+                  onClick={() => void cancel(invite)}
+                >
+                  {t("Cancel")}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </Card>
   );
 }
 

@@ -7,16 +7,24 @@
  *   node --env-file=.env scripts/admin.mjs reject <school-id>
  *   node --env-file=.env scripts/admin.mjs reset-password <email> [new-password]
  *   node --env-file=.env scripts/admin.mjs make-super-admin <email>
+ *   node --env-file=.env scripts/admin.mjs create-school <email> <full-name> <school-name> [password]
  *
  * `reset-password` without a password generates a random one and prints it once.
  * `make-super-admin` lets that person approve schools at /admin in the app.
+ * `create-school` is the ONLY way to onboard a new paying school now that
+ * public signup is closed (Phase 18): it creates the owner account, the
+ * school (active) and the school_admin membership exactly like signup used
+ * to, and prints the login username. Names with spaces need quotes in the
+ * shell, e.g. create-school admin@school.so "Axmed Cali" "Al-Nuur Secondary School".
+ * Against the live database use a separate .env.neon file (never overwrite
+ * the local .env): node --env-file=.env.neon scripts/admin.mjs create-school ...
  */
 import { randomBytes, scrypt as scryptCb } from "node:crypto";
 import { promisify } from "node:util";
 import pg from "pg";
 
 const scrypt = promisify(scryptCb);
-const [command, arg1, arg2] = process.argv.slice(2);
+const [command, arg1, arg2, arg3, arg4] = process.argv.slice(2);
 
 function sslOption() {
   const mode = (process.env.DATABASE_SSL ?? "true").trim().toLowerCase();
@@ -38,8 +46,36 @@ function usage() {
   approve <school-id>
   reject <school-id>
   reset-password <email> [new-password]
-  make-super-admin <email>`);
+  make-super-admin <email>
+  create-school <email> <full-name> <school-name> [password]`);
   process.exit(1);
+}
+
+/** Phase 18: same username rules as signup — the email local-part, cleaned. */
+function usernameFromEmail(email) {
+  return (email.split("@")[0] ?? "").toLowerCase().replace(/[^a-z0-9._-]/g, "") || "user";
+}
+
+/** First free username: base, base-2, base-3… (usernames are unique). */
+async function findFreeUsername(base) {
+  let candidate = base;
+  let n = 2;
+  for (;;) {
+    const r = await pool.query("select 1 from app_users where lower(username) = $1", [candidate]);
+    if (!r.rowCount) return candidate;
+    candidate = `${base}-${n++}`;
+  }
+}
+
+function schoolSlug(name) {
+  const base =
+    name
+      .toLowerCase()
+      .normalize("NFKD")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 42) || "school";
+  return `${base}-${randomBytes(3).toString("hex")}`;
 }
 
 if (!process.env.DATABASE_URL) {
@@ -128,6 +164,63 @@ try {
     );
     if (!r.rowCount) throw new Error("No account with that email.");
     console.log("Done. They can now open /admin after signing in.");
+  } else if (command === "create-school") {
+    // Phase 18: the only way to onboard a new school now that public signup
+    // is closed. Same rows as signup used to create (owner + active school
+    // + active school_admin membership + application + trial subscription),
+    // so the new school can sign in immediately.
+    const email = (arg1 ?? "").trim().toLowerCase();
+    const fullName = (arg2 ?? "").trim();
+    const schoolName = (arg3 ?? "").trim();
+    const password = arg4 ?? randomBytes(9).toString("base64url");
+    if (
+      !email ||
+      !email.includes("@") ||
+      email.length > 200 ||
+      !fullName ||
+      fullName.length > 120 ||
+      !schoolName ||
+      schoolName.length > 160
+    )
+      usage();
+    if (password.length < 8) throw new Error("Password must contain at least 8 characters.");
+    const username = await findFreeUsername(usernameFromEmail(email));
+    const client = await pool.connect();
+    try {
+      await client.query("begin");
+      const inserted = await client.query(
+        "insert into app_users (email, username, full_name, password_hash, email_verified_at) values ($1, $2, $3, $4, now()) returning id",
+        [email, username, fullName, await hash(password)],
+      );
+      const userId = inserted.rows[0].id;
+      const school = await client.query(
+        "insert into schools (name, slug, email, status) values ($1, $2, $3, 'active') returning id",
+        [schoolName, schoolSlug(schoolName), email],
+      );
+      const schoolId = school.rows[0].id;
+      await client.query(
+        "insert into school_memberships (school_id, user_id, role, status, is_primary) values ($1, $2, 'school_admin', 'active', true)",
+        [schoolId, userId],
+      );
+      await client.query("insert into school_applications (school_id, requested_by) values ($1, $2)", [
+        schoolId,
+        userId,
+      ]);
+      await client.query(
+        "insert into school_subscriptions (school_id, plan, billing_cycle, status) values ($1, 'trial', 'free', 'trial')",
+        [schoolId],
+      );
+      await client.query("commit");
+      console.log(
+        `Created school "${schoolName}" (${schoolId}).\nLogin username: ${username}\nPassword: ${password}\nThe account is active — they can sign in right away.`,
+      );
+    } catch (error) {
+      await client.query("rollback").catch(() => {});
+      if (error.code === "23505") throw new Error("An account with this email already exists.");
+      throw error;
+    } finally {
+      client.release();
+    }
   } else {
     usage();
   }

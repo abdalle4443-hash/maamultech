@@ -6,10 +6,15 @@ import {
   postgresAdminUpdateSubscription,
   postgresAdminReviewApplication,
   postgresAcceptInvitation,
+  postgresAcceptInvite,
   postgresCreateInvitation,
+  postgresCreateInvite,
   postgresCreateSchoolAdminInvitation,
   postgresInvitationPreview,
+  postgresInvitePreview,
   postgresListInvitations,
+  postgresListInvites,
+  postgresRevokeInvite,
   postgresResendInvitation,
   postgresRevokeInvitation,
   postgresRequestPasswordReset,
@@ -23,6 +28,7 @@ import {
   postgresSignIn,
   postgresSignOut,
   postgresSignUp,
+  postgresSignupStatus,
   postgresAdminEnterSchool,
   postgresAdminExitSchool,
   postgresAdminSetSchoolLock,
@@ -48,6 +54,9 @@ import {
   type ExtractedResultRow,
   type InvitationPreview,
   type InvitationRow,
+  type InvitePreview,
+  type InviteRole,
+  type InviteRow,
   type PlatformSchoolRow,
   type SchoolUserRow,
   type UploadedFileRow,
@@ -69,6 +78,9 @@ export type {
   ExtractedResultRow,
   InvitationPreview,
   InvitationRow,
+  InvitePreview,
+  InviteRole,
+  InviteRow,
   PlatformSchoolRow,
   SchoolUserRow,
   UploadedFileRow,
@@ -100,6 +112,10 @@ export async function createAccount(
   schoolName: string,
 ) {
   return postgresSignUp({ data: { email, password, fullName, schoolName } });
+}
+/** Phase 18: is public self-service signup open? Closed unless SIGNUP_ENABLED=true. */
+export async function getSignupStatus(): Promise<{ enabled: boolean }> {
+  return postgresSignupStatus();
 }
 /** Phase 7 (item 14a): sign in with username + password only (never email). */
 export async function loginAccount(username: string, password: string): Promise<AuthSession> {
@@ -190,6 +206,35 @@ export async function resendInvitation(id: string) {
 
 export async function createSchoolAdminInvitation(schoolId: string, email: string) {
   return postgresCreateSchoolAdminInvitation({ data: { schoolId, email } });
+}
+
+/** Phase 18: create a single-use invitation link (no email is sent). */
+export async function createInvite(
+  email: string,
+  role: InviteRole,
+  schoolName?: string,
+) {
+  return postgresCreateInvite({
+    data: { email, role, ...(schoolName ? { schoolName } : {}) },
+  });
+}
+
+export async function listInvites(): Promise<InviteRow[]> {
+  return postgresListInvites();
+}
+
+export async function getInvitePreview(token: string): Promise<InvitePreview> {
+  return postgresInvitePreview({ data: { token } });
+}
+
+export async function acceptInvite(token: string, fullName?: string, password?: string) {
+  return postgresAcceptInvite({
+    data: { token, ...(fullName ? { fullName } : {}), ...(password ? { password } : {}) },
+  });
+}
+
+export async function revokeInvite(id: string) {
+  return postgresRevokeInvite({ data: { id } });
 }
 
 export async function listPlatformSchools(): Promise<PlatformSchoolRow[]> {

@@ -4,9 +4,11 @@ import type { AppState } from "./types";
 /**
  * Phase 14 — in-app Backup & Restore.
  *
- * The server already takes automatic backups (see `school_workspace_backups`,
- * written by `postgresSaveSchoolData` in backend.server.ts: hourly, and one
- * before a large deletion; the latest 30 are kept). This module holds the
+ * The server takes automatic backups (see `school_workspace_backups`): an
+ * hourly worker (`backupWorkerTick` in backend.server.ts) writes a
+ * "periodic" backup of every school whose last backup is over an hour
+ * old, and `postgresSaveSchoolData` writes one more before a large
+ * deletion; the latest 30 per school are kept. This module holds the
  * pure, unit-testable logic around those backups: the downloaded-file format,
  * its validation, and display helpers. The server functions in
  * backend.server.ts and the Backup card in settings.tsx use it.

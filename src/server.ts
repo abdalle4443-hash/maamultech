@@ -1,5 +1,19 @@
 import { handleWhatsAppWebhook } from "./lib/whatsapp-webhook.server";
+import { ensureBackupWorkerStarted, initDbPool } from "./lib/backend.server";
 import "./lib/error-capture";
+
+// Phase 18.3: create the database pool once, at server boot, before anything
+// can use the database. pg is loaded by initDbPool() via a dynamic import, so
+// it never enters the Vite dev client graph (a static import — or the 18.2
+// createRequire — crashed the browser; see backend.server.ts).
+await initDbPool();
+
+// Phase 18.1: automatic hourly backups run in this server process.
+// Started here — at server start — not lazily on first database use, so
+// an idle school still gets its hourly backup. (The lazy db() call is
+// kept as well, for dev/HMR reloads; the globalThis flag prevents a
+// second start.)
+ensureBackupWorkerStarted();
 
 import { consumeLastCapturedError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";

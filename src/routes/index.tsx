@@ -10,6 +10,7 @@ import { LanguageSwitcher, useT } from "@/lib/i18n";
 import {
   backendConfigured,
   backendSetupMessage,
+  getSignupStatus,
   requestPasswordReset,
   uploadFile,
 } from "@/lib/backend";
@@ -87,7 +88,34 @@ function LoginPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  // Phase 18: public signup is closed by default. Ask the server whether
+  // it is open; until it answers, signup stays hidden (closed).
+  const [signupEnabled, setSignupEnabled] = useState(false);
   const t = useT();
+
+  useEffect(() => {
+    let live = true;
+    void getSignupStatus()
+      .then((s) => {
+        if (live) setSignupEnabled(s.enabled);
+      })
+      .catch(() => {
+        // Keep signup closed if the status cannot be read.
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  // Phase 18: after accepting an invitation the user lands here with
+  // ?invite=accepted&username=... — pre-fill the username and say so.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("invite") !== "accepted") return;
+    const invitedUsername = params.get("username") ?? "";
+    if (invitedUsername) setUsername(invitedUsername);
+    setNotice(t("Your account was created. Sign in with your username."));
+  }, [t]);
 
   useEffect(() => {
     if (!session) return;
@@ -101,6 +129,12 @@ function LoginPage() {
     setNotice("");
     if (!backendConfigured) {
       setError(backendSetupMessage);
+      return;
+    }
+    // Phase 18: the signup form cannot be reached while closed (the link
+    // is hidden), but never trust the UI alone — the server rejects it too.
+    if (mode === "signup" && !signupEnabled) {
+      setError(t("New school accounts are created by the MaamulTech administrator."));
       return;
     }
     if (mode === "forgot") {
@@ -362,30 +396,43 @@ function LoginPage() {
                 ? t("Create account")
                 : t("Send reset link")}
         </Button>
-        <p className="text-center text-sm text-muted-foreground">
-          {mode === "login"
-            ? t("First time using MaamulTech? ")
-            : mode === "signup"
-              ? t("Already have an account? ")
-              : t("Remembered your password? ")}
-          <button
-            type="button"
-            className="font-bold text-primary underline-offset-4 hover:underline"
-            onClick={() => {
-              setMode(mode === "login" ? "signup" : "login");
-              setError("");
-              setNotice("");
-            }}
-          >
-            {mode === "login" ? t("Create account") : t("Back to sign in")}
-          </button>
-        </p>
-      </form>
-      <p className="mt-6 max-w-sm text-center text-xs text-header-muted">
-        {t(
-          "Your account and school records are stored securely in the connected database. Sign up once, then use Sign in whenever you return. No real payments are processed.",
+        {/* Phase 18: while public signup is closed there is no "Create
+            account" link at all — only the administrator creates schools.
+            The "Back to sign in" link in forgot-password mode stays. */}
+        {signupEnabled || mode !== "login" ? (
+          <p className="text-center text-sm text-muted-foreground">
+            {mode === "login"
+              ? t("First time using MaamulTech? ")
+              : mode === "signup"
+                ? t("Already have an account? ")
+                : t("Remembered your password? ")}
+            <button
+              type="button"
+              className="font-bold text-primary underline-offset-4 hover:underline"
+              onClick={() => {
+                setMode(mode === "login" ? "signup" : "login");
+                setError("");
+                setNotice("");
+              }}
+            >
+              {mode === "login" ? t("Create account") : t("Back to sign in")}
+            </button>
+          </p>
+        ) : (
+          <p className="text-center text-sm text-muted-foreground">
+            {t("New school accounts are created by the MaamulTech administrator.")}
+          </p>
         )}
-      </p>
+      </form>
+      {/* Phase 18: the "Sign up once…" footer only applies while public
+          signup is open. */}
+      {signupEnabled && (
+        <p className="mt-6 max-w-sm text-center text-xs text-header-muted">
+          {t(
+            "Your account and school records are stored securely in the connected database. Sign up once, then use Sign in whenever you return. No real payments are processed.",
+          )}
+        </p>
+      )}
     </div>
   );
 }

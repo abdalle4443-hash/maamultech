@@ -36,6 +36,7 @@ import { Route as SchoolSettingsRouteImport } from './routes/_school/settings'
 import { Route as SchoolTeachersRouteImport } from './routes/_school/teachers'
 import { Route as SchoolTimetableRouteImport } from './routes/_school/timetable'
 import { Route as SchoolUsersRouteImport } from './routes/_school/users'
+import { Route as InviteTokenRouteImport } from './routes/invite.$token'
 import { Route as SchoolInvoicesIndexRouteImport } from './routes/_school/invoices/index'
 import { Route as SchoolInvoicesInvoiceIdRouteImport } from './routes/_school/invoices/$invoiceId'
 import { Route as SchoolInvoicesDashboardRouteImport } from './routes/_school/invoices/dashboard'
@@ -175,6 +176,11 @@ const SchoolUsersRoute = SchoolUsersRouteImport.update({
   path: '/users',
   getParentRoute: () => SchoolRoute,
 } as any)
+const InviteTokenRoute = InviteTokenRouteImport.update({
+  id: '/invite/$token',
+  path: '/invite/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SchoolInvoicesIndexRoute = SchoolInvoicesIndexRouteImport.update({
   id: '/invoices/',
   path: '/invoices/',
@@ -223,6 +229,7 @@ export interface FileRoutesByFullPath {
   '/teachers': typeof SchoolTeachersRoute
   '/timetable': typeof SchoolTimetableRoute
   '/users': typeof SchoolUsersRoute
+  '/invite/$token': typeof InviteTokenRoute
   '/invoices/$invoiceId': typeof SchoolInvoicesInvoiceIdRoute
   '/invoices/dashboard': typeof SchoolInvoicesDashboardRoute
   '/invoices/new': typeof SchoolInvoicesNewRoute
@@ -255,6 +262,7 @@ export interface FileRoutesByTo {
   '/teachers': typeof SchoolTeachersRoute
   '/timetable': typeof SchoolTimetableRoute
   '/users': typeof SchoolUsersRoute
+  '/invite/$token': typeof InviteTokenRoute
   '/invoices/$invoiceId': typeof SchoolInvoicesInvoiceIdRoute
   '/invoices/dashboard': typeof SchoolInvoicesDashboardRoute
   '/invoices/new': typeof SchoolInvoicesNewRoute
@@ -289,6 +297,7 @@ export interface FileRoutesById {
   '/_school/teachers': typeof SchoolTeachersRoute
   '/_school/timetable': typeof SchoolTimetableRoute
   '/_school/users': typeof SchoolUsersRoute
+  '/invite/$token': typeof InviteTokenRoute
   '/_school/invoices/$invoiceId': typeof SchoolInvoicesInvoiceIdRoute
   '/_school/invoices/dashboard': typeof SchoolInvoicesDashboardRoute
   '/_school/invoices/new': typeof SchoolInvoicesNewRoute
@@ -323,6 +332,7 @@ export interface FileRouteTypes {
     | '/teachers'
     | '/timetable'
     | '/users'
+    | '/invite/$token'
     | '/invoices/$invoiceId'
     | '/invoices/dashboard'
     | '/invoices/new'
@@ -355,6 +365,7 @@ export interface FileRouteTypes {
     | '/teachers'
     | '/timetable'
     | '/users'
+    | '/invite/$token'
     | '/invoices/$invoiceId'
     | '/invoices/dashboard'
     | '/invoices/new'
@@ -388,6 +399,7 @@ export interface FileRouteTypes {
     | '/_school/teachers'
     | '/_school/timetable'
     | '/_school/users'
+    | '/invite/$token'
     | '/_school/invoices/$invoiceId'
     | '/_school/invoices/dashboard'
     | '/_school/invoices/new'
@@ -401,6 +413,7 @@ export interface RootRouteChildren {
   AdminRoute: typeof AdminRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   VerifyEmailRoute: typeof VerifyEmailRoute
+  InviteTokenRoute: typeof InviteTokenRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -594,6 +607,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SchoolUsersRouteImport
       parentRoute: typeof SchoolRoute
     }
+    '/invite/$token': {
+      id: '/invite/$token'
+      path: '/invite/$token'
+      fullPath: '/invite/$token'
+      preLoaderRoute: typeof InviteTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/_school/invoices/': {
       id: '/_school/invoices/'
       path: '/invoices'
@@ -691,6 +711,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminRoute: AdminRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   VerifyEmailRoute: VerifyEmailRoute,
+  InviteTokenRoute: InviteTokenRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
