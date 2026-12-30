@@ -68,7 +68,8 @@ const ADMIN_SCHOOL_COOKIE = "saafi_admin_school";
 const SESSION_DAYS = 30;
 const BACKUP_EVERY_MS = 60 * 60 * 1000;
 /** Phase 14: BACKUPS_KEPT lives in ./backup (single source). */
-let pool: Pool | undefined;
+const poolGlobal = globalThis as typeof globalThis & { __maamultechPool?: Pool };
+let pool: Pool | undefined = poolGlobal.__maamultechPool;
 
 /**
  * Phase 18.3: pg reaches this module ONLY through initDbPool(), which the
@@ -101,6 +102,7 @@ export async function initDbPool(): Promise<void> {
     }
     const { Pool } = await import("pg");
     pool = new Pool({ connectionString, ssl: sslOption(), max: 10, idleTimeoutMillis: 30_000 });
+    poolGlobal.__maamultechPool = pool;
   })();
   try {
     await poolInitPromise;
@@ -125,6 +127,7 @@ function sslOption(): false | { rejectUnauthorized: boolean; ca?: string } {
 }
 
 function db(): Pool {
+  if (!pool) pool = poolGlobal.__maamultechPool;
   if (!pool) {
     throw new Error("Database pool is not initialized — call initDbPool() at server startup");
   }
