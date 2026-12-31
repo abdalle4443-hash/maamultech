@@ -77,7 +77,15 @@ import {
   type AnnouncementPriority,
 } from "./phase19";
 import {
+  dailySummary,
+  expenseReport,
+  lowBalanceAlerts,
   matchMobileMoneySms,
+  matchSalarySms,
+  suggestExpenseCategory,
+  unmatchedWarnings,
+  type DailySummary,
+  type ExpenseCategory,
   parseSmsPaste,
   providerPaymentMethod,
   summarizeMobileMoney,
@@ -4389,6 +4397,18 @@ async function ensurePhase20Tables(): Promise<void> {
       create index if not exists school_mobile_money_school_idx
         on public.school_mobile_money_txns(school_id, status, created_at desc);
     `);
+    await db().query(`
+      alter table public.school_mobile_money_txns
+        add column if not exists category text
+          check (category in ('salary','rent','electricity','transport','other')),
+        add column if not exists employee_id text,
+        add column if not exists payroll_record_id text;
+      create table if not exists public.school_mobile_money_settings (
+        school_id uuid primary key references public.schools(id) on delete cascade,
+        low_balance_threshold_usd numeric,
+        updated_at timestamptz not null default now()
+      );
+    `);
     await db()
       .query(
         `do $$ begin
@@ -4430,6 +4450,9 @@ export interface MobileMoneyRow {
   matchedInvoiceId: string | null;
   matchedStudentId: string | null;
   paymentId: string | null;
+  category: ExpenseCategory | null;
+  employeeId: string | null;
+  payrollRecordId: string | null;
   createdAt: string;
 }
 
@@ -4452,6 +4475,9 @@ interface MobileMoneyDbRow {
   matched_invoice_id: string | null;
   matched_student_id: string | null;
   payment_id: string | null;
+  category: string | null;
+  employee_id: string | null;
+  payroll_record_id: string | null;
   created_at: Date;
 }
 
@@ -4480,6 +4506,9 @@ function mobileMoneyRow(row: MobileMoneyDbRow): MobileMoneyRow {
     matchedInvoiceId: row.matched_invoice_id,
     matchedStudentId: row.matched_student_id,
     paymentId: row.payment_id,
+    category: (row.category as ExpenseCategory | null) ?? null,
+    employeeId: row.employee_id ?? null,
+    payrollRecordId: row.payroll_record_id ?? null,
     createdAt: new Date(row.created_at).toISOString(),
   };
 }
@@ -4612,14 +4641,28 @@ export const postgresImportMobileMoneySms = createServerFn({ method: "POST" })
         let paymentId: string | null = null;
         let matchedInvoiceId: string | null = null;
         let matchedStudentId: string | null = null;
+        // Phase 21: outgoing money — categorize; a salary to a teacher's
+        // phone for exactly their salary ticks payroll by itself.
+        const month = (txn.date ?? new Date().toISOString().slice(0, 10)).slice(0, 7);
+        const salary =
+          txn.direction === "out"
+            ? matchSalarySms(txn, state.employees ?? [], state.payrollRecords ?? [], month)
+            : null;
+        const category: ExpenseCategory | null =
+          txn.direction === "out"
+            ? salary && salary.status !== "unmatched"
+              ? "salary"
+              : suggestExpenseCategory(txn.raw)
+            : null;
+        if (salary?.status === "needs_confirm") status = "needs_confirm";
 
         const inserted = await client.query(
           `insert into school_mobile_money_txns
              (school_id, provider, direction, amount, currency, balance_after,
               counterparty_phone, counterparty_name, reference, invoice_ref,
               txn_date, raw_text, dedupe_key, status, match_reason, candidates,
-              matched_invoice_id, matched_student_id, imported_by)
-           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::jsonb,$17,$18,$19)
+              matched_invoice_id, matched_student_id, imported_by, category, employee_id)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::jsonb,$17,$18,$19,$20,$21)
            on conflict (school_id, dedupe_key) do nothing
            returning id`,
           [
@@ -4642,6 +4685,8 @@ export const postgresImportMobileMoneySms = createServerFn({ method: "POST" })
             null,
             null,
             user.id,
+            category,
+            salary?.employeeId ?? salary?.candidates[0]?.employeeId ?? null,
           ],
         );
         const txnId = (inserted.rows[0] as { id: string } | undefined)?.id;
@@ -4678,6 +4723,34 @@ export const postgresImportMobileMoneySms = createServerFn({ method: "POST" })
             [txnId],
           );
         }
+        if (salary?.status === "auto" && salary.employeeId && txn.amount) {
+          const emp = (state.employees ?? []).find((e) => e.id === salary.employeeId);
+          const recordId = randomBytes(16).toString("hex");
+          state = {
+            ...state,
+            payrollRecords: [
+              ...(state.payrollRecords ?? []),
+              {
+                id: recordId,
+                employeeId: salary.employeeId,
+                month,
+                amount: round2(txn.amount),
+                paidOn: txn.date ?? new Date().toISOString().slice(0, 10),
+                note: `Mobile money SMS${emp ? ` — ${emp.fullName}` : ""}`,
+              },
+            ],
+          };
+          stateChanged = true;
+          await client.query(
+            `update school_mobile_money_txns
+                set status='matched', category='salary', employee_id=$2,
+                    payroll_record_id=$3, confirmed_by=$4, match_reason='phone-salary'
+              where id=$1`,
+            [txnId, salary.employeeId, recordId, user.id],
+          );
+          result.autoMatched++;
+          continue;
+        }
         if (status === "needs_confirm") result.needsConfirm++;
         else if (status === "unmatched") result.unmatched++;
       }
@@ -4702,6 +4775,12 @@ export interface MobileMoneyOverview {
   summary: MobileMoneySummary;
   /** Total still owed on open invoices (USD). */
   outstandingUsd: number;
+  expenseReport: ReturnType<typeof expenseReport>;
+  dailySummary: DailySummary;
+  lowBalanceThresholdUsd: number | null;
+  lowBalanceAlerts: ReturnType<typeof lowBalanceAlerts>;
+  /** Incoming money unmatched for over 2 days — ids the UI warns about. */
+  staleUnmatchedIds: string[];
 }
 
 export const postgresListMobileMoney = createServerFn({ method: "GET" }).handler(
@@ -4729,7 +4808,26 @@ export const postgresListMobileMoney = createServerFn({ method: "GET" }).handler
             ),
           )
         : 0;
-      return { rows, summary: summarizeMobileMoney(rows), outstandingUsd };
+      const settings = await client.query(
+        "select low_balance_threshold_usd from school_mobile_money_settings where school_id=$1",
+        [user.school_id],
+      );
+      const threshold =
+        (settings.rows[0] as { low_balance_threshold_usd: string | number | null } | undefined)
+          ?.low_balance_threshold_usd ?? null;
+      const thresholdUsd = threshold === null ? null : Number(threshold);
+      const summary = summarizeMobileMoney(rows);
+      const today = new Date().toISOString().slice(0, 10);
+      return {
+        rows,
+        summary,
+        outstandingUsd,
+        expenseReport: expenseReport(rows, today.slice(0, 7)),
+        dailySummary: dailySummary(rows, today),
+        lowBalanceThresholdUsd: thresholdUsd,
+        lowBalanceAlerts: lowBalanceAlerts(summary.latestBalance, thresholdUsd),
+        staleUnmatchedIds: unmatchedWarnings(rows, new Date().toISOString()).map((r) => r.id),
+      };
     });
   },
 );
@@ -4826,5 +4924,119 @@ export const postgresIgnoreMobileMoney = createServerFn({ method: "POST" })
     });
     if (!updated) throw new Error("That SMS record was not found or is already matched.");
     await writeAuditLog(user.school_id, user.id, "mobile_money.ignore", "mobile_money", data.id);
+    return { success: true };
+  });
+
+/**
+ * Phase 21: admin categorizes an outgoing SMS (salary/rent/electricity/
+ * transport/other). Salary + employee ticks payroll for that month when no
+ * record exists yet — the money already left the school number, so the
+ * collected fees drop by that amount in every report.
+ */
+export const postgresCategorizeMobileMoney = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: { id: string; category: ExpenseCategory; employeeId?: string | undefined }) => data,
+  )
+  .handler(async ({ data }): Promise<{ success: true; payrollTicked: boolean }> => {
+    const user = await currentUser();
+    requireFinanceRole(user.role);
+    if (!["salary", "rent", "electricity", "transport", "other"].includes(data.category))
+      throw new Error("Choose a valid expense category.");
+    await ensurePhase20Tables();
+    let payrollTicked = false;
+    await withSchool(user.school_id, async (client) => {
+      const txnResult = await client.query(
+        "select * from school_mobile_money_txns where school_id=$1 and id=$2 for update",
+        [user.school_id, data.id],
+      );
+      const txnRow = txnResult.rows[0] as MobileMoneyDbRow | undefined;
+      if (!txnRow) throw new Error("That SMS record was not found.");
+      if (txnRow.direction !== "out") throw new Error("Only outgoing money has a category.");
+      const row = mobileMoneyRow(txnRow);
+      let payrollRecordId: string | null = row.payrollRecordId;
+
+      if (data.category === "salary" && data.employeeId && !payrollRecordId) {
+        if (row.currency !== "USD" || !row.amount)
+          throw new Error("Enter this salary in USD first (SLSH is never converted by guessing).");
+        const ws = await client.query(
+          "select app_state, version from school_workspace_data where school_id = $1 for update",
+          [user.school_id],
+        );
+        const wsRow = ws.rows[0] as { app_state: AppState; version: number } | undefined;
+        if (!wsRow) throw new Error("The school workspace is not set up yet.");
+        const state = wsRow.app_state;
+        const emp = (state.employees ?? []).find((e) => e.id === data.employeeId);
+        if (!emp) throw new Error("That staff member was not found.");
+        const paidOn = row.date ?? new Date().toISOString().slice(0, 10);
+        const month = paidOn.slice(0, 7);
+        if ((state.payrollRecords ?? []).some((r) => r.employeeId === emp.id && r.month === month))
+          throw new Error(`${emp.fullName} already has a salary payment recorded for ${month}.`);
+        payrollRecordId = randomBytes(16).toString("hex");
+        const next: AppState = {
+          ...state,
+          payrollRecords: [
+            ...(state.payrollRecords ?? []),
+            {
+              id: payrollRecordId,
+              employeeId: emp.id,
+              month,
+              amount: round2(row.amount),
+              paidOn,
+              note: `Mobile money SMS — ${emp.fullName}`,
+            },
+          ],
+        };
+        await saveWorkspaceAfterMobileMoney(
+          client,
+          user.school_id,
+          user.id,
+          user.role,
+          wsRow.version,
+          next,
+          { salaryTxn: data.id, employeeId: emp.id, amount: round2(row.amount) },
+        );
+        payrollTicked = true;
+      }
+
+      await client.query(
+        `update school_mobile_money_txns
+            set category=$2, employee_id=$3, payroll_record_id=$4,
+                status = case when $5 then 'matched' else status end,
+                confirmed_by=$6
+          where id=$1`,
+        [
+          data.id,
+          data.category,
+          data.category === "salary" ? (data.employeeId ?? row.employeeId) : null,
+          payrollRecordId,
+          payrollTicked,
+          user.id,
+        ],
+      );
+    });
+    await writeAuditLog(user.school_id, user.id, "mobile_money.categorize", "mobile_money", data.id);
+    return { success: true, payrollTicked };
+  });
+
+/** Phase 21: low-balance alert threshold (USD; null/0 turns it off). */
+export const postgresSetMobileMoneyThreshold = createServerFn({ method: "POST" })
+  .inputValidator((data: { thresholdUsd: number | null }) => data)
+  .handler(async ({ data }): Promise<{ success: true }> => {
+    const user = await currentUser();
+    requireFinanceRole(user.role);
+    await ensurePhase20Tables();
+    const value =
+      data.thresholdUsd !== null && Number.isFinite(data.thresholdUsd) && data.thresholdUsd > 0
+        ? round2(data.thresholdUsd)
+        : null;
+    await withSchool(user.school_id, async (client) => {
+      await client.query(
+        `insert into school_mobile_money_settings (school_id, low_balance_threshold_usd)
+         values ($1,$2)
+         on conflict (school_id) do update
+           set low_balance_threshold_usd = excluded.low_balance_threshold_usd, updated_at = now()`,
+        [user.school_id, value],
+      );
+    });
     return { success: true };
   });
