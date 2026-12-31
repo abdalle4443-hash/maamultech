@@ -218,3 +218,49 @@ describe("summarizeMobileMoney", () => {
     expect(s.pendingCount).toBe(1);
   });
 });
+
+import {
+  dailySummary,
+  expenseReport,
+  lowBalanceAlerts,
+  matchSalarySms,
+  suggestExpenseCategory,
+  unmatchedWarnings,
+} from "@/lib/mobile-money";
+
+describe("phase21 outgoing", () => {
+  const emp = [{ id: "e1", fullName: "Macallin Axmed", phone: "0637841449", salary: 150 }];
+  const out = (amount: number, phone = "252637841449") => ({
+    direction: "out" as const, amount, currency: "USD" as const,
+    counterpartyPhone: phone, date: "2026-12-31",
+  });
+  it("suggests categories from Somali keywords", () => {
+    expect(suggestExpenseCategory("mushaharka bisha")).toBe("salary");
+    expect(suggestExpenseCategory("kirada guriga")).toBe("rent");
+    expect(suggestExpenseCategory("korontada")).toBe("electricity");
+    expect(suggestExpenseCategory("gaadiidka ardayda")).toBe("transport");
+    expect(suggestExpenseCategory("wax kale")).toBeNull();
+  });
+  it("auto-ticks salary only phone+exact salary+not recorded", () => {
+    expect(matchSalarySms(out(150), emp, [], "2026-12").status).toBe("auto");
+    expect(matchSalarySms(out(140), emp, [], "2026-12").reason).toBe("amount-differs");
+    expect(matchSalarySms(out(150), emp, [{ employeeId: "e1", month: "2026-12" }], "2026-12").reason).toBe("already-recorded");
+    expect(matchSalarySms(out(150, "252610000000"), emp, [], "2026-12").status).toBe("unmatched");
+  });
+  it("expense report, daily summary, alerts, stale warnings", () => {
+    const rows = [
+      { provider: "zaad" as const, direction: "out" as const, amount: 150, currency: "USD" as const, balanceAfter: 40, status: "matched", category: "salary" as const, date: "2026-12-31", createdAt: "2026-12-31T10:00:00Z" },
+      { provider: "zaad" as const, direction: "out" as const, amount: 50, currency: "USD" as const, balanceAfter: 40, status: "unmatched", category: null, date: "2026-12-31", createdAt: "2026-12-31T11:00:00Z" },
+      { provider: "zaad" as const, direction: "in" as const, amount: 15, currency: "USD" as const, balanceAfter: 55, status: "unmatched", category: null, date: "2026-12-28", createdAt: "2026-12-28T11:00:00Z" },
+    ];
+    const rep = expenseReport(rows, "2026-12");
+    expect(rep.totalUsd).toBe(200);
+    expect(rep.rows.find((r) => r.category === "salary")?.totalUsd).toBe(150);
+    expect(rep.rows.find((r) => r.category === "uncategorized")?.totalUsd).toBe(50);
+    const day = dailySummary(rows, "2026-12-31");
+    expect(day.sentUsd).toBe(200); expect(day.receivedUsd).toBe(0);
+    expect(lowBalanceAlerts({ zaad: 40 }, 100)).toHaveLength(1);
+    expect(lowBalanceAlerts({ zaad: 40 }, null)).toHaveLength(0);
+    expect(unmatchedWarnings(rows, "2026-12-31T12:00:00Z")).toHaveLength(1);
+  });
+});
