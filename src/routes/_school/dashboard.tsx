@@ -42,6 +42,7 @@ function Dashboard() {
     if (role === "cashier")
       return [
         "invoices",
+        "mobile-money",
         "payments",
         "services",
         "messages",
