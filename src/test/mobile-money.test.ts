@@ -1,0 +1,220 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  matchMobileMoneySms,
+  normalizePhone,
+  parseMobileMoneySms,
+  parseSmsPaste,
+  summarizeMobileMoney,
+} from "@/lib/mobile-money";
+import type { Invoice, Payment, Student } from "@/lib/types";
+
+const student = (id: string, phone: string, admissionNo = ""): Student => ({
+  id,
+  admissionNo,
+  fullName: `Student ${id}`,
+  gender: "Male",
+  classId: "c1",
+  scholarship: "None",
+  sponsorId: null,
+  guardianName: "Waalid",
+  phone,
+  address: "",
+  createdAt: "2026-12-01",
+});
+
+const invoice = (id: string, studentId: string, total: number, number = id): Invoice => ({
+  id,
+  number,
+  studentId,
+  address: "",
+  reference: "",
+  location: "",
+  date: "2026-12-01",
+  requiredDate: "",
+  lines: [
+    {
+      id: `${id}-l`,
+      serviceId: null,
+      description: "Fee",
+      unit: "",
+      quantity: 1,
+      unitPrice: total,
+      taxPct: 0,
+    },
+  ],
+  discount: 0,
+  batchId: null,
+  createdAt: "2026-12-01",
+});
+
+describe("normalizePhone", () => {
+  it("normalises local and international forms", () => {
+    expect(normalizePhone("063 784 1449")).toBe("252637841449");
+    expect(normalizePhone("+252637841449")).toBe("252637841449");
+    expect(normalizePhone("637841449")).toBe("252637841449");
+    expect(normalizePhone("")).toBeNull();
+    expect(normalizePhone("123")).toBeNull();
+  });
+});
+
+describe("parseMobileMoneySms", () => {
+  it("parses a Zaad incoming SMS", () => {
+    const p = parseMobileMoneySms(
+      "[Zaad Service] Waxaad $15 ka heshay 0637841449 AXMED Cali. Haraagaagu waa $240.50. Taariikh: 31/12/2026. Tixraac: ZD123456",
+    )!;
+    expect(p.provider).toBe("zaad");
+    expect(p.direction).toBe("in");
+    expect(p.amount).toBe(15);
+    expect(p.currency).toBe("USD");
+    expect(p.balanceAfter).toBe(240.5);
+    expect(p.counterpartyPhone).toBe("252637841449");
+    expect(p.reference).toBe("ZD123456");
+    expect(p.date).toBe("2026-12-31");
+    expect(p.dedupeKey).toBe("zaad:ref:zd123456");
+  });
+
+  it("parses eDahab outgoing and excludes the fee from the amount", () => {
+    const p = parseMobileMoneySms(
+      "eDahab: Waxaad $20 u dirtay 0651234567. Khidmad $0.20. Haraagaaga waa $80.",
+    )!;
+    expect(p.provider).toBe("edahab");
+    expect(p.direction).toBe("out");
+    expect(p.amount).toBe(20);
+    expect(p.balanceAfter).toBe(80);
+  });
+
+  it("parses EVC Plus with an invoice reference", () => {
+    const p = parseMobileMoneySms(
+      "[-EVCPlus-] $15 ayaad ka heshay 0615551234 INV-0012. Haraagaaga waa $115.",
+    )!;
+    expect(p.provider).toBe("evc");
+    expect(p.direction).toBe("in");
+    expect(p.invoiceRef).toBe("INV-0012");
+  });
+
+  it("parses SLSH amounts", () => {
+    const p = parseMobileMoneySms(
+      "Zaad: Waxaad 130,000 SLSH ka heshay 0631112222. Haraagaagu waa 500,000 SLSH.",
+    )!;
+    expect(p.currency).toBe("SLSH");
+    expect(p.amount).toBe(130000);
+    expect(p.balanceAfter).toBe(500000);
+  });
+
+  it("returns null for text without money", () => {
+    expect(parseMobileMoneySms("Assalamu alaikum, berri fasalku waa fasax.")).toBeNull();
+  });
+
+  it("splits a paste of several SMS", () => {
+    const rows = parseSmsPaste(
+      "[Zaad Service] Waxaad $15 ka heshay 0637841449. Haraagaagu waa $100.\n\n" +
+        "[Zaad Service] Waxaad $15 ka heshay 0639998888. Haraagaagu waa $115.",
+    );
+    expect(rows).toHaveLength(2);
+    expect(rows[1]!.balanceAfter).toBe(115);
+  });
+});
+
+describe("matchMobileMoneySms", () => {
+  const students = [student("s1", "0637841449", "S-001"), student("s2", "0637841449", "S-002")];
+  const invoices = [invoice("i1", "s1", 15, "INV-0001")];
+  const payments: Payment[] = [];
+
+  it("auto-matches phone + exact amount to the only open invoice", () => {
+    const txn = parseMobileMoneySms(
+      "[Zaad] Waxaad $15 ka heshay 0637841449. Haraagaagu waa $100.",
+    )!;
+    const m = matchMobileMoneySms(txn, students, invoices, payments);
+    expect(m.status).toBe("auto");
+    expect(m.invoiceId).toBe("i1");
+  });
+
+  it("needs confirmation when siblings share a phone and both owe", () => {
+    const both = [...invoices, invoice("i2", "s2", 15, "INV-0002")];
+    const txn = parseMobileMoneySms(
+      "[Zaad] Waxaad $15 ka heshay 0637841449. Haraagaagu waa $100.",
+    )!;
+    const m = matchMobileMoneySms(txn, students, both, payments);
+    expect(m.status).toBe("needs_confirm");
+    expect(m.candidates).toHaveLength(2);
+  });
+
+  it("needs confirmation for a partial payment", () => {
+    const txn = parseMobileMoneySms(
+      "[Zaad] Waxaad $10 ka heshay 0637841449. Haraagaagu waa $100.",
+    )!;
+    const m = matchMobileMoneySms(txn, students, invoices, payments);
+    expect(m.status).toBe("needs_confirm");
+    expect(m.reason).toBe("partial-payment");
+  });
+
+  it("auto-matches by invoice reference even from another phone", () => {
+    const txn = parseMobileMoneySms(
+      "EVCPlus: $15 ayaad ka heshay 0615551234 INV-0001. Haraagaaga waa $15.",
+    )!;
+    const m = matchMobileMoneySms(txn, students, invoices, payments);
+    expect(m.status).toBe("auto");
+    expect(m.invoiceId).toBe("i1");
+  });
+
+  it("never auto-matches SLSH against a USD invoice", () => {
+    const txn = parseMobileMoneySms("Zaad: Waxaad 130,000 SLSH ka heshay 0637841449.")!;
+    const m = matchMobileMoneySms(txn, students, invoices, payments);
+    expect(m.status).toBe("needs_confirm");
+    expect(m.reason).toBe("slsh-amount");
+  });
+
+  it("ignores outgoing money", () => {
+    const txn = parseMobileMoneySms("[Zaad] Waxaad $15 u dirtay 0637841449. Haraagaagu waa $85.")!;
+    expect(matchMobileMoneySms(txn, students, invoices, payments).status).toBe("unmatched");
+  });
+
+  it("amount-only is a suggestion, never auto", () => {
+    const txn = parseMobileMoneySms(
+      "[Zaad] Waxaad $15 ka heshay 0630001112. Haraagaagu waa $100.",
+    )!;
+    const m = matchMobileMoneySms(txn, students, invoices, payments);
+    expect(m.status).toBe("needs_confirm");
+    expect(m.reason).toBe("amount-only");
+  });
+});
+
+describe("summarizeMobileMoney", () => {
+  it("totals in/out and keeps the latest balance per provider", () => {
+    const s = summarizeMobileMoney([
+      {
+        provider: "zaad",
+        direction: "in",
+        amount: 15,
+        currency: "USD",
+        balanceAfter: 100,
+        status: "matched",
+        createdAt: "2026-12-31T08:00:00Z",
+      },
+      {
+        provider: "zaad",
+        direction: "in",
+        amount: 15,
+        currency: "USD",
+        balanceAfter: 115,
+        status: "needs_confirm",
+        createdAt: "2026-12-31T09:00:00Z",
+      },
+      {
+        provider: "zaad",
+        direction: "out",
+        amount: 20,
+        currency: "USD",
+        balanceAfter: 95,
+        status: "unmatched",
+        createdAt: "2026-12-31T10:00:00Z",
+      },
+    ]);
+    expect(s.receivedUsd).toBe(30);
+    expect(s.sentUsd).toBe(20);
+    expect(s.latestBalance.zaad).toBe(95);
+    expect(s.matchedCount).toBe(1);
+    expect(s.pendingCount).toBe(1);
+  });
+});
