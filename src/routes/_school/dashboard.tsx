@@ -35,12 +35,22 @@ function Dashboard() {
   const showFinance = role === "school_admin" || role === "cashier";
   const showAttendance = role === "school_admin" || role === "teacher";
   const visibleModules = MODULES.filter((m) => {
-    if (role === "teacher") return ["attendance", "exams", "messages", "timetable", "teachers"].includes(m.key);
-    if (role === "cashier")
-      return ["invoices", "payments", "services", "messages", "banking", "accounting", "reports"].includes(
+    if (role === "teacher")
+      return ["attendance", "exams", "messages", "timetable", "teachers", "announcements"].includes(
         m.key,
       );
-    if (role === "parent") return ["application"].includes(m.key);
+    if (role === "cashier")
+      return [
+        "invoices",
+        "payments",
+        "services",
+        "messages",
+        "banking",
+        "accounting",
+        "reports",
+        "announcements",
+      ].includes(m.key);
+    if (role === "parent") return ["application", "announcements"].includes(m.key);
     if (role === "student") return false;
     return true;
   });
@@ -99,7 +109,8 @@ function Dashboard() {
   const topStudents = useMemo(() => {
     if (role !== "school_admin" && role !== "teacher") return null;
     const examName = newestExamSetName(s);
-    if (!examName) return { examName: null as string | null, rows: [] as ReturnType<typeof schoolTop10> };
+    if (!examName)
+      return { examName: null as string | null, rows: [] as ReturnType<typeof schoolTop10> };
     return { examName, rows: schoolTop10(s, examName, 5) };
   }, [s, role]);
 
