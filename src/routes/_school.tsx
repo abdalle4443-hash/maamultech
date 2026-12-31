@@ -64,9 +64,7 @@ function SchoolLayout() {
     if (!hydrated) return;
     try {
       const raw = window.localStorage.getItem("saafi-admin-viewing-school");
-      setViewingSchool(
-        raw ? (JSON.parse(raw) as { schoolId: string; schoolName: string }) : null,
-      );
+      setViewingSchool(raw ? (JSON.parse(raw) as { schoolId: string; schoolName: string }) : null);
     } catch {
       setViewingSchool(null);
     }
@@ -83,9 +81,17 @@ function SchoolLayout() {
     if (!hydrated || !session || isPlatformOnly) return;
     const role = session.role;
     const allowed: Record<string, string[]> = {
-      student: ["/dashboard"],
-      parent: ["/dashboard", "/application"],
-      teacher: ["/dashboard", "/attendance", "/exams", "/messages", "/timetable", "/teachers"],
+      student: ["/dashboard", "/announcements"],
+      parent: ["/dashboard", "/application", "/announcements"],
+      teacher: [
+        "/dashboard",
+        "/attendance",
+        "/exams",
+        "/messages",
+        "/timetable",
+        "/teachers",
+        "/announcements",
+      ],
       cashier: [
         "/dashboard",
         "/invoices",
@@ -96,6 +102,7 @@ function SchoolLayout() {
         "/banking",
         "/accounting",
         "/reports",
+        "/announcements",
       ],
     };
     const paths = allowed[role ?? ""];
@@ -145,10 +152,7 @@ function SchoolLayout() {
               school page), like AR-Rayaan's sidebar badge. Falls back to
               the school's first letter when no logo is set. */}
           <Link to="/dashboard" className="min-w-0 leading-none">
-            <SchoolLogoBadge
-              logoFileId={state.school.logoFileId}
-              schoolName={state.school.name}
-            />
+            <SchoolLogoBadge logoFileId={state.school.logoFileId} schoolName={state.school.name} />
           </Link>
           <div className="flex items-center gap-1">
             <LanguageSwitcher className="h-9 rounded-md border border-header-foreground/25 bg-transparent px-2 text-sm font-semibold text-header-foreground" />
