@@ -49,6 +49,14 @@ import {
   postgresRestoreBackupFile,
   postgresSmsQueueStats,
   postgresSendTestSms,
+  postgresListActivityLog,
+  postgresListAnnouncements,
+  postgresCreateAnnouncement,
+  postgresDeleteAnnouncement,
+  postgresListCertificates,
+  postgresIssueCertificate,
+  postgresRevokeCertificate,
+  postgresVerifyCertificate,
   type ApplicationRow,
   type BackupRow,
   type ExtractedResultRow,
@@ -209,11 +217,7 @@ export async function createSchoolAdminInvitation(schoolId: string, email: strin
 }
 
 /** Phase 18: create a single-use invitation link (no email is sent). */
-export async function createInvite(
-  email: string,
-  role: InviteRole,
-  schoolName?: string,
-) {
+export async function createInvite(email: string, role: InviteRole, schoolName?: string) {
   return postgresCreateInvite({
     data: { email, role, ...(schoolName ? { schoolName } : {}) },
   });
@@ -302,7 +306,9 @@ export async function uploadFile(input: {
 export async function listFiles(): Promise<UploadedFileRow[]> {
   return postgresListFiles();
 }
-export async function downloadFile(id: string): Promise<{ name: string; mime: string; data: string }> {
+export async function downloadFile(
+  id: string,
+): Promise<{ name: string; mime: string; data: string }> {
   return postgresDownloadFile({ data: { id } });
 }
 export async function deleteFile(id: string) {
@@ -324,7 +330,11 @@ export async function extractResults(input: {
 /* ---------------- Phase 13: automatic SMS (textbee) ---------------- */
 
 /** Queue absence SMS for the students just marked absent (textbee only; manual = no-op). */
-export async function queueAbsenceSms(input: { date: string; classId: string; studentIds: string[] }) {
+export async function queueAbsenceSms(input: {
+  date: string;
+  classId: string;
+  studentIds: string[];
+}) {
   return postgresQueueAbsenceSms({ data: input });
 }
 
@@ -370,7 +380,9 @@ export async function createBackup(): Promise<BackupRow> {
 }
 
 /** Download one backup as a JSON file (admin only). */
-export async function downloadBackup(id: string): Promise<{ name: string; mime: string; data: string }> {
+export async function downloadBackup(
+  id: string,
+): Promise<{ name: string; mime: string; data: string }> {
   return postgresDownloadBackup({ data: { id } });
 }
 
@@ -382,4 +394,61 @@ export async function restoreBackup(id: string) {
 /** Restore the workspace from a downloaded backup file's JSON text (admin only). */
 export async function restoreBackupFile(file: string) {
   return postgresRestoreBackupFile({ data: { file } });
+}
+
+/* ------------- Phase 19: activity log, announcements, certificates ------------- */
+
+export type {
+  ActivityLogRow,
+  AnnouncementRow,
+  CertificateRow,
+  CertificateVerification,
+} from "./backend.server";
+
+/** Activity log — who did what (school admin only). */
+export async function listActivityLog(search = "") {
+  return postgresListActivityLog({ data: { search } });
+}
+
+/** Announcements targeted at this user (all / teachers / their class). */
+export async function listAnnouncements() {
+  return postgresListAnnouncements();
+}
+
+export async function createAnnouncement(input: {
+  title: string;
+  body: string;
+  audience: "all" | "teachers" | "class";
+  classId?: string | null;
+  priority?: "normal" | "high";
+  pinned?: boolean;
+  expiresAt?: string | null;
+}) {
+  return postgresCreateAnnouncement({ data: input });
+}
+
+export async function deleteAnnouncement(id: string) {
+  return postgresDeleteAnnouncement({ data: { id } });
+}
+
+export async function listCertificates() {
+  return postgresListCertificates();
+}
+
+/** Issue a certificate; the returned verifyCode goes in the printed QR link. */
+export async function issueCertificate(input: {
+  studentId: string;
+  title: string;
+  achievement?: string;
+}) {
+  return postgresIssueCertificate({ data: input });
+}
+
+export async function revokeCertificate(id: string) {
+  return postgresRevokeCertificate({ data: { id } });
+}
+
+/** Public QR verification (no login): number + code from the QR link. */
+export async function verifyCertificate(number: string, code: string) {
+  return postgresVerifyCertificate({ data: { number, code } });
 }

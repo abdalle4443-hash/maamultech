@@ -20,6 +20,9 @@ import {
   UserPlus,
   Users,
   CalendarDays,
+  Megaphone,
+  Award,
+  ScrollText,
 } from "lucide-react";
 
 /** Build status shown honestly on every dashboard tile. */
@@ -214,6 +217,36 @@ export const MODULES = [
     to: "/messages",
     icon: MessageSquare,
     tone: "bg-tile-6/12 text-tile-6",
+    status: "ready",
+  },
+  {
+    key: "announcements",
+    title: "Announcements",
+    arabic: "الإعلانات",
+    somali: "Ogeysiisyada",
+    to: "/announcements",
+    icon: Megaphone,
+    tone: "bg-tile-6/12 text-tile-6",
+    status: "ready",
+  },
+  {
+    key: "certificates",
+    title: "Certificates",
+    arabic: "الشهادات",
+    somali: "Shahaadooyinka",
+    to: "/certificates",
+    icon: Award,
+    tone: "bg-tile-3/12 text-tile-3",
+    status: "ready",
+  },
+  {
+    key: "activity",
+    title: "Activity Log",
+    arabic: "سجل النشاط",
+    somali: "Diiwaanka Dhaqdhaqaaqa",
+    to: "/activity",
+    icon: ScrollText,
+    tone: "bg-tile-8/12 text-tile-8",
     status: "ready",
   },
   {

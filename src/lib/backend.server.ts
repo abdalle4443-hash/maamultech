@@ -65,6 +65,17 @@ import {
   WHATSAPP_TEMPLATE_PROVIDER,
 } from "./whatsapp-template";
 import type { AppState } from "./types";
+import {
+  announcementVisibleTo,
+  certificateNumber,
+  diffWorkspace,
+  isCertificateNumber,
+  normalizeCertificateNumber,
+  sortAnnouncements,
+  validateAnnouncementInput,
+  type AnnouncementAudience,
+  type AnnouncementPriority,
+} from "./phase19";
 import { OcrError, ocrConfigured, readResultSheet } from "./ocr/providers.server";
 import type { ExtractedResultRow } from "./ocr/parse";
 
@@ -164,6 +175,96 @@ async function withSchool<T>(schoolId: string, fn: (client: PoolClient) => Promi
   }
 }
 
+/**
+ * Phase 19: announcements + certificates tables. Created lazily (once per
+ * process) so deploying this code before database/phase19.sql is run by
+ * hand cannot break the live site; the SQL file remains the canonical
+ * migration. RLS policies mirror school_workspace_data.
+ */
+let phase19Ready: Promise<void> | undefined;
+async function ensurePhase19Tables(): Promise<void> {
+  phase19Ready ??= (async () => {
+    await db().query(`
+      create table if not exists public.school_announcements (
+        id uuid primary key default gen_random_uuid(),
+        school_id uuid not null references public.schools(id) on delete cascade,
+        title text not null, body text not null,
+        audience text not null default 'all' check (audience in ('all','teachers','class')),
+        class_id text, class_name text,
+        priority text not null default 'normal' check (priority in ('normal','high')),
+        pinned boolean not null default false,
+        expires_at timestamptz,
+        created_by uuid references public.app_users(id) on delete set null,
+        created_at timestamptz not null default now(),
+        check (audience <> 'class' or class_id is not null)
+      );
+      create index if not exists school_announcements_school_idx
+        on public.school_announcements(school_id, pinned desc, created_at desc);
+      create table if not exists public.school_certificates (
+        id uuid primary key default gen_random_uuid(),
+        school_id uuid not null references public.schools(id) on delete cascade,
+        number text not null, verify_code_hash text not null,
+        student_id text not null, student_name text not null,
+        class_name text not null default '', title text not null,
+        achievement text not null default '',
+        issued_on date not null default current_date,
+        status text not null default 'valid' check (status in ('valid','revoked')),
+        issued_by uuid references public.app_users(id) on delete set null,
+        revoked_at timestamptz, created_at timestamptz not null default now(),
+        unique (school_id, number)
+      );
+      create index if not exists school_certificates_number_idx
+        on public.school_certificates(number);
+    `);
+    // RLS needs current_school_id() (multi_school.sql); skip quietly if a
+    // very old database does not have it yet — app code filters by school.
+    await db()
+      .query(
+        `do $$ begin
+           if exists (select 1 from pg_proc where proname = 'current_school_id') then
+             execute 'alter table public.school_announcements enable row level security';
+             execute 'drop policy if exists school_announcements_isolation on public.school_announcements';
+             execute 'create policy school_announcements_isolation on public.school_announcements using (school_id = public.current_school_id()) with check (school_id = public.current_school_id())';
+             execute 'alter table public.school_certificates enable row level security';
+             execute 'drop policy if exists school_certificates_isolation on public.school_certificates';
+             execute 'create policy school_certificates_isolation on public.school_certificates using (school_id = public.current_school_id()) with check (school_id = public.current_school_id())';
+           end if;
+         end $$`,
+      )
+      .catch(() => undefined);
+  })();
+  try {
+    await phase19Ready;
+  } catch (error) {
+    phase19Ready = undefined;
+    throw error;
+  }
+}
+
+/** Phase 19 activity log: one school_audit_log row. Never blocks the real
+ *  operation — a missing audit table must not stop login/save/etc. */
+async function writeAuditLog(
+  schoolId: string | null,
+  actorUserId: string | null,
+  action: string,
+  entityType: string,
+  entityId: string | null = null,
+  details: Record<string, unknown> = {},
+): Promise<void> {
+  if (!schoolId) return;
+  try {
+    await withSchool(schoolId, (client) =>
+      client.query(
+        `insert into school_audit_log (school_id, actor_user_id, action, entity_type, entity_id, details)
+         values ($1, $2, $3, $4, $5, $6::jsonb)`,
+        [schoolId, actorUserId, action, entityType, entityId, JSON.stringify(details)],
+      ),
+    );
+  } catch {
+    // Audit is best-effort (see admin password reset precedent).
+  }
+}
+
 async function assertSubscriptionAllowsProvisioning(client: PoolClient, schoolId: string) {
   const result = await client.query(
     "select status, ends_at from school_subscriptions where school_id=$1",
@@ -225,7 +326,10 @@ function uploadsDir(): string {
   return process.env["UPLOADS_DIR"] || path.join(process.cwd(), "uploads");
 }
 function storedFileName(originalName: string): string {
-  const ext = path.extname(originalName).slice(0, 10).replace(/[^a-zA-Z0-9.]/g, "");
+  const ext = path
+    .extname(originalName)
+    .slice(0, 10)
+    .replace(/[^a-zA-Z0-9.]/g, "");
   return `${randomBytes(16).toString("hex")}${ext}`;
 }
 function hashToken(token: string) {
@@ -461,8 +565,7 @@ function projectWorkspaceForRole(
     const teachers = (state.employees ?? []).filter(
       (e) =>
         isTeacherEmployee(e) &&
-        (e.id === ownEmployeeId ||
-          (e.classIds ?? []).some((c) => classIds.has(c))),
+        (e.id === ownEmployeeId || (e.classIds ?? []).some((c) => classIds.has(c))),
     );
     const teacherIds = new Set(teachers.map((e) => e.id));
     const teacherStaffAttendance = (state.staffAttendance ?? []).filter((r) =>
@@ -518,9 +621,7 @@ function projectWorkspaceForRole(
     const payments = (state.payments ?? []).filter((payment) => invoiceIds.has(payment.invoiceId));
     // Phase 8: assignments due for the child's class, and the child's own
     // submission marks (tick = submitted, cross = not submitted).
-    const parentAssignments = (state.assignments ?? []).filter((a) =>
-      linkedClasses.has(a.classId),
-    );
+    const parentAssignments = (state.assignments ?? []).filter((a) => linkedClasses.has(a.classId));
     for (const a of parentAssignments) subjectIds.add(a.subjectId);
     const parentSubmissions = (state.assignmentSubmissions ?? []).filter((s) =>
       ids.has(s.studentId),
@@ -637,9 +738,7 @@ function preserveRestrictedWorkspace(
         // Submissions for assignments this teacher never owned stay as-is;
         // submissions for assignments they deleted go away with them.
         ...(previous.assignmentSubmissions ?? []).filter((s) => !prevOwnIds.has(s.assignmentId)),
-        ...(submitted.assignmentSubmissions ?? []).filter((s) =>
-          nextOwnIds.has(s.assignmentId),
-        ),
+        ...(submitted.assignmentSubmissions ?? []).filter((s) => nextOwnIds.has(s.assignmentId)),
       ];
     }
   }
@@ -767,9 +866,9 @@ export const postgresSignUp = createServerFn({ method: "POST" })
  * can hide the "Create account" link while registration is closed. Public
  * (no session needed) — it only reveals the flag, never any account data.
  */
-export const postgresSignupStatus = createServerFn({ method: "GET" }).handler(
-  async () => ({ enabled: isSignupEnabled() }),
-);
+export const postgresSignupStatus = createServerFn({ method: "GET" }).handler(async () => ({
+  enabled: isSignupEnabled(),
+}));
 
 export const postgresSignIn = createServerFn({ method: "POST" })
   .inputValidator((data: { username?: string; email?: string; password: string }) => data)
@@ -862,6 +961,10 @@ export const postgresSignIn = createServerFn({ method: "POST" })
       path: "/",
       expires: expiresAt,
     });
+    if (usable)
+      await writeAuditLog(member.school_id, user.id, "auth.login", "session", null, {
+        role: member.role,
+      });
     return {
       user: {
         id: user.id,
@@ -878,6 +981,15 @@ export const postgresSignIn = createServerFn({ method: "POST" })
   });
 
 export const postgresSignOut = createServerFn({ method: "POST" }).handler(async () => {
+  // Activity log first (needs the session); failure must not block sign-out.
+  try {
+    const user = await sessionUser();
+    await writeAuditLog(user.school_id, user.id, "auth.logout", "session", null, {
+      role: user.role,
+    });
+  } catch {
+    // Already signed out / session expired.
+  }
   const token = getCookie(COOKIE_NAME);
   if (token) await db().query("delete from app_sessions where token_hash = $1", [hashToken(token)]);
   deleteCookie(COOKIE_NAME, { path: "/" });
@@ -1553,8 +1665,7 @@ export const postgresCreateInvite = createServerFn({ method: "POST" })
     if (data.role === "school_admin") {
       // New-school invite: only the platform super-admin may create one.
       const schoolName = (data.schoolName ?? "").trim();
-      if (!schoolName || schoolName.length > 160)
-        throw new Error("Enter the new school's name.");
+      if (!schoolName || schoolName.length > 160) throw new Error("Enter the new school's name.");
       const admin = await requireSuperAdmin();
       const dup = await db().query(
         `select 1 from invitations where school_id is null and lower(school_name)=lower($1) and email=$2
@@ -1571,8 +1682,7 @@ export const postgresCreateInvite = createServerFn({ method: "POST" })
       inviteId = (r.rows[0] as { id: string }).id;
     } else {
       const user = await currentUser();
-      if (user.role !== "school_admin")
-        throw new Error(`${ERR_FORBIDDEN_PREFIX} to invite staff.`);
+      if (user.role !== "school_admin") throw new Error(`${ERR_FORBIDDEN_PREFIX} to invite staff.`);
       const schoolId = user.school_id;
       inviteId = await withSchool(schoolId, async (client) => {
         // Same staff-limit rule as the existing invitation flow: active
@@ -1706,8 +1816,7 @@ export const postgresAcceptInvite = createServerFn({ method: "POST" })
           where token_hash=$1 and used_at is null and expires_at>now() for update`,
         [hashToken(data.token)],
       );
-      if (!found.rowCount)
-        throw new Error("This invitation is invalid, expired, or already used.");
+      if (!found.rowCount) throw new Error("This invitation is invalid, expired, or already used.");
       const invite = found.rows[0] as {
         id: string;
         email: string;
@@ -1754,8 +1863,7 @@ export const postgresAcceptInvite = createServerFn({ method: "POST" })
             );
           userId = account.id;
         } else {
-          if (password.length < 8)
-            throw new Error("Password must contain at least 8 characters.");
+          if (password.length < 8) throw new Error("Password must contain at least 8 characters.");
           const fullName = (data.fullName ?? "").trim();
           if (!fullName || fullName.length > 120)
             throw new Error("Enter your full name to create your MaamulTech account.");
@@ -2120,7 +2228,12 @@ export const postgresSaveSchoolData = createServerFn({ method: "POST" })
           user.school_id,
           user.id,
           String(version),
-          JSON.stringify({ role: user.role, changed, removed }),
+          JSON.stringify({
+            role: user.role,
+            changed,
+            removed,
+            ...diffWorkspace(row.app_state, next),
+          }),
         ],
       );
       return { ok: true, version };
@@ -2216,7 +2329,13 @@ function uploadedFileRow(row: Record<string, unknown>): UploadedFileRow {
  *  UPLOADS_DIR/<schoolId>/; only metadata is stored in `uploaded_files`. */
 export const postgresUploadFile = createServerFn({ method: "POST" })
   .inputValidator(
-    (data: { name: string; mime: string; data: string; category: string; studentId?: string | null }) => data,
+    (data: {
+      name: string;
+      mime: string;
+      data: string;
+      category: string;
+      studentId?: string | null;
+    }) => data,
   )
   .handler(async ({ data }): Promise<UploadedFileRow> => {
     const user = await currentUser();
@@ -2263,10 +2382,10 @@ export const postgresDownloadFile = createServerFn({ method: "GET" })
   .inputValidator((data: { id: string }) => data)
   .handler(async ({ data }): Promise<{ name: string; mime: string; data: string }> => {
     const user = await currentUser();
-    const r = await db().query(
-      "select * from uploaded_files where id=$1 and school_id=$2",
-      [data.id, user.school_id],
-    );
+    const r = await db().query("select * from uploaded_files where id=$1 and school_id=$2", [
+      data.id,
+      user.school_id,
+    ]);
     const row = r.rows[0] as Record<string, unknown> | undefined;
     if (!row) throw new Error("File not found.");
     const bytes = await readFile(
@@ -2976,10 +3095,9 @@ export const postgresAdminReviewApplication = createServerFn({ method: "POST" })
       // Email verification was removed (2026-11-22): approval no longer
       // depends on it — the admin's decision is the gate. Just confirm
       // the application exists.
-      const owner = await db().query(
-        `select 1 from school_applications a where a.school_id = $1`,
-        [data.schoolId],
-      );
+      const owner = await db().query(`select 1 from school_applications a where a.school_id = $1`, [
+        data.schoolId,
+      ]);
       if (!owner.rowCount) throw new Error("School application not found.");
     }
     await withSchool(data.schoolId, async (client) => {
@@ -3031,10 +3149,9 @@ export const postgresAdminReviewApplication = createServerFn({ method: "POST" })
 
 /** The caller's school workspace, or null when it has no saved state yet. */
 async function loadSchoolAppState(schoolId: string): Promise<AppState | null> {
-  const r = await db().query(
-    "select app_state from school_workspace_data where school_id = $1",
-    [schoolId],
-  );
+  const r = await db().query("select app_state from school_workspace_data where school_id = $1", [
+    schoolId,
+  ]);
   const row = r.rows[0] as { app_state: AppState } | undefined;
   return row?.app_state ?? null;
 }
@@ -3163,9 +3280,7 @@ export const postgresQueueAbsenceSms = createServerFn({ method: "POST" })
     // A correction after saving must not leave a stale SMS behind: drop
     // pending absence rows for this class + date whose student is no
     // longer absent. Sent rows are untouched — they already left.
-    const classStudents = s.students
-      .filter((st) => st.classId === data.classId)
-      .map((st) => st.id);
+    const classStudents = s.students.filter((st) => st.classId === data.classId).map((st) => st.id);
     if (classStudents.length > 0) {
       await db().query(
         `delete from message_queue
@@ -3204,9 +3319,7 @@ export const postgresQueueExamSms = createServerFn({ method: "POST" })
     const clean = data.items
       .filter(
         (i) =>
-          typeof i.studentId === "string" &&
-          typeof i.body === "string" &&
-          i.body.trim().length > 0,
+          typeof i.studentId === "string" && typeof i.body === "string" && i.body.trim().length > 0,
       )
       .slice(0, 500);
     const plan = planExamSms(s, data.examKey, clean);
@@ -3220,9 +3333,7 @@ export const postgresQueueExamSms = createServerFn({ method: "POST" })
   });
 
 export const postgresQueueInvoiceReminders = createServerFn({ method: "POST" })
-  .inputValidator(
-    (data: { month: string; items?: { studentId: string; body: string }[] }) => data,
-  )
+  .inputValidator((data: { month: string; items?: { studentId: string; body: string }[] }) => data)
   .handler(async ({ data }) => {
     const user = await currentUser();
     if (!/^\d{4}-\d{2}$/.test(data.month)) throw new Error("Invalid month.");
@@ -3372,9 +3483,7 @@ export const postgresSendTestSms = createServerFn({ method: "POST" })
       throw new Error("Automatic SMS is off. Turn it on in Settings first.");
     const apiKey = schoolTextbeeApiKey(state);
     if (!apiKey)
-      throw new Error(
-        "No textbee API key for this school. Add it in Settings → Automatic SMS.",
-      );
+      throw new Error("No textbee API key for this school. Add it in Settings → Automatic SMS.");
     const to = toE164(data.phone);
     if (!to) throw new Error("That phone number does not look valid.");
     const message = data.message.trim().slice(0, 1000);
@@ -3499,18 +3608,14 @@ export function ensureBackupWorkerStarted(): void {
   g.__maamultechBackupWorker = true;
   console.log("[backup-worker] automatic hourly backups enabled");
   backupWorkerTimer = setInterval(() => {
-    void backupWorkerTick().catch((error) =>
-      console.error("[backup-worker] tick failed", error),
-    );
+    void backupWorkerTick().catch((error) => console.error("[backup-worker] tick failed", error));
   }, BACKUP_WORKER_INTERVAL_MS);
   backupWorkerTimer.unref?.();
   // First tick a minute after boot, so a fresh deploy shows its first
   // automatic backup soon. The "last backup over an hour old" check in
   // the tick means it writes nothing when a recent backup already exists.
   const first = setTimeout(() => {
-    void backupWorkerTick().catch((error) =>
-      console.error("[backup-worker] tick failed", error),
-    );
+    void backupWorkerTick().catch((error) => console.error("[backup-worker] tick failed", error));
   }, BACKUP_WORKER_FIRST_TICK_MS);
   first.unref?.();
 }
@@ -3535,9 +3640,7 @@ export async function backupWorkerTick(): Promise<void> {
             "select app_state, version from school_workspace_data where school_id = $1",
             [sRow.id],
           );
-          const row = current.rows[0] as
-            | { app_state: AppState; version: number }
-            | undefined;
+          const row = current.rows[0] as { app_state: AppState; version: number } | undefined;
           if (!row) return; // School has no workspace yet — nothing to back up.
           const last = await client.query(
             "select max(created_at) as at from school_workspace_backups where school_id = $1",
@@ -3739,9 +3842,7 @@ async function smsProcessQueueBatch(): Promise<void> {
     /* ---- textbee SMS rows (per-school key + free-plan caps) ---- */
     if (remainingSms <= 0) continue;
     const state = await loadSchoolAppState(schoolId);
-    const apiKey = state
-      ? resolveTextbeeApiKey(withSmsDefaults(state), envApiKey)
-      : envApiKey;
+    const apiKey = state ? resolveTextbeeApiKey(withSmsDefaults(state), envApiKey) : envApiKey;
     // No key yet: leave the SMS rows pending — they will go out once
     // the admin adds the school's key in Settings.
     if (!apiKey) continue;
@@ -3781,3 +3882,457 @@ async function smsProcessQueueBatch(): Promise<void> {
     }
   }
 }
+
+/* ------------- Phase 19: activity log, announcements, certificates ------------- */
+
+export interface ActivityLogRow {
+  id: number;
+  actorName: string;
+  action: string;
+  entityType: string;
+  entityId: string | null;
+  /** JSON string (server-fn serialization); parse on the client. */
+  details: string;
+  createdAt: string;
+}
+
+/** Activity log (school admin only): who did what, newest first. */
+export const postgresListActivityLog = createServerFn({ method: "GET" })
+  .inputValidator((data: { search?: string; limit?: number }) => data)
+  .handler(async ({ data }): Promise<ActivityLogRow[]> => {
+    const user = await currentUser();
+    if (user.role !== "school_admin")
+      throw new Error(`${ERR_FORBIDDEN_PREFIX} to view the activity log.`);
+    const limit = Math.min(Math.max(Math.floor(data.limit ?? 200) || 200, 1), 500);
+    const search = (data.search ?? "").trim().slice(0, 100);
+    const r = await withSchool(user.school_id, (client) =>
+      client.query(
+        `select a.id, coalesce(u.full_name, u.email, 'System') as actor_name,
+                a.action, a.entity_type, a.entity_id, a.details, a.created_at
+           from school_audit_log a
+           left join app_users u on u.id = a.actor_user_id
+          where a.school_id = $1
+            and ($2 = '' or a.action ilike '%' || $2 || '%'
+                 or a.entity_type ilike '%' || $2 || '%'
+                 or coalesce(u.full_name, '') ilike '%' || $2 || '%')
+          order by a.created_at desc, a.id desc limit $3`,
+        [user.school_id, search, limit],
+      ),
+    );
+    return (
+      r.rows as {
+        id: number;
+        actor_name: string;
+        action: string;
+        entity_type: string;
+        entity_id: string | null;
+        details: Record<string, unknown>;
+        created_at: Date;
+      }[]
+    ).map((row) => ({
+      id: Number(row.id),
+      actorName: row.actor_name,
+      action: row.action,
+      entityType: row.entity_type,
+      entityId: row.entity_id,
+      details: JSON.stringify(row.details ?? {}),
+      createdAt: new Date(row.created_at).toISOString(),
+    }));
+  });
+
+export interface AnnouncementRow {
+  id: string;
+  title: string;
+  body: string;
+  audience: AnnouncementAudience;
+  classId: string | null;
+  className: string | null;
+  priority: AnnouncementPriority;
+  pinned: boolean;
+  expiresAt: string | null;
+  createdByName: string;
+  createdAt: string;
+}
+
+interface AnnouncementDbRow {
+  id: string;
+  title: string;
+  body: string;
+  audience: string;
+  class_id: string | null;
+  class_name: string | null;
+  priority: string;
+  pinned: boolean;
+  expires_at: Date | null;
+  created_by_name?: string;
+  created_at: Date;
+}
+function announcementRow(row: AnnouncementDbRow): AnnouncementRow {
+  return {
+    id: row.id as string,
+    title: row.title as string,
+    body: row.body as string,
+    audience: row.audience as AnnouncementAudience,
+    classId: (row.class_id as string | null) ?? null,
+    className: (row.class_name as string | null) ?? null,
+    priority: row.priority as AnnouncementPriority,
+    pinned: !!row.pinned,
+    expiresAt: row.expires_at ? new Date(row.expires_at as Date).toISOString() : null,
+    createdByName: (row.created_by_name as string) ?? "",
+    createdAt: new Date(row.created_at as Date).toISOString(),
+  };
+}
+
+/** Classes this viewer belongs to, for class-targeted announcements. */
+async function viewerClassIds(
+  client: PoolClient,
+  user: { id: string; school_id: string; role: string },
+): Promise<string[]> {
+  if (user.role === "teacher") {
+    const r = await client.query(
+      "select class_id from school_teacher_classes where school_id=$1 and teacher_user_id=$2",
+      [user.school_id, user.id],
+    );
+    return (r.rows as { class_id: string }[]).map((x) => x.class_id);
+  }
+  if (user.role === "parent" || user.role === "student") {
+    const links =
+      user.role === "parent"
+        ? await client.query(
+            "select student_id from school_parent_students where school_id=$1 and parent_user_id=$2",
+            [user.school_id, user.id],
+          )
+        : await client.query(
+            "select student_id from school_student_accounts where school_id=$1 and user_id=$2",
+            [user.school_id, user.id],
+          );
+    const studentIds = new Set((links.rows as { student_id: string }[]).map((x) => x.student_id));
+    if (!studentIds.size) return [];
+    const ws = await client.query(
+      "select app_state->'students' as students from school_workspace_data where school_id=$1",
+      [user.school_id],
+    );
+    const students = ((ws.rows[0] as { students?: { id: string; classId: string }[] } | undefined)
+      ?.students ?? []) as { id: string; classId: string }[];
+    return [...new Set(students.filter((s) => studentIds.has(s.id)).map((s) => s.classId))];
+  }
+  return [];
+}
+
+/** Announcements this user may see — targeting enforced here, not in React. */
+export const postgresListAnnouncements = createServerFn({ method: "GET" }).handler(
+  async (): Promise<AnnouncementRow[]> => {
+    const user = await currentUser();
+    await ensurePhase19Tables();
+    const rows = await withSchool(user.school_id, async (client) => {
+      const classIds = await viewerClassIds(client, user);
+      const r = await client.query(
+        `select a.*, coalesce(u.full_name, '') as created_by_name
+           from school_announcements a
+           left join app_users u on u.id = a.created_by
+          where a.school_id = $1
+          order by a.pinned desc, a.created_at desc limit 200`,
+        [user.school_id],
+      );
+      return (r.rows as Record<string, unknown>[])
+        .map((r) => announcementRow(r as unknown as AnnouncementDbRow))
+        .filter((a) => announcementVisibleTo(a, { role: user.role, classIds }));
+    });
+    return sortAnnouncements(rows);
+  },
+);
+
+export const postgresCreateAnnouncement = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      title: string;
+      body: string;
+      audience: string;
+      classId?: string | null;
+      priority?: string;
+      pinned?: boolean;
+      expiresAt?: string | null;
+    }) => data,
+  )
+  .handler(async ({ data }): Promise<AnnouncementRow> => {
+    const user = await currentUser();
+    if (user.role !== "school_admin")
+      throw new Error(`${ERR_FORBIDDEN_PREFIX} to publish announcements.`);
+    const input = validateAnnouncementInput(data);
+    await ensurePhase19Tables();
+    const created = await withSchool(user.school_id, async (client) => {
+      let className: string | null = null;
+      if (input.audience === "class") {
+        const ws = await client.query(
+          "select app_state->'classes' as classes from school_workspace_data where school_id=$1",
+          [user.school_id],
+        );
+        const classes = ((ws.rows[0] as { classes?: { id: string; name: string }[] } | undefined)
+          ?.classes ?? []) as { id: string; name: string }[];
+        const found = classes.find((c) => c.id === input.classId);
+        if (!found) throw new Error("That class does not belong to this school.");
+        className = found.name;
+      }
+      const r = await client.query(
+        `insert into school_announcements
+           (school_id, title, body, audience, class_id, class_name, priority, pinned, expires_at, created_by)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning *`,
+        [
+          user.school_id,
+          input.title,
+          input.body,
+          input.audience,
+          input.classId,
+          className,
+          input.priority,
+          !!data.pinned,
+          input.expiresAt,
+          user.id,
+        ],
+      );
+      return announcementRow({
+        ...(r.rows[0] as AnnouncementDbRow),
+        created_by_name: user.full_name,
+      });
+    });
+    await writeAuditLog(
+      user.school_id,
+      user.id,
+      "announcement.create",
+      "announcement",
+      created.id,
+      {
+        title: created.title,
+        audience: created.audience,
+        className: created.className,
+      },
+    );
+    return created;
+  });
+
+export const postgresDeleteAnnouncement = createServerFn({ method: "POST" })
+  .inputValidator((data: { id: string }) => data)
+  .handler(async ({ data }) => {
+    const user = await currentUser();
+    if (user.role !== "school_admin")
+      throw new Error(`${ERR_FORBIDDEN_PREFIX} to delete announcements.`);
+    await ensurePhase19Tables();
+    const deleted = await withSchool(user.school_id, async (client) => {
+      const r = await client.query(
+        "delete from school_announcements where school_id=$1 and id=$2 returning title",
+        [user.school_id, data.id],
+      );
+      return r.rows[0] as { title: string } | undefined;
+    });
+    if (!deleted) throw new Error("Announcement not found.");
+    await writeAuditLog(user.school_id, user.id, "announcement.delete", "announcement", data.id, {
+      title: deleted.title,
+    });
+    return { success: true };
+  });
+
+export interface CertificateRow {
+  id: string;
+  number: string;
+  studentId: string;
+  studentName: string;
+  className: string;
+  title: string;
+  achievement: string;
+  issuedOn: string;
+  status: "valid" | "revoked";
+  createdAt: string;
+}
+
+interface CertificateDbRow {
+  id: string;
+  number: string;
+  student_id: string;
+  student_name: string;
+  class_name: string | null;
+  title: string;
+  achievement: string | null;
+  issued_on: Date | string;
+  status: string;
+  created_at: Date;
+}
+function certificateRow(row: CertificateDbRow): CertificateRow {
+  const issued = row.issued_on as Date | string;
+  return {
+    id: row.id as string,
+    number: row.number as string,
+    studentId: row.student_id as string,
+    studentName: row.student_name as string,
+    className: (row.class_name as string) ?? "",
+    title: row.title as string,
+    achievement: (row.achievement as string) ?? "",
+    issuedOn:
+      issued instanceof Date ? issued.toISOString().slice(0, 10) : String(issued).slice(0, 10),
+    status: row.status as "valid" | "revoked",
+    createdAt: new Date(row.created_at as Date).toISOString(),
+  };
+}
+
+export const postgresListCertificates = createServerFn({ method: "GET" }).handler(
+  async (): Promise<CertificateRow[]> => {
+    const user = await currentUser();
+    if (user.role !== "school_admin")
+      throw new Error(`${ERR_FORBIDDEN_PREFIX} to view certificates.`);
+    await ensurePhase19Tables();
+    const r = await withSchool(user.school_id, (client) =>
+      client.query(
+        "select * from school_certificates where school_id=$1 order by created_at desc limit 500",
+        [user.school_id],
+      ),
+    );
+    return (r.rows as CertificateDbRow[]).map(certificateRow);
+  },
+);
+
+/**
+ * Issue a certificate. Returns the one-time verify code for the QR link —
+ * only its hash is stored, so reprinting later needs the printed QR/code.
+ */
+export const postgresIssueCertificate = createServerFn({ method: "POST" })
+  .inputValidator((data: { studentId: string; title: string; achievement?: string }) => data)
+  .handler(async ({ data }): Promise<CertificateRow & { verifyCode: string }> => {
+    const user = await currentUser();
+    if (user.role !== "school_admin")
+      throw new Error(`${ERR_FORBIDDEN_PREFIX} to issue certificates.`);
+    const title = data.title.trim().slice(0, 200);
+    if (!title) throw new Error("Enter the certificate title.");
+    const achievement = (data.achievement ?? "").trim().slice(0, 500);
+    await ensurePhase19Tables();
+    const verifyCode = randomBytes(9).toString("hex"); // 18 hex chars, unguessable
+    const issued = await withSchool(user.school_id, async (client) => {
+      const ws = await client.query(
+        "select app_state->'students' as students, app_state->'classes' as classes from school_workspace_data where school_id=$1",
+        [user.school_id],
+      );
+      const row = ws.rows[0] as
+        | {
+            students?: { id: string; fullName: string; classId: string }[];
+            classes?: { id: string; name: string }[];
+          }
+        | undefined;
+      const student = (row?.students ?? []).find((s) => s.id === data.studentId);
+      if (!student) throw new Error("That student does not belong to this school.");
+      const className = (row?.classes ?? []).find((c) => c.id === student.classId)?.name ?? "";
+      // Sequential per school+year; retry on the unique constraint race.
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const count = await client.query(
+          "select count(*)::int as n from school_certificates where school_id=$1",
+          [user.school_id],
+        );
+        const number = certificateNumber(
+          new Date().getFullYear(),
+          ((count.rows[0] as { n: number }).n ?? 0) + 1 + attempt,
+        );
+        try {
+          const r = await client.query(
+            `insert into school_certificates
+               (school_id, number, verify_code_hash, student_id, student_name, class_name, title, achievement, issued_by)
+             values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning *`,
+            [
+              user.school_id,
+              number,
+              hashToken(verifyCode),
+              student.id,
+              student.fullName,
+              className,
+              title,
+              achievement,
+              user.id,
+            ],
+          );
+          return certificateRow(r.rows[0] as CertificateDbRow);
+        } catch (error) {
+          if ((error as { code?: string }).code !== "23505") throw error;
+        }
+      }
+      throw new Error("Could not issue the certificate. Please try again.");
+    });
+    await writeAuditLog(user.school_id, user.id, "certificate.issue", "certificate", issued.id, {
+      number: issued.number,
+      studentName: issued.studentName,
+      title: issued.title,
+    });
+    return { ...issued, verifyCode };
+  });
+
+export const postgresRevokeCertificate = createServerFn({ method: "POST" })
+  .inputValidator((data: { id: string }) => data)
+  .handler(async ({ data }) => {
+    const user = await currentUser();
+    if (user.role !== "school_admin")
+      throw new Error(`${ERR_FORBIDDEN_PREFIX} to revoke certificates.`);
+    await ensurePhase19Tables();
+    const revoked = await withSchool(user.school_id, async (client) => {
+      const r = await client.query(
+        `update school_certificates set status='revoked', revoked_at=now()
+          where school_id=$1 and id=$2 and status='valid' returning number, student_name`,
+        [user.school_id, data.id],
+      );
+      return r.rows[0] as { number: string; student_name: string } | undefined;
+    });
+    if (!revoked) throw new Error("Certificate not found or already revoked.");
+    await writeAuditLog(user.school_id, user.id, "certificate.revoke", "certificate", data.id, {
+      number: revoked.number,
+      studentName: revoked.student_name,
+    });
+    return { success: true };
+  });
+
+export interface CertificateVerification {
+  status: "valid" | "revoked" | "not_found";
+  number?: string;
+  studentName?: string;
+  className?: string;
+  title?: string;
+  achievement?: string;
+  issuedOn?: string;
+  schoolName?: string;
+}
+
+/**
+ * Public QR verification — no login. Requires BOTH the printed number and
+ * the unguessable code from the QR link, rate-limited per IP, and returns
+ * only what is printed on the certificate itself.
+ */
+export const postgresVerifyCertificate = createServerFn({ method: "GET" })
+  .inputValidator((data: { number: string; code: string }) => data)
+  .handler(async ({ data }): Promise<CertificateVerification> => {
+    const number = normalizeCertificateNumber(data.number ?? "");
+    const code = (data.code ?? "").trim().toLowerCase();
+    if (!isCertificateNumber(number) || !/^[a-f0-9]{12,64}$/.test(code))
+      return { status: "not_found" };
+    const ipKey = `ip:${clientIp()}`;
+    if ((await attemptsIn("cert_verify", ipKey, 15)) >= 30) throw tooManyError(15);
+    await recordAttempt("cert_verify", ipKey);
+    await ensurePhase19Tables();
+    const r = await db().query(
+      `select c.number, c.student_name, c.class_name, c.title, c.achievement,
+              c.issued_on, c.status, s.name as school_name
+         from school_certificates c join schools s on s.id = c.school_id
+        where c.number = $1 and c.verify_code_hash = $2 limit 1`,
+      [number, hashToken(code)],
+    );
+    const row = r.rows[0] as Record<string, unknown> | undefined;
+    if (!row) return { status: "not_found" };
+    const cert = certificateRow({
+      ...(row as unknown as CertificateDbRow),
+      id: "",
+      student_id: "",
+      created_at: new Date(),
+    });
+    return {
+      status: cert.status,
+      number: cert.number,
+      studentName: cert.studentName,
+      className: cert.className,
+      title: cert.title,
+      achievement: cert.achievement,
+      issuedOn: cert.issuedOn,
+      schoolName: row["school_name"] as string,
+    };
+  });

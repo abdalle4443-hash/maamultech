@@ -21,6 +21,56 @@ const STORAGE_KEY = "saafi-language";
 export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
   // ---- shared chrome ----
   Dashboard: { so: "Bogga Hore", ar: "لوحة التحكم" },
+  // ---- Phase 19: announcements, certificates, activity log ----
+  Announcements: { so: "Ogeysiisyada", ar: "الإعلانات" },
+  "New announcement": { so: "Ogeysiis cusub", ar: "إعلان جديد" },
+  "Who receives it": { so: "Cidda gaadhaysa", ar: "من يستلمه" },
+  Everyone: { so: "Qof walba", ar: "الجميع" },
+  "Teachers only": { so: "Macalimiinta oo keliya", ar: "المعلمون فقط" },
+  "One class only": { so: "Fasal gaar ah oo keliya", ar: "فصل واحد فقط" },
+  Priority: { so: "Muhiimad", ar: "الأولوية" },
+  Normal: { so: "Caadi ah", ar: "عادية" },
+  High: { so: "Degdeg ah", ar: "عالية" },
+  "Pin to top": { so: "Kor ku dheji", ar: "تثبيت في الأعلى" },
+  "Expires on (optional)": { so: "Wuu dhacayaa (ikhtiyaari)", ar: "ينتهي في (اختياري)" },
+  Publish: { so: "Daabac", ar: "نشر" },
+  "No announcements yet.": { so: "Ogeysiis weli ma jiro.", ar: "لا توجد إعلانات بعد." },
+  "Announcement published": { so: "Ogeysiisku waa baxay", ar: "تم نشر الإعلان" },
+  "Delete this announcement?": { so: "Ma tirtirtaa ogeysiiskan?", ar: "هل تحذف هذا الإعلان؟" },
+  Certificates: { so: "Shahaadooyinka", ar: "الشهادات" },
+  "Issue certificate": { so: "Bixi shahaado", ar: "إصدار شهادة" },
+  "Certificate title": { so: "Cinwaanka shahaadada", ar: "عنوان الشهادة" },
+  "Achievement (optional)": { so: "Guusha (ikhtiyaari)", ar: "الإنجاز (اختياري)" },
+  Revoke: { so: "Ka noqo (revoke)", ar: "إلغاء" },
+  Revoked: { so: "La joojiyay", ar: "ملغاة" },
+  "Print certificate": { so: "Daabac shahaadada", ar: "طباعة الشهادة" },
+  "Scan the QR code to verify this certificate.": {
+    so: "QR-ka saar si aad u xaqiijiso shahaadadan.",
+    ar: "امسح رمز QR للتحقق من هذه الشهادة.",
+  },
+  "No certificates issued yet.": {
+    so: "Shahaado weli lama bixin.",
+    ar: "لم يتم إصدار شهادات بعد.",
+  },
+  "Revoke this certificate? Its QR code will show Revoked.": {
+    so: "Ma joojinaysaa shahaadadan? QR-keedu wuxuu tusi doonaa La joojiyay.",
+    ar: "هل تلغي هذه الشهادة؟ سيظهر رمز QR أنها ملغاة.",
+  },
+  "Activity Log": { so: "Diiwaanka Dhaqdhaqaaqa", ar: "سجل النشاط" },
+  "Who did what, and when.": { so: "Cidda wax samaysay iyo goorta.", ar: "من فعل ماذا ومتى." },
+  "Only the school administrator can view the activity log.": {
+    so: "Maamulaha dugsiga oo keliya ayaa arki kara diiwaanka.",
+    ar: "يمكن لمسؤول المدرسة فقط عرض سجل النشاط.",
+  },
+  "Only the school administrator can issue certificates.": {
+    so: "Maamulaha dugsiga oo keliya ayaa bixin kara shahaado.",
+    ar: "يمكن لمسؤول المدرسة فقط إصدار الشهادات.",
+  },
+  "Search activity…": { so: "Raadi dhaqdhaqaaq…", ar: "ابحث في النشاط…" },
+  "No activity recorded yet.": {
+    so: "Dhaqdhaqaaq weli lama diiwaangelin.",
+    ar: "لم يتم تسجيل أي نشاط بعد.",
+  },
   "All invoices": { so: "Dhammaan qaansheegta", ar: "كل الفواتير" },
   "All payments": { so: "Dhammaan lacag-bixinnada", ar: "كل المدفوعات" },
   "Loading…": { so: "Sug…", ar: "جارٍ التحميل…" },
@@ -1238,7 +1288,10 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
   "Enter marks": { so: "Geli calaamadaha", ar: "إدخال الدرجات" },
   "Report cards": { so: "Kaararka warbixinta", ar: "بطاقات التقارير" },
   "Results dashboard": { so: "Dashboard-ka natiijooyinka", ar: "لوحة النتائج" },
-  "Choose a deadline date.": { so: "Dooro taariikhda ugu dambeysa.", ar: "اختر تاريخ الموعد النهائي." },
+  "Choose a deadline date.": {
+    so: "Dooro taariikhda ugu dambeysa.",
+    ar: "اختر تاريخ الموعد النهائي.",
+  },
   "Submission deadline saved": {
     so: "Waqtiga kama dambaysta ah waa la kaydiyay",
     ar: "تم حفظ الموعد النهائي",
@@ -1247,13 +1300,19 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
     so: "Imtixaanka waa dib loo furay — macallimiintu mar kale ayay geli karaan calaamadaha.",
     ar: "تمت إعادة فتح الامتحان — يمكن للمعلمين إدخال الدرجات مرة أخرى.",
   },
-  "Exam locked again.": { so: "Imtixaanka waa mar kale la xiray.", ar: "تم قفل الامتحان مرة أخرى." },
+  "Exam locked again.": {
+    so: "Imtixaanka waa mar kale la xiray.",
+    ar: "تم قفل الامتحان مرة أخرى.",
+  },
   "Marks are locked. The submission deadline was {date}. Ask the school admin to re-open this exam.":
     {
       so: "Calaamaduhu way xiran yihiin. Waqtiga kama dambaysta ahaa wuxuu ahaa {date}. Weydii maamulaha dugsiga inuu dib u furo imtixaankan.",
       ar: "الدرجات مقفلة. كان الموعد النهائي {date}. اطلب من مدير المدرسة إعادة فتح هذا الامتحان.",
     },
-  "Submission deadline: {date}": { so: "Waqtiga kama dambaysta ah: {date}", ar: "الموعد النهائي: {date}" },
+  "Submission deadline: {date}": {
+    so: "Waqtiga kama dambaysta ah: {date}",
+    ar: "الموعد النهائي: {date}",
+  },
   "This exam is re-opened. Teachers can enter marks even after the deadline.": {
     so: "Imtixaankan waa dib loo furay. Macallimiintu way geli karaan calaamadaha xitaa ka dib waqtiga kama dambaysta ah.",
     ar: "هذا الامتحان أُعيد فتحه. يمكن للمعلمين إدخال الدرجات حتى بعد الموعد النهائي.",
@@ -1279,7 +1338,10 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
   "Overall grade": { so: "Darajada guud", ar: "التقدير العام" },
   Position: { so: "Booska", ar: "الترتيب" },
   Attendance: { so: "Xaadiriska", ar: "الحضور" },
-  "Teacher comment (optional)": { so: "Faallada macallinka (ikhtiyaari)", ar: "تعليق المعلم (اختياري)" },
+  "Teacher comment (optional)": {
+    so: "Faallada macallinka (ikhtiyaari)",
+    ar: "تعليق المعلم (اختياري)",
+  },
   "Write a short comment for this student…": {
     so: "Qor faallo gaaban ardaygan…",
     ar: "اكتب تعليقاً قصيراً لهذا الطالب…",
@@ -1290,14 +1352,20 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
   "Did not sit": { so: "Ma gelin", ar: "لم يحضر" },
   "Class average": { so: "Celceliska fasalka", ar: "متوسط الفصل" },
   "Class averages": { so: "Celcelisyada fasallada", ar: "متوسطات الفصول" },
-  "No class has this exam yet.": { so: "Fasalna imtixaankan wali ma leh.", ar: "لا يوجد فصل لديه هذا الامتحان بعد." },
+  "No class has this exam yet.": {
+    so: "Fasalna imtixaankan wali ma leh.",
+    ar: "لا يوجد فصل لديه هذا الامتحان بعد.",
+  },
   "School top 10": { so: "10-ka ugu sarreeya dugsiga", ar: "أفضل 10 في المدرسة" },
   "No results yet.": { so: "Natiijo wali ma jirto.", ar: "لا توجد نتائج بعد." },
   "No student failed this exam.": {
     so: "Arday imtixaankan ku dhacay ma jiro.",
     ar: "لم يرسب أي طالب في هذا الامتحان.",
   },
-  "Every student sat this exam.": { so: "Arday kasta imtixaankan wuu galay.", ar: "حضر كل طالب هذا الامتحان." },
+  "Every student sat this exam.": {
+    so: "Arday kasta imtixaankan wuu galay.",
+    ar: "حضر كل طالب هذا الامتحان.",
+  },
   "Attendance record re-opened": {
     so: "Diiwaanka xaadiriska waa dib loo furay",
     ar: "تمت إعادة فتح سجل الحضور",
@@ -1328,7 +1396,10 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
       so: "Ma si toos ah u sameeyaa jadwalka {year} · {term}? Tani waxay beddelaysaa jadwalka hadda jira ee dhammaan fasallada sanadkan iyo term-kan. Casharrada sanadaha ama term-yada kale waa la haynayaa. Cashar kasta oo la sameeyay waad beddeli kartaa ka dib.",
       ar: "هل تريد إنشاء الجدول تلقائياً لـ {year} · {term}؟ سيؤدي هذا إلى استبدال الجدول الحالي لجميع الفصول في هذه السنة وهذا الفصل الدراسي. تبقى دروس السنوات أو الفصول الدراسية الأخرى. ويمكنك تعديل أي درس بعد ذلك.",
     },
-  "Timetable auto-generated": { so: "Jadwalka si toos ah ayaa loo sameeyay", ar: "تم إنشاء الجدول تلقائياً" },
+  "Timetable auto-generated": {
+    so: "Jadwalka si toos ah ayaa loo sameeyay",
+    ar: "تم إنشاء الجدول تلقائياً",
+  },
   "Auto-generate": { so: "Si toos ah u samee", ar: "إنشاء تلقائي" },
   "Viewing {schoolName} as super admin": {
     so: "Waxaad eegaysaa {schoolName} adigoo ah super admin",
@@ -1343,14 +1414,23 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
   "Upload files": { so: "Soo gali faylal", ar: "رفع الملفات" },
   Files: { so: "Faylal", ar: "ملفات" },
   "Choose files to upload": { so: "Dooro faylal aad soo galinayso", ar: "اختر الملفات للرفع" },
-  "{count} file(s) selected.": { so: "{count} fayl ayaa la doortay.", ar: "تم اختيار {count} ملف." },
+  "{count} file(s) selected.": {
+    so: "{count} fayl ayaa la doortay.",
+    ar: "تم اختيار {count} ملف.",
+  },
   Category: { so: "Qaybta", ar: "الفئة" },
   Documents: { so: "Dukumentiyo", ar: "مستندات" },
   Scans: { so: "Sawirro la sawiray", ar: "مسح ضوئي" },
   Photos: { so: "Sawirro", ar: "صور" },
   Other: { so: "Kale", ar: "أخرى" },
-  "Linked student (optional)": { so: "Ardayga ku xiran (ikhtiyaari)", ar: "الطالب المرتبط (اختياري)" },
-  "School file (no student)": { so: "Faylka dugsiga (arday ma leh)", ar: "ملف المدرسة (بدون طالب)" },
+  "Linked student (optional)": {
+    so: "Ardayga ku xiran (ikhtiyaari)",
+    ar: "الطالب المرتبط (اختياري)",
+  },
+  "School file (no student)": {
+    so: "Faylka dugsiga (arday ma leh)",
+    ar: "ملف المدرسة (بدون طالب)",
+  },
   Upload: { so: "Soo gali", ar: "رفع" },
   "Maximum 10 MB per file. Files are stored on this server's disk — this works on localhost; a hosted deploy will need cloud storage.":
     {
@@ -1366,15 +1446,18 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
     so: "Faylasha la soo galiyay lama soo shubi karo.",
     ar: "تعذّر تحميل الملفات المرفوعة.",
   },
-  "{count} file(s) uploaded.": { so: "{count} fayl ayaa la soo galiyay.", ar: "تم رفع {count} ملف." },
+  "{count} file(s) uploaded.": {
+    so: "{count} fayl ayaa la soo galiyay.",
+    ar: "تم رفع {count} ملف.",
+  },
   "Uploaded files": { so: "Faylasha la soo galiyay", ar: "الملفات المرفوعة" },
   "No files uploaded yet.": { so: "Fayl wali lama soo galin.", ar: "لم يتم رفع أي ملفات بعد." },
   File: { so: "Fayl", ar: "ملف" },
   Size: { so: "Cabbirka", ar: "الحجم" },
   "Download {name}": { so: "Soo deji {name}", ar: "تنزيل {name}" },
-  "Delete the uploaded file \"{name}\"?": {
-    so: "Ma tirtireysaa faylka la soo galiyay \"{name}\"?",
-    ar: "هل تريد حذف الملف المرفوع \"{name}\"؟",
+  'Delete the uploaded file "{name}"?': {
+    so: 'Ma tirtireysaa faylka la soo galiyay "{name}"?',
+    ar: 'هل تريد حذف الملف المرفوع "{name}"؟',
   },
   "File deleted": { so: "Faylka waa la tirtiray", ar: "تم حذف الملف" },
   "Could not download the file.": { so: "Faylka lama soo deji karo.", ar: "تعذّر تنزيل الملف." },
@@ -1420,14 +1503,20 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
   Discount: { so: "Dhimis", ar: "خصم" },
   "Overall Balance": { so: "Haraaga guud", ar: "الرصيد الإجمالي" },
   Uninvoiced: { so: "Aan qaansheeg lahayn", ar: "بدون فاتورة" },
-  "students with no invoice yet": { so: "arday aan wali qaansheeg lahayn", ar: "طلاب بدون فاتورة بعد" },
+  "students with no invoice yet": {
+    so: "arday aan wali qaansheeg lahayn",
+    ar: "طلاب بدون فاتورة بعد",
+  },
   "About these figures": { so: "Ku saabsan tirooyinkan", ar: "حول هذه الأرقام" },
   "Target, paid, unpaid and discount cover invoices dated in the selected month. Overall Balance is what is still owed across all invoices, and Uninvoiced counts active students who have never had an invoice.":
     {
       so: "Bartilmaameedka, lacagta la bixiyay, tan lama bixin iyo dhimista waxay daboolayaan qaansheegta taariikhdoodu tahay bisha la doortay. Haraaga Guud waa waxa wali lagu leeyahay dhammaan qaansheegta, Uninvoiced-na waa ardayda firfircoon ee aan weligood qaansheeg helin.",
       ar: "يغطي الهدف والمدفوع وغير المدفوع والخصم الفواتير المؤرخة في الشهر المحدد. الرصيد الإجمالي هو ما زال مستحقاً عبر جميع الفواتير، و«بدون فاتورة» يعد الطلاب النشطين الذين لم يحصلوا على فاتورة أبداً.",
     },
-  "Send invoices to all parents": { so: "Dir qaansheegta dhamaan waalidiinta", ar: "أرسل الفواتير إلى جميع أولياء الأمور" },
+  "Send invoices to all parents": {
+    so: "Dir qaansheegta dhamaan waalidiinta",
+    ar: "أرسل الفواتير إلى جميع أولياء الأمور",
+  },
   "Message type": { so: "Nooca fariinta", ar: "نوع الرسالة" },
   "The message is filled in automatically when you choose a student. You can edit it before sending.":
     {
@@ -1635,7 +1724,10 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
   "Top students": { so: "Ardayda ugu sarreeya", ar: "أفضل الطلاب" },
 
   // ---- Phase 12: combined batch invoice (school + bus in one invoice) ----
-  "Combined (school + bus)": { so: "Isku-dhafan (dugsiga + baska)", ar: "مدمج (المدرسة + الحافلة)" },
+  "Combined (school + bus)": {
+    so: "Isku-dhafan (dugsiga + baska)",
+    ar: "مدمج (المدرسة + الحافلة)",
+  },
   "School fee service": { so: "Adeegga lacagta dugsiga", ar: "خدمة رسوم المدرسة" },
   "Bus fee service": { so: "Adeegga lacagta baska", ar: "خدمة رسوم الحافلة" },
   "School fee price (USD)": { so: "Qiimaha lacagta dugsiga (USD)", ar: "سعر رسوم المدرسة (دولار)" },
@@ -1645,11 +1737,10 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
       so: "{count} ka mid ah {total} arday ee baskan ku jira waxay heli doonaan qaansheeg isku-dhafan oo {amount} midkiiba ({school} + {bus}).",
       ar: "سيحصل {count} من أصل {total} طالباً في هذه الحافلة على فاتورة مدمجة بقيمة {amount} لكل منهم ({school} + {bus}).",
     },
-  "{count} already invoiced for one of these services this month — skipped.":
-    {
-      so: "{count} horay ayaa loogu sameeyay qaansheeg mid ka mid ah adeegyadan bishan — waa laga booday.",
-      ar: "تم إصدار فاتورة لـ {count} بالفعل لإحدى هاتين الخدمتين هذا الشهر — تم تخطيهم.",
-    },
+  "{count} already invoiced for one of these services this month — skipped.": {
+    so: "{count} horay ayaa loogu sameeyay qaansheeg mid ka mid ah adeegyadan bishan — waa laga booday.",
+    ar: "تم إصدار فاتورة لـ {count} بالفعل لإحدى هاتين الخدمتين هذا الشهر — تم تخطيهم.",
+  },
 
   // ---- Phase 13: automatic SMS (textbee) ----
   "Send via SMS": { so: "SMS ku dir", ar: "إرسال عبر الرسائل النصية" },
@@ -1665,14 +1756,16 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
     so: "Server-ka WhatsApp: waa la dejiyay ✓",
     ar: "خادم واتساب: تم إعداده ✓",
   },
-  "WhatsApp server: not configured — WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID must be set on the server.": {
-    so: "Server-ka WhatsApp: lama dejin — WHATSAPP_ACCESS_TOKEN iyo WHATSAPP_PHONE_NUMBER_ID waa in server-ka lagu dejiyaa.",
-    ar: "خادم واتساب: غير معدّ — يجب تعيين WHATSAPP_ACCESS_TOKEN وWHATSAPP_PHONE_NUMBER_ID على الخادم.",
-  },
-  "Only absence messages send by themselves, using the approved WhatsApp template. Exam and invoice messages stay manual. Each message is billed by Meta.": {
-    so: "Fariimaha maqnaanshaha oo keliya ayaa iskood u dira, iyagoo adeegsanaya template-ka WhatsApp ee la oggolaaday. Fariimaha imtixaanka iyo qaansheegtu gacanta ayay ahaanayaan. Fariin kasta Meta ayaa lacag ka qaadata.",
-    ar: "رسائل الغياب فقط تُرسل تلقائيًا باستخدام قالب واتساب المعتمد. رسائل الامتحانات والفواتير تبقى يدوية. كل رسالة تُحاسب عليها Meta.",
-  },
+  "WhatsApp server: not configured — WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID must be set on the server.":
+    {
+      so: "Server-ka WhatsApp: lama dejin — WHATSAPP_ACCESS_TOKEN iyo WHATSAPP_PHONE_NUMBER_ID waa in server-ka lagu dejiyaa.",
+      ar: "خادم واتساب: غير معدّ — يجب تعيين WHATSAPP_ACCESS_TOKEN وWHATSAPP_PHONE_NUMBER_ID على الخادم.",
+    },
+  "Only absence messages send by themselves, using the approved WhatsApp template. Exam and invoice messages stay manual. Each message is billed by Meta.":
+    {
+      so: "Fariimaha maqnaanshaha oo keliya ayaa iskood u dira, iyagoo adeegsanaya template-ka WhatsApp ee la oggolaaday. Fariimaha imtixaanka iyo qaansheegtu gacanta ayay ahaanayaan. Fariin kasta Meta ayaa lacag ka qaadata.",
+      ar: "رسائل الغياب فقط تُرسل تلقائيًا باستخدام قالب واتساب المعتمد. رسائل الامتحانات والفواتير تبقى يدوية. كل رسالة تُحاسب عليها Meta.",
+    },
   "{count} absence WhatsApp messages queued.": {
     so: "{count} fariin WhatsApp oo maqnaansho ah ayaa safka la geliyay.",
     ar: "تمت إضافة {count} رسالة واتساب للغياب إلى القائمة.",
@@ -1709,11 +1802,10 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
     so: "Furaha API ee gateway (dugsigan)",
     ar: "مفتاح API للبوابة (هذه المدرسة)",
   },
-  "Enter the school's API key from textbee.dev — it stays in this school only.":
-    {
-      so: "Geli furaha API ee dugsiga (laga keenay textbee.dev) — dugsigan kaliya ayuu u gaar yahay.",
-      ar: "أدخل مفتاح API الخاص بالمدرسة (من textbee.dev) — يخص هذه المدرسة فقط.",
-    },
+  "Enter the school's API key from textbee.dev — it stays in this school only.": {
+    so: "Geli furaha API ee dugsiga (laga keenay textbee.dev) — dugsigan kaliya ayuu u gaar yahay.",
+    ar: "أدخل مفتاح API الخاص بالمدرسة (من textbee.dev) — يخص هذه المدرسة فقط.",
+  },
   "API key saved": { so: "Furaha API waa la keydiyay", ar: "تم حفظ مفتاح API" },
   "Clear API key": { so: "Tir furaha API", ar: "مسح مفتاح API" },
   "API key cleared": { so: "Furaha API waa la tirtiray", ar: "تم مسح مفتاح API" },
@@ -1795,11 +1887,10 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
     so: "SMS-ka maqnaanshaha lama gelin safka.",
     ar: "تعذرت إضافة رسائل الغياب إلى القائمة.",
   },
-  "Queued for automatic sending — no need to open WhatsApp for each guardian.":
-    {
-      so: "Safka ayaa la geliyay si otomaatig ah loo diro — uma baahnid inaad WhatsApp u furto waalid kasta.",
-      ar: "تمت الإضافة إلى القائمة للإرسال التلقائي — لا حاجة لفتح واتساب لكل ولي أمر.",
-    },
+  "Queued for automatic sending — no need to open WhatsApp for each guardian.": {
+    so: "Safka ayaa la geliyay si otomaatig ah loo diro — uma baahnid inaad WhatsApp u furto waalid kasta.",
+    ar: "تمت الإضافة إلى القائمة للإرسال التلقائي — لا حاجة لفتح واتساب لكل ولي أمر.",
+  },
   "Automatic SMS is on — absence messages are sent by themselves when attendance is saved. The WhatsApp list below still works if you want to send by hand.":
     {
       so: "SMS-ka otomaatig ah waa shidan yahay — fariimaha maqnaanshaha iskood ayaa loo diraa marka xaadirinta la keydiyo. Liiska WhatsApp ee hoose weli wuu shaqeynayaa haddii aad gacanta ku rabto inaad dirto.",
@@ -1829,18 +1920,23 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
     so: "Backup-yada lama soo dejin karin.",
     ar: "تعذر تحميل النسخ الاحتياطية.",
   },
-  "Loading backups…": { so: "Backup-yada ayaa la soo dejinayaa…", ar: "جارٍ تحميل النسخ الاحتياطية…" },
-  "No backups yet. The first automatic backup is taken within an hour, or create one now.":
-    {
-      so: "Weli backup ma jiro. Backup-ga otomaatig ah ee ugu horreeya waxaa la qaataa saacad gudahood, ama hadda samee mid.",
-      ar: "لا توجد نسخ احتياطية بعد. يتم أخذ أول نسخة احتياطية تلقائية خلال ساعة، أو أنشئ واحدة الآن.",
-    },
+  "Loading backups…": {
+    so: "Backup-yada ayaa la soo dejinayaa…",
+    ar: "جارٍ تحميل النسخ الاحتياطية…",
+  },
+  "No backups yet. The first automatic backup is taken within an hour, or create one now.": {
+    so: "Weli backup ma jiro. Backup-ga otomaatig ah ee ugu horreeya waxaa la qaataa saacad gudahood, ama hadda samee mid.",
+    ar: "لا توجد نسخ احتياطية بعد. يتم أخذ أول نسخة احتياطية تلقائية خلال ساعة، أو أنشئ واحدة الآن.",
+  },
   "Hourly backup": { so: "Backup saacadle ah", ar: "نسخة احتياطية كل ساعة" },
   "Before a large deletion": { so: "Ka hor tirtirid weyn", ar: "قبل حذف كبير" },
   "Manual backup": { so: "Backup gacanta lagu sameeyay", ar: "نسخة احتياطية يدوية" },
   "Before a restore": { so: "Ka hor soo celin", ar: "قبل الاستعادة" },
   "Version {version}": { so: "Nooca {version}", ar: "الإصدار {version}" },
-  "Restore this backup?": { so: "Backup-gan ma soo celinaysaa?", ar: "هل تريد استعادة هذه النسخة؟" },
+  "Restore this backup?": {
+    so: "Backup-gan ma soo celinaysaa?",
+    ar: "هل تريد استعادة هذه النسخة؟",
+  },
   "Restoring replaces all current data with this backup. A backup of the current data is taken first, so you can undo the restore.":
     {
       so: "Soo celintu waxay beddeshaa dhammaan xogta hadda jirta backup-gan. Marka hore backup cusub ayaa laga qaataa xogta hadda jirta, si aad dib ugu noqon karto soo celinta.",
