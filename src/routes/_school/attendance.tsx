@@ -314,12 +314,16 @@ function TakeAttendance() {
     if (absentIds.length > 0) {
       void queueAbsenceSms({ date, classId, studentIds: absentIds })
         .then((result) => {
-          if (result.provider === "textbee" && result.queued > 0) {
+          if (result.provider !== "manual" && result.queued > 0) {
             toast.success(
-              t("{count} absence SMS queued.", { count: result.queued }),
+              result.provider === "whatsapp"
+                ? t("{count} absence WhatsApp messages queued.", {
+                    count: result.queued,
+                  })
+                : t("{count} absence SMS queued.", { count: result.queued }),
             );
           }
-          if (result.provider === "textbee" && result.skippedNoPhone > 0) {
+          if (result.provider !== "manual" && result.skippedNoPhone > 0) {
             toast.warning(
               t("{count} absent student(s) have no phone number.", {
                 count: result.skippedNoPhone,

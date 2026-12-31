@@ -1,17 +1,23 @@
-# MaamulTech — WhatsApp Cloud API (Phase 15, inbound replies only)
+# MaamulTech — WhatsApp Cloud API (inbound replies + absence template)
 
-This integration is deliberately restricted to Meta's first **1,000 delivered
+Inbound replies are deliberately restricted to Meta's first **1,000 delivered
 service replies per WhatsApp Business phone number per month**. It stops
-before the free allowance is exceeded. It does not send Utility, Marketing,
-Authentication, or other paid templates.
+before the free allowance is exceeded.
+
+Outbound, exactly ONE paid template is wired: the approved Utility template
+**`maqnaansho_arday`** (English) for absence alerts —
+"Assalamu alaikum {{1}}. Ardayga {{2}} maanta dugsiga waa ka maqan yahay.
+Fadlan xafiiska dugsiga la soo xiriir." ({{1}} parent, {{2}} student).
+No Marketing/Authentication templates, and the invoice/homework/exam
+templates are NOT wired yet — those flows stay manual/textbee.
 
 ## Two channels, side by side
 
-- **Outbound alerts stay on automatic SMS (Phase 13, textbee):** absence,
-  exam results and invoice reminders the school sends, up to 50/day and
-  300/month free per school. That channel works on localhost and is NOT
-  removed by this phase.
-- **WhatsApp (this phase) is inbound-only:** a parent messages the school's
+- **Outbound alerts:** automatic SMS (Phase 13, textbee) for absence, exam
+  results and invoice reminders, up to 50/day and 300/month free per
+  school — OR, per school, the WhatsApp absence template (below). The
+  SMS channel works on localhost and is NOT removed.
+- **WhatsApp inbound:** a parent messages the school's
   connected WhatsApp Business number first. MaamulTech replies inside the
   resulting customer-service window:
   - `XAADIRIS` — today's attendance for the student linked to the sender's
@@ -24,15 +30,37 @@ include the child's full name or admission number. If the number is linked
 to more than one school, the parent must include the school name. Unknown
 numbers receive a generic response and no student information is disclosed.
 
+## Absence template (business-initiated, paid)
+
+How a school turns it on — both steps, per school, admin only:
+
+1. Server env has `WHATSAPP_ACCESS_TOKEN` + `WHATSAPP_PHONE_NUMBER_ID`
+   (Settings shows "WhatsApp server: configured ✓").
+2. Settings → Automatic SMS → provider **"Automatic WhatsApp (absence
+   only)"**, with **Absence messages** ticked.
+
+The default provider is still **Manual** — nothing sends by itself until
+an admin opts a school in. Saving attendance then queues one
+`message_queue` row per absent guardian (provider `whatsapp_template`),
+deduped by student + date — the same dedupe key as SMS absence, so
+re-saving attendance or switching channel the same day never
+double-notifies. The worker sends the template via the Graph API and
+stores Meta's message id as `external_id`.
+
+Costs/limits: each absence template is a paid Utility conversation
+(billed by Meta to the linked payment method), outside the 1,000 free
+service replies. New numbers are limited to **250 business-initiated
+conversations per 24h** until Meta raises the tier; rate-limit responses
+push rows to the next day instead of dropping them. An ambiguous network
+failure is not retried (Meta has no idempotency key — a retry could send
+and bill a duplicate); the row fails with an "outcome unknown" error.
+
 ## Important free-tier boundary
 
-The school cannot initiate an absence alert or a monthly invoice reminder
-over WhatsApp in this free-only mode. Those messages require a
-business-initiated template and are outside the 1,000 free service-reply
-allowance — that is what the textbee SMS channel is for. The 1,000/month
-WhatsApp counter is **shared by all schools** on the single configured
-WhatsApp Business number. Once it is used up in the current Mogadishu
-calendar month, further replies are skipped until the next month.
+The 1,000/month free service-reply counter is **shared by all schools**
+on the single configured WhatsApp Business number. Once it is used up in
+the current Mogadishu calendar month, further replies are skipped until
+the next month. Absence templates do not use this counter.
 
 ## Why WhatsApp replies do not work on localhost
 
@@ -116,8 +144,7 @@ configured WhatsApp Business number. It reserves a slot before sending.
 An explicit Meta API rejection releases that slot; an ambiguous network
 timeout keeps the slot reserved conservatively so the free limit cannot be
 exceeded. Once 1,000 replies are used in the current Mogadishu calendar
-month, further replies are skipped until the next month. No payment method
-or paid fallback is called by this application.
+month, further replies are skipped until the next month.
 
 ## Known limitation
 

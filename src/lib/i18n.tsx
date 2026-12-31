@@ -1657,6 +1657,26 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
   "SMS provider": { so: "Bixiyaha SMS", ar: "مزود الرسائل النصية" },
   "Manual (WhatsApp)": { so: "Gacanta (WhatsApp)", ar: "يدوي (واتساب)" },
   "Automatic (textbee)": { so: "Otomaatig ah (textbee)", ar: "تلقائي (textbee)" },
+  "Automatic WhatsApp (absence only)": {
+    so: "WhatsApp otomaatig ah (maqnaansho oo keliya)",
+    ar: "واتساب تلقائي (الغياب فقط)",
+  },
+  "WhatsApp server: configured ✓": {
+    so: "Server-ka WhatsApp: waa la dejiyay ✓",
+    ar: "خادم واتساب: تم إعداده ✓",
+  },
+  "WhatsApp server: not configured — WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID must be set on the server.": {
+    so: "Server-ka WhatsApp: lama dejin — WHATSAPP_ACCESS_TOKEN iyo WHATSAPP_PHONE_NUMBER_ID waa in server-ka lagu dejiyaa.",
+    ar: "خادم واتساب: غير معدّ — يجب تعيين WHATSAPP_ACCESS_TOKEN وWHATSAPP_PHONE_NUMBER_ID على الخادم.",
+  },
+  "Only absence messages send by themselves, using the approved WhatsApp template. Exam and invoice messages stay manual. Each message is billed by Meta.": {
+    so: "Fariimaha maqnaanshaha oo keliya ayaa iskood u dira, iyagoo adeegsanaya template-ka WhatsApp ee la oggolaaday. Fariimaha imtixaanka iyo qaansheegtu gacanta ayay ahaanayaan. Fariin kasta Meta ayaa lacag ka qaadata.",
+    ar: "رسائل الغياب فقط تُرسل تلقائيًا باستخدام قالب واتساب المعتمد. رسائل الامتحانات والفواتير تبقى يدوية. كل رسالة تُحاسب عليها Meta.",
+  },
+  "{count} absence WhatsApp messages queued.": {
+    so: "{count} fariin WhatsApp oo maqnaansho ah ayaa safka la geliyay.",
+    ar: "تمت إضافة {count} رسالة واتساب للغياب إلى القائمة.",
+  },
   "Gateway key: configured ✓": {
     so: "Furaha gateway: waa la dejiyay ✓",
     ar: "مفتاح البوابة: تم إعداده ✓",

@@ -922,7 +922,7 @@ function SmsSettings() {
     void loadStats();
   }, [loadStats]);
 
-  function saveProvider(next: "manual" | "textbee") {
+  function saveProvider(next: "manual" | "textbee" | "whatsapp") {
     update((x) => ({ ...x, smsProvider: next }));
     toast.success(t("SMS provider saved"));
     void loadStats();
@@ -986,10 +986,11 @@ function SmsSettings() {
         <Field label={t("SMS provider")}>
           <NativeSelect
             value={provider}
-            onChange={(e) => saveProvider(e.target.value as "manual" | "textbee")}
+            onChange={(e) => saveProvider(e.target.value as "manual" | "textbee" | "whatsapp")}
           >
             <option value="manual">{t("Manual (WhatsApp)")}</option>
             <option value="textbee">{t("Automatic (textbee)")}</option>
+            <option value="whatsapp">{t("Automatic WhatsApp (absence only)")}</option>
           </NativeSelect>
         </Field>
         {provider === "textbee" && (
@@ -1073,6 +1074,31 @@ function SmsSettings() {
                 ))}
               </div>
             </div>
+          </>
+        )}
+        {provider === "whatsapp" && (
+          <>
+            <p className="text-sm">
+              {stats?.whatsappConfigured
+                ? t("WhatsApp server: configured ✓")
+                : t(
+                    "WhatsApp server: not configured — WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID must be set on the server.",
+                  )}
+            </p>
+            <p className="-mt-1 text-xs text-muted-foreground">
+              {t(
+                "Only absence messages send by themselves, using the approved WhatsApp template. Exam and invoice messages stay manual. Each message is billed by Meta.",
+              )}
+            </p>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="size-4"
+                checked={triggers.absence}
+                onChange={() => toggleTrigger("absence")}
+              />
+              {t("Absence messages")}
+            </label>
           </>
         )}
         <div className="text-sm">

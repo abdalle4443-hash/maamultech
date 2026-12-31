@@ -690,10 +690,12 @@ export interface AppState {
   bulkTemplates: { absent: string; invoice: string; exam: string };
   /** Name that signs bulk messages ({sender}); empty = use the school name. */
   messageSenderName: string;
-  /** Phase 13: how automatic SMS leaves the school — "manual" keeps the
-   *  existing wa.me queue (nothing sends by itself); "textbee" sends
-   *  through the textbee gateway phone. Default "manual". */
-  smsProvider: "manual" | "textbee";
+  /** Phase 13: how automatic messages leave the school — "manual" keeps
+   *  the existing wa.me queue (nothing sends by itself); "textbee" sends
+   *  SMS through the textbee gateway phone; "whatsapp" sends only the
+   *  approved absence template via the WhatsApp Cloud API (exam/invoice
+   *  stay manual). Default "manual" — an admin must opt in per school. */
+  smsProvider: "manual" | "textbee" | "whatsapp";
   /** Phase 13: textbee device id to send from (empty = the account's
    *  default device). */
   textbeeDeviceId: string;

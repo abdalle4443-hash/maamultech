@@ -56,6 +56,13 @@ import {
   type SmsCandidate,
   type SmsQuota,
 } from "./sms";
+import {
+  decodeAbsenceTemplateMessage,
+  planAbsenceWhatsApp,
+  sendAbsenceWhatsAppTemplate,
+  whatsappTemplateConfigured,
+  WHATSAPP_TEMPLATE_PROVIDER,
+} from "./whatsapp-template";
 import type { AppState } from "./types";
 import { OcrError, ocrConfigured, readResultSheet } from "./ocr/providers.server";
 import type { ExtractedResultRow } from "./ocr/parse";
@@ -3038,7 +3045,9 @@ function schoolTextbeeApiKey(state: AppState | null): string | undefined {
 }
 
 /**
- * How many SMS this school has sent in the current UTC day / month
+ * How many textbee SMS this school has sent in the current UTC day / month
+ * (WhatsApp template sends are billed by Meta, not by textbee, so they
+ * never count against these caps).
  * (textbee's free-plan caps run on UTC days/months; Neon runs UTC).
  * Only rows the gateway accepted count — pending/failed rows do not.
  */
@@ -3050,7 +3059,7 @@ async function smsSentCounts(schoolId: string): Promise<{
     `select
        count(*) filter (where sent_at >= date_trunc('day', now()))::int as today,
        count(*) filter (where sent_at >= date_trunc('month', now()))::int as month
-     from message_queue where school_id = $1 and status = 'sent'`,
+     from message_queue where school_id = $1 and status = 'sent' and provider = 'textbee'`,
     [schoolId],
   );
   const row = r.rows[0] as { today: number; month: number } | undefined;
@@ -3075,7 +3084,7 @@ async function insertSmsCandidates(
       `insert into message_queue
          (school_id, kind, status, recipient_phone, message, provider, device_id,
           dedupe_key, student_id, invoice_id, month)
-       values ($1, $2, 'pending', $3, $4, 'textbee', $5, $6, $7, $8, $9)
+       values ($1, $2, 'pending', $3, $4, $10, $5, $6, $7, $8, $9)
        on conflict (school_id, dedupe_key) do nothing`,
       [
         schoolId,
@@ -3087,6 +3096,7 @@ async function insertSmsCandidates(
         c.studentId,
         c.invoiceId,
         c.month,
+        c.provider ?? "textbee",
       ],
     );
     queued += r.rowCount ?? 0;
@@ -3138,16 +3148,25 @@ export const postgresQueueAbsenceSms = createServerFn({ method: "POST" })
     const state = await loadSchoolAppState(user.school_id);
     if (!state) return { queued: 0, provider: "manual" as const, skippedNoPhone: 0 };
     const s = withSmsDefaults(state);
-    if (s.smsProvider !== "textbee" || !s.smsTriggers.absence)
+    if (!s.smsTriggers.absence || s.smsProvider === "manual")
       return { queued: 0, provider: "manual" as const, skippedNoPhone: 0 };
     // Refuse early (instead of queueing rows that would only fail):
     // a failed row keeps its dedupe key, so the same absence could never
-    // be queued again. The admin sees this error and can use WhatsApp.
-    if (!schoolTextbeeApiKey(s))
+    // be queued again. The admin sees this error and can send by hand.
+    if (s.smsProvider === "whatsapp") {
+      if (!whatsappTemplateConfigured(process.env))
+        throw new Error(
+          "WhatsApp is not configured on the server. Set WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID in the server .env file and restart.",
+        );
+    } else if (!schoolTextbeeApiKey(s)) {
       throw new Error(
         "No textbee API key for this school. Add it in Settings → Automatic SMS, or set TEXTBEE_API_KEY in the server .env file and restart.",
       );
-    const plan = planAbsenceSms(s, data.date, data.classId, data.studentIds);
+    }
+    const plan =
+      s.smsProvider === "whatsapp"
+        ? planAbsenceWhatsApp(s, data.date, data.classId, data.studentIds)
+        : planAbsenceSms(s, data.date, data.classId, data.studentIds);
     // A correction after saving must not leave a stale SMS behind: drop
     // pending absence rows for this class + date whose student is no
     // longer absent. Sent rows are untouched — they already left.
@@ -3167,9 +3186,13 @@ export const postgresQueueAbsenceSms = createServerFn({ method: "POST" })
       user.school_id,
       "absence",
       plan.candidates,
-      s.textbeeDeviceId || null,
+      s.smsProvider === "whatsapp" ? null : s.textbeeDeviceId || null,
     );
-    return { queued, provider: "textbee" as const, skippedNoPhone: plan.skippedNoPhone };
+    return {
+      queued,
+      provider: s.smsProvider,
+      skippedNoPhone: plan.skippedNoPhone,
+    };
   });
 
 export const postgresQueueExamSms = createServerFn({ method: "POST" })
@@ -3263,7 +3286,9 @@ export interface SmsQueueStats {
   /** True when this school has a textbee key (its own in Settings, or the
    *  server .env fallback) — the key itself is never returned. */
   configured: boolean;
-  provider: "manual" | "textbee";
+  /** True when server env can send WhatsApp templates (token + phone id). */
+  whatsappConfigured: boolean;
+  provider: "manual" | "textbee" | "whatsapp";
   deviceId: string;
   counts: { pending: number; sent: number; failed: number };
   /** Free-plan quota for this school (50/day, 300/month per school). */
@@ -3312,6 +3337,7 @@ export const postgresSmsQueueStats = createServerFn({ method: "GET" }).handler(
     const quota = await smsQuotaForSchool(user.school_id);
     return {
       configured: Boolean(schoolTextbeeApiKey(state)),
+      whatsappConfigured: whatsappTemplateConfigured(process.env),
       provider: s?.smsProvider ?? "manual",
       deviceId: s?.textbeeDeviceId ?? "",
       counts: { pending, sent, failed },
@@ -3572,6 +3598,7 @@ async function smsMonthlyReminderCheck(): Promise<void> {
 
 interface ClaimedSmsRow {
   id: string;
+  kind: string;
   recipient_phone: string;
   message: string;
   provider: string;
@@ -3580,14 +3607,85 @@ interface ClaimedSmsRow {
 }
 
 /**
- * Phase 13.1 — the worker enforces the free-plan caps PER SCHOOL:
- * before claiming a school's rows it counts what that school already
- * sent today / this month. At a cap, the school's due rows are pushed to
- * the cap's reset time (next UTC midnight / 1st of next month) and left
- * pending — never sent over the cap, never dropped. A school with no
- * key is skipped quietly (its rows stay pending until a key is added);
- * the Settings page is what tells the admin the key is missing.
+ * Phase 13.1 — the worker enforces the free-plan caps PER SCHOOL for
+ * textbee rows: before claiming a school's SMS rows it counts what that
+ * school already sent today / this month. At a cap, the school's due
+ * SMS rows are pushed to the cap's reset time (next UTC midnight / 1st
+ * of next month) and left pending — never sent over the cap, never
+ * dropped. A school with no textbee key is skipped quietly for SMS
+ * (its rows stay pending until a key is added).
+ *
+ * WhatsApp template rows (provider "whatsapp_template", absence only)
+ * are drained separately: they need no textbee key, do not count
+ * against the textbee caps, and are sent through the Meta Cloud API
+ * with the server env token. If the env is missing they stay pending.
+ * Meta rate-limit responses push the row to the next UTC day.
  */
+const WHATSAPP_WORKER_BATCH_SIZE = 20;
+const WHATSAPP_SEND_GAP_MS = 500;
+
+interface QueueSendResult {
+  ok: boolean;
+  externalId?: string | undefined;
+  error?: string | undefined;
+  retryable: boolean;
+  limitHit?: boolean | undefined;
+}
+
+/** Claim due pending rows for one school + provider, oldest first. */
+async function claimQueueRows(
+  schoolId: string,
+  provider: string,
+  limit: number,
+): Promise<ClaimedSmsRow[]> {
+  if (limit <= 0) return [];
+  const claimed = await db().query(
+    `update message_queue set status = 'sending', attempts = attempts + 1, updated_at = now()
+      where id in (
+        select id from message_queue
+         where school_id = $1 and provider = $2 and status = 'pending'
+           and (next_attempt_at is null or next_attempt_at <= now())
+         order by created_at asc
+         limit $3
+         for update skip locked
+      )
+      returning id, kind, recipient_phone, message, provider, device_id, attempts`,
+    [schoolId, provider, limit],
+  );
+  return claimed.rows as ClaimedSmsRow[];
+}
+
+/** Record one send outcome on its queue row (shared by both channels). */
+async function recordQueueResult(row: ClaimedSmsRow, result: QueueSendResult): Promise<void> {
+  if (result.ok) {
+    await db().query(
+      "update message_queue set status = 'sent', sent_at = now(), external_id = $2, last_error = null, updated_at = now() where id = $1",
+      [row.id, result.externalId ?? null],
+    );
+  } else if (result.limitHit) {
+    // Provider plan/rate limit — wait for the next UTC day; the quota /
+    // limit checks gate further sends anyway.
+    await db().query(
+      `update message_queue set status = 'pending', last_error = $2,
+         next_attempt_at = $3, updated_at = now()
+       where id = $1`,
+      [row.id, result.error ?? "Send failed.", smsQuotaRetryAt("daily").toISOString()],
+    );
+  } else if (row.attempts >= SMS_MAX_ATTEMPTS || !result.retryable) {
+    await db().query(
+      "update message_queue set status = 'failed', last_error = $2, updated_at = now() where id = $1",
+      [row.id, result.error ?? "Send failed."],
+    );
+  } else {
+    await db().query(
+      `update message_queue set status = 'pending', last_error = $2,
+         next_attempt_at = now() + ($3::int * interval '1 minute'), updated_at = now()
+       where id = $1`,
+      [row.id, result.error ?? "Send failed.", row.attempts * SMS_RETRY_DELAY_MINUTES],
+    );
+  }
+}
+
 async function smsProcessQueueBatch(): Promise<void> {
   const envApiKey = process.env["TEXTBEE_API_KEY"]?.trim() || undefined;
   const baseUrl = process.env["TEXTBEE_API_URL"]?.trim() || undefined;
@@ -3604,95 +3702,89 @@ async function smsProcessQueueBatch(): Promise<void> {
         and (next_attempt_at is null or next_attempt_at <= now())
       order by school_id`,
   );
-  let remaining = SMS_WORKER_BATCH_SIZE;
-  let sentInTick = 0;
+  let remainingSms = SMS_WORKER_BATCH_SIZE;
+  let remainingWhatsApp = WHATSAPP_WORKER_BATCH_SIZE;
+  let sentSmsInTick = 0;
+  let sentWhatsAppInTick = 0;
   for (const sRow of dueSchools.rows as { school_id: string }[]) {
-    if (remaining <= 0) break;
+    if (remainingSms <= 0 && remainingWhatsApp <= 0) break;
     const schoolId = sRow.school_id;
+
+    /* ---- WhatsApp absence template rows (no textbee key/quota) ---- */
+    if (remainingWhatsApp > 0 && whatsappTemplateConfigured(process.env)) {
+      const rows = await claimQueueRows(schoolId, WHATSAPP_TEMPLATE_PROVIDER, remainingWhatsApp);
+      remainingWhatsApp -= rows.length;
+      for (const row of rows) {
+        if (sentWhatsAppInTick > 0) {
+          await new Promise((resolve) => setTimeout(resolve, WHATSAPP_SEND_GAP_MS));
+        }
+        sentWhatsAppInTick++;
+        // Only the approved absence template may ever go out this way.
+        const envelope = row.kind === "absence" ? decodeAbsenceTemplateMessage(row.message) : null;
+        if (!envelope) {
+          await recordQueueResult(row, {
+            ok: false,
+            error: "Queued WhatsApp row is not a valid absence template message.",
+            retryable: false,
+          });
+          continue;
+        }
+        const result = await sendAbsenceWhatsAppTemplate(
+          row.recipient_phone,
+          envelope.parameters[0],
+          envelope.parameters[1],
+          {
+            accessToken: process.env["WHATSAPP_ACCESS_TOKEN"]!.trim(),
+            phoneNumberId: process.env["WHATSAPP_PHONE_NUMBER_ID"]!.trim(),
+            graphApiVersion: process.env["WHATSAPP_GRAPH_API_VERSION"],
+          },
+        );
+        await recordQueueResult(row, result);
+      }
+    }
+
+    /* ---- textbee SMS rows (per-school key + free-plan caps) ---- */
+    if (remainingSms <= 0) continue;
     const state = await loadSchoolAppState(schoolId);
     const apiKey = state
       ? resolveTextbeeApiKey(withSmsDefaults(state), envApiKey)
       : envApiKey;
-    // No key yet: leave the rows pending — they will go out once the
-    // admin adds the school's key in Settings.
+    // No key yet: leave the SMS rows pending — they will go out once
+    // the admin adds the school's key in Settings.
     if (!apiKey) continue;
     const quota = await smsQuotaForSchool(schoolId);
     if (quota.blockedBy) {
-      // Push this school's due rows to the reset time so the worker does
-      // not wake them on every tick until the cap lifts.
+      // Push this school's due SMS rows to the reset time so the worker
+      // does not wake them on every tick until the cap lifts.
       await db().query(
         `update message_queue set next_attempt_at = $2, updated_at = now()
-          where school_id = $1 and status = 'pending'
+          where school_id = $1 and provider = 'textbee' and status = 'pending'
             and (next_attempt_at is null or next_attempt_at <= now())`,
         [schoolId, smsQuotaRetryAt(quota.blockedBy).toISOString()],
       );
       continue;
     }
-    const limit = Math.min(remaining, quota.remaining);
-    const claimed = await db().query(
-      `update message_queue set status = 'sending', attempts = attempts + 1, updated_at = now()
-        where id in (
-          select id from message_queue
-           where school_id = $1 and status = 'pending'
-             and (next_attempt_at is null or next_attempt_at <= now())
-           order by created_at asc
-           limit $2
-           for update skip locked
-        )
-        returning id, recipient_phone, message, provider, device_id, attempts`,
-      [schoolId, limit],
-    );
-    const rows = claimed.rows as ClaimedSmsRow[];
-    remaining -= rows.length;
+    const limit = Math.min(remainingSms, quota.remaining);
+    const rows = await claimQueueRows(schoolId, "textbee", limit);
+    remainingSms -= rows.length;
     for (const row of rows) {
       // One message at a time, with a gap — the gateway phone sends serially.
-      if (sentInTick > 0) {
+      if (sentSmsInTick > 0) {
         await new Promise((resolve) => setTimeout(resolve, SMS_SEND_GAP_MS));
       }
-      sentInTick++;
-      if (row.provider !== "textbee") {
-        await db().query(
-          "update message_queue set status = 'failed', last_error = $2, updated_at = now() where id = $1",
-          [row.id, `Unknown SMS provider: ${row.provider}`],
-        );
-        continue;
-      }
+      sentSmsInTick++;
       const result = await sendViaTextbee(row.recipient_phone, row.message, {
         apiKey,
         baseUrl,
         deviceId: row.device_id ?? undefined,
       });
-      if (result.ok) {
-        await db().query(
-          "update message_queue set status = 'sent', sent_at = now(), external_id = $2, last_error = null, updated_at = now() where id = $1",
-          [row.id, result.smsBatchId ?? null],
-        );
-      } else if (result.limitHit) {
-        // textbee says the plan limit is hit — wait for the next UTC day;
-        // the quota check gates further sends anyway.
-        await db().query(
-          `update message_queue set status = 'pending', last_error = $2,
-             next_attempt_at = $3, updated_at = now()
-           where id = $1`,
-          [
-            row.id,
-            result.error ?? "Send failed.",
-            smsQuotaRetryAt("daily").toISOString(),
-          ],
-        );
-      } else if (row.attempts >= SMS_MAX_ATTEMPTS || !result.retryable) {
-        await db().query(
-          "update message_queue set status = 'failed', last_error = $2, updated_at = now() where id = $1",
-          [row.id, result.error ?? "Send failed."],
-        );
-      } else {
-        await db().query(
-          `update message_queue set status = 'pending', last_error = $2,
-             next_attempt_at = now() + ($3::int * interval '1 minute'), updated_at = now()
-           where id = $1`,
-          [row.id, result.error ?? "Send failed.", row.attempts * SMS_RETRY_DELAY_MINUTES],
-        );
-      }
+      await recordQueueResult(row, {
+        ok: result.ok,
+        externalId: result.smsBatchId,
+        error: result.error,
+        retryable: result.retryable,
+        limitHit: result.limitHit,
+      });
     }
   }
 }

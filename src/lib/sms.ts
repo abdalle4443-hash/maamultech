@@ -47,7 +47,15 @@ import {
 } from "./bulk-messages";
 import type { AppState } from "./types";
 
-export type SmsProvider = "manual" | "textbee";
+/**
+ * How automatic absence messages leave the school:
+ * - "manual": nothing sends by itself (existing wa.me queue) — default.
+ * - "textbee": SMS through the school's gateway phone (Phase 13).
+ * - "whatsapp": the approved WhatsApp absence template only
+ *   (maqnaansho_arday, see whatsapp-template.ts). Exam/invoice flows
+ *   stay manual under this provider until their templates are wired.
+ */
+export type SmsProvider = "manual" | "textbee" | "whatsapp";
 
 /** Kinds of automatic message. "test" is the Settings test SMS. */
 export type SmsKind = "absence" | "exam_result" | "invoice_reminder" | "test";
@@ -62,6 +70,9 @@ export interface SmsCandidate {
   invoiceId: string | null;
   /** Invoice reminders only: the YYYY-MM the reminder is for. */
   month: string | null;
+  /** Queue provider for this row; absent = "textbee" (the SMS flows).
+   *  WhatsApp absence rows carry "whatsapp_template". */
+  provider?: string | undefined;
 }
 
 export function smsDedupeKey(kind: SmsKind, ...parts: string[]): string {
