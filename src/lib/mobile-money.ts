@@ -485,3 +485,191 @@ export function summarizeMobileMoney(
   }
   return sum;
 }
+
+/* ---------------- Phase 21: outgoing money, salary tick, reports -------- */
+
+export type ExpenseCategory = "salary" | "rent" | "electricity" | "transport" | "other";
+export const EXPENSE_CATEGORIES: ExpenseCategory[] = [
+  "salary",
+  "rent",
+  "electricity",
+  "transport",
+  "other",
+];
+export const EXPENSE_CATEGORY_LABEL: Record<ExpenseCategory, string> = {
+  salary: "Salary",
+  rent: "Rent",
+  electricity: "Electricity",
+  transport: "Transport",
+  other: "Other expense",
+};
+
+const CATEGORY_KEYWORDS: [ExpenseCategory, RegExp][] = [
+  ["salary", /\bmushahar\w*|\bsalary\b|\bpayroll\b/i],
+  ["rent", /\bkiro\b|\bkirada\b|\brent\b/i],
+  ["electricity", /\bkoron\w*|\belectric\w*|\bnal\b/i],
+  ["transport", /\bgaadiid\w*|\bbas\b|\bbus\b|\btransport\w*|\bshidaal\b|\bfuel\b/i],
+];
+
+/** Guess an outgoing SMS's category from its words; null = admin chooses. */
+export function suggestExpenseCategory(raw: string): ExpenseCategory | null {
+  for (const [category, re] of CATEGORY_KEYWORDS) if (re.test(raw)) return category;
+  return null;
+}
+
+export interface SalaryMatch {
+  status: "auto" | "needs_confirm" | "unmatched";
+  employeeId: string | null;
+  candidates: { employeeId: string; fullName: string; salary: number; reasons: string[] }[];
+  reason: string;
+}
+
+/**
+ * Match an outgoing SMS to a teacher/staff salary. Auto-tick only when the
+ * recipient phone is exactly one employee's AND the amount equals their
+ * monthly salary AND no payroll record exists for that month yet.
+ */
+export function matchSalarySms(
+  txn: Pick<ParsedMobileMoneySms, "direction" | "amount" | "currency" | "counterpartyPhone" | "date">,
+  employees: { id: string; fullName: string; phone: string; salary: number }[],
+  payrollRecords: { employeeId: string; month: string }[],
+  month: string,
+): SalaryMatch {
+  if (txn.direction !== "out" || !txn.amount)
+    return { status: "unmatched", employeeId: null, candidates: [], reason: "not-outgoing" };
+  const amount = round2(txn.amount);
+  const byPhone = employees.filter(
+    (e) => txn.counterpartyPhone && normalizePhone(e.phone) === txn.counterpartyPhone,
+  );
+  const candidates = byPhone.map((e) => ({
+    employeeId: e.id,
+    fullName: e.fullName,
+    salary: e.salary,
+    reasons: [
+      "phone",
+      ...(txn.currency === "USD" && round2(e.salary) === amount ? ["amount"] : []),
+    ],
+  }));
+  if (!byPhone.length)
+    return { status: "unmatched", employeeId: null, candidates: [], reason: "no-employee-phone" };
+  if (txn.currency !== "USD")
+    return { status: "needs_confirm", employeeId: null, candidates, reason: "slsh-amount" };
+  if (byPhone.length > 1)
+    return { status: "needs_confirm", employeeId: null, candidates, reason: "several-employees" };
+  const emp = byPhone[0]!;
+  if (round2(emp.salary) !== amount)
+    return { status: "needs_confirm", employeeId: null, candidates, reason: "amount-differs" };
+  if (payrollRecords.some((r) => r.employeeId === emp.id && r.month === month))
+    return { status: "needs_confirm", employeeId: null, candidates, reason: "already-recorded" };
+  return { status: "auto", employeeId: emp.id, candidates, reason: "phone-salary" };
+}
+
+export interface ExpenseReportRow {
+  category: ExpenseCategory | "uncategorized";
+  count: number;
+  totalUsd: number;
+  totalSlsh: number;
+}
+
+/** Outgoing totals per category for one yyyy-mm month (ignored rows excluded). */
+export function expenseReport(
+  rows: {
+    direction: MobileMoneyDirection;
+    amount: number | null;
+    currency: MobileMoneyCurrency;
+    category: ExpenseCategory | null;
+    status: string;
+    date: string | null;
+    createdAt: string;
+  }[],
+  month: string,
+): { rows: ExpenseReportRow[]; totalUsd: number; totalSlsh: number } {
+  const byCat = new Map<string, ExpenseReportRow>();
+  for (const row of rows) {
+    if (row.direction !== "out" || row.status === "ignored") continue;
+    const when = row.date ?? row.createdAt.slice(0, 10);
+    if (!when.startsWith(month)) continue;
+    const key = row.category ?? "uncategorized";
+    const entry =
+      byCat.get(key) ?? { category: key as ExpenseReportRow["category"], count: 0, totalUsd: 0, totalSlsh: 0 };
+    entry.count++;
+    if (row.currency === "USD") entry.totalUsd = round2(entry.totalUsd + (row.amount ?? 0));
+    else entry.totalSlsh = round2(entry.totalSlsh + (row.amount ?? 0));
+    byCat.set(key, entry);
+  }
+  const order: (ExpenseCategory | "uncategorized")[] = [...EXPENSE_CATEGORIES, "uncategorized"];
+  const list = order.filter((c) => byCat.has(c)).map((c) => byCat.get(c)!);
+  return {
+    rows: list,
+    totalUsd: round2(list.reduce((a, r) => a + r.totalUsd, 0)),
+    totalSlsh: round2(list.reduce((a, r) => a + r.totalSlsh, 0)),
+  };
+}
+
+export interface DailySummary {
+  date: string;
+  receivedUsd: number;
+  sentUsd: number;
+  receivedSlsh: number;
+  sentSlsh: number;
+  count: number;
+  unmatchedCount: number;
+  latestBalance: Partial<Record<MobileMoneyProvider, number>>;
+}
+
+/** One day's in/out for the evening summary (ignored rows excluded). */
+export function dailySummary(
+  rows: {
+    provider: MobileMoneyProvider;
+    direction: MobileMoneyDirection;
+    amount: number | null;
+    currency: MobileMoneyCurrency;
+    balanceAfter: number | null;
+    status: string;
+    date: string | null;
+    createdAt: string;
+  }[],
+  date: string,
+): DailySummary {
+  const day = rows.filter(
+    (r) => r.status !== "ignored" && (r.date ?? r.createdAt.slice(0, 10)) === date,
+  );
+  const sum = summarizeMobileMoney(day);
+  return {
+    date,
+    receivedUsd: sum.receivedUsd,
+    sentUsd: sum.sentUsd,
+    receivedSlsh: sum.receivedSlsh,
+    sentSlsh: sum.sentSlsh,
+    count: day.length,
+    unmatchedCount: day.filter((r) => r.status === "unmatched" || r.status === "needs_confirm")
+      .length,
+    latestBalance: sum.latestBalance,
+  };
+}
+
+/** Providers whose latest known balance is below the admin's threshold. */
+export function lowBalanceAlerts(
+  latestBalance: Partial<Record<MobileMoneyProvider, number>>,
+  thresholdUsd: number | null,
+): { provider: MobileMoneyProvider; balance: number; threshold: number }[] {
+  if (!thresholdUsd || thresholdUsd <= 0) return [];
+  return (Object.entries(latestBalance) as [MobileMoneyProvider, number][])
+    .filter(([, balance]) => balance < thresholdUsd)
+    .map(([provider, balance]) => ({ provider, balance, threshold: thresholdUsd }));
+}
+
+/** Incoming money still unmatched/needs-confirm older than `days` — warn. */
+export function unmatchedWarnings<T extends { direction: MobileMoneyDirection; status: string; createdAt: string }>(
+  rows: T[],
+  nowIso: string,
+  days = 2,
+): T[] {
+  const cutoff = new Date(nowIso).getTime() - days * 86_400_000;
+  return rows.filter(
+    (r) =>
+      r.direction === "in" &&
+      (r.status === "unmatched" || r.status === "needs_confirm") &&
+      new Date(r.createdAt).getTime() < cutoff,
+  );
+}

@@ -60,7 +60,9 @@ import {
   postgresImportMobileMoneySms,
   postgresListMobileMoney,
   postgresConfirmMobileMoney,
+  postgresCategorizeMobileMoney,
   postgresIgnoreMobileMoney,
+  postgresSetMobileMoneyThreshold,
   type ApplicationRow,
   type BackupRow,
   type ExtractedResultRow,
@@ -482,4 +484,17 @@ export async function confirmMobileMoney(id: string, invoiceId: string, amountUs
 
 export async function ignoreMobileMoney(id: string) {
   return postgresIgnoreMobileMoney({ data: { id } });
+}
+
+/** Categorize outgoing money; salary + employee ticks payroll. */
+export async function categorizeMobileMoney(
+  id: string,
+  category: "salary" | "rent" | "electricity" | "transport" | "other",
+  employeeId?: string,
+) {
+  return postgresCategorizeMobileMoney({ data: { id, category, employeeId } });
+}
+
+export async function setMobileMoneyThreshold(thresholdUsd: number | null) {
+  return postgresSetMobileMoneyThreshold({ data: { thresholdUsd } });
 }
