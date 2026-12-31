@@ -32,6 +32,7 @@ import { Route as SchoolFilesRouteImport } from './routes/_school/files'
 import { Route as SchoolHrRouteImport } from './routes/_school/hr'
 import { Route as SchoolLibraryRouteImport } from './routes/_school/library'
 import { Route as SchoolMessagesRouteImport } from './routes/_school/messages'
+import { Route as SchoolMobileMoneyRouteImport } from './routes/_school/mobile-money'
 import { Route as SchoolPaymentsRouteImport } from './routes/_school/payments'
 import { Route as SchoolPurchasingRouteImport } from './routes/_school/purchasing'
 import { Route as SchoolRegistrationRouteImport } from './routes/_school/registration'
@@ -161,6 +162,11 @@ const SchoolMessagesRoute = SchoolMessagesRouteImport.update({
   path: '/messages',
   getParentRoute: () => SchoolRoute,
 } as any)
+const SchoolMobileMoneyRoute = SchoolMobileMoneyRouteImport.update({
+  id: '/mobile-money',
+  path: '/mobile-money',
+  getParentRoute: () => SchoolRoute,
+} as any)
 const SchoolPaymentsRoute = SchoolPaymentsRouteImport.update({
   id: '/payments',
   path: '/payments',
@@ -255,6 +261,7 @@ export interface FileRoutesByFullPath {
   '/hr': typeof SchoolHrRoute
   '/library': typeof SchoolLibraryRoute
   '/messages': typeof SchoolMessagesRoute
+  '/mobile-money': typeof SchoolMobileMoneyRoute
   '/payments': typeof SchoolPaymentsRoute
   '/purchasing': typeof SchoolPurchasingRoute
   '/registration': typeof SchoolRegistrationRoute
@@ -293,6 +300,7 @@ export interface FileRoutesByTo {
   '/hr': typeof SchoolHrRoute
   '/library': typeof SchoolLibraryRoute
   '/messages': typeof SchoolMessagesRoute
+  '/mobile-money': typeof SchoolMobileMoneyRoute
   '/payments': typeof SchoolPaymentsRoute
   '/purchasing': typeof SchoolPurchasingRoute
   '/registration': typeof SchoolRegistrationRoute
@@ -333,6 +341,7 @@ export interface FileRoutesById {
   '/_school/hr': typeof SchoolHrRoute
   '/_school/library': typeof SchoolLibraryRoute
   '/_school/messages': typeof SchoolMessagesRoute
+  '/_school/mobile-money': typeof SchoolMobileMoneyRoute
   '/_school/payments': typeof SchoolPaymentsRoute
   '/_school/purchasing': typeof SchoolPurchasingRoute
   '/_school/registration': typeof SchoolRegistrationRoute
@@ -373,6 +382,7 @@ export interface FileRouteTypes {
     | '/hr'
     | '/library'
     | '/messages'
+    | '/mobile-money'
     | '/payments'
     | '/purchasing'
     | '/registration'
@@ -411,6 +421,7 @@ export interface FileRouteTypes {
     | '/hr'
     | '/library'
     | '/messages'
+    | '/mobile-money'
     | '/payments'
     | '/purchasing'
     | '/registration'
@@ -450,6 +461,7 @@ export interface FileRouteTypes {
     | '/_school/hr'
     | '/_school/library'
     | '/_school/messages'
+    | '/_school/mobile-money'
     | '/_school/payments'
     | '/_school/purchasing'
     | '/_school/registration'
@@ -641,6 +653,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SchoolMessagesRouteImport
       parentRoute: typeof SchoolRoute
     }
+    '/_school/mobile-money': {
+      id: '/_school/mobile-money'
+      path: '/mobile-money'
+      fullPath: '/mobile-money'
+      preLoaderRoute: typeof SchoolMobileMoneyRouteImport
+      parentRoute: typeof SchoolRoute
+    }
     '/_school/payments': {
       id: '/_school/payments'
       path: '/payments'
@@ -758,6 +777,7 @@ interface SchoolRouteChildren {
   SchoolHrRoute: typeof SchoolHrRoute
   SchoolLibraryRoute: typeof SchoolLibraryRoute
   SchoolMessagesRoute: typeof SchoolMessagesRoute
+  SchoolMobileMoneyRoute: typeof SchoolMobileMoneyRoute
   SchoolPaymentsRoute: typeof SchoolPaymentsRoute
   SchoolPurchasingRoute: typeof SchoolPurchasingRoute
   SchoolRegistrationRoute: typeof SchoolRegistrationRoute
@@ -789,6 +809,7 @@ const SchoolRouteChildren: SchoolRouteChildren = {
   SchoolHrRoute: SchoolHrRoute,
   SchoolLibraryRoute: SchoolLibraryRoute,
   SchoolMessagesRoute: SchoolMessagesRoute,
+  SchoolMobileMoneyRoute: SchoolMobileMoneyRoute,
   SchoolPaymentsRoute: SchoolPaymentsRoute,
   SchoolPurchasingRoute: SchoolPurchasingRoute,
   SchoolRegistrationRoute: SchoolRegistrationRoute,
