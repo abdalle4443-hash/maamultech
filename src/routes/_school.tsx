@@ -97,6 +97,7 @@ function SchoolLayout() {
         "/invoices",
         "/invoices/dashboard",
         "/payments",
+        "/mobile-money",
         "/services",
         "/messages",
         "/banking",
