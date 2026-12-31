@@ -35,7 +35,7 @@ import {
   validateBackupAppState,
   type BackupRow,
 } from "./backup";
-import { invoiceTotals, isTeacherEmployee } from "./school";
+import { invoiceTotals, isTeacherEmployee, issueNumber, round2, summarizeInvoice } from "./school";
 import {
   planAbsenceSms,
   planExamSms,
@@ -76,6 +76,18 @@ import {
   type AnnouncementAudience,
   type AnnouncementPriority,
 } from "./phase19";
+import {
+  matchMobileMoneySms,
+  parseSmsPaste,
+  providerPaymentMethod,
+  summarizeMobileMoney,
+  type MatchCandidate,
+  type MobileMoneyCurrency,
+  type MobileMoneyDirection,
+  type MobileMoneyProvider,
+  type MobileMoneySummary,
+  type ParsedMobileMoneySms,
+} from "./mobile-money";
 import { OcrError, ocrConfigured, readResultSheet } from "./ocr/providers.server";
 import type { ExtractedResultRow } from "./ocr/parse";
 
@@ -4335,4 +4347,484 @@ export const postgresVerifyCertificate = createServerFn({ method: "GET" })
       issuedOn: cert.issuedOn,
       schoolName: row["school_name"] as string,
     };
+  });
+
+/* ------------- Phase 20: mobile-money SMS reconciliation ------------- */
+
+/**
+ * The school's Zaad/eDahab/EVC number receives fees; the operator SMS for
+ * each payment is pasted here. Parsing and matching run server-side
+ * (mobile-money.ts); only an unambiguous exact match creates a payment by
+ * itself — the rest wait in needs_confirm for the admin/cashier. Applying a
+ * match appends a normal workspace Payment in the same transaction, so
+ * invoices, reports and the activity log all see it like a hand-entered one.
+ */
+let phase20Ready: Promise<void> | undefined;
+async function ensurePhase20Tables(): Promise<void> {
+  phase20Ready ??= (async () => {
+    await db().query(`
+      create table if not exists public.school_mobile_money_txns (
+        id uuid primary key default gen_random_uuid(),
+        school_id uuid not null references public.schools(id) on delete cascade,
+        provider text not null default 'unknown'
+          check (provider in ('zaad','edahab','evc','unknown')),
+        direction text not null default 'unknown'
+          check (direction in ('in','out','unknown')),
+        amount numeric, currency text not null default 'USD'
+          check (currency in ('USD','SLSH')),
+        balance_after numeric,
+        counterparty_phone text, counterparty_name text not null default '',
+        reference text not null default '', invoice_ref text not null default '',
+        txn_date date, raw_text text not null, dedupe_key text not null,
+        status text not null default 'unmatched'
+          check (status in ('matched','needs_confirm','unmatched','ignored')),
+        match_reason text not null default '',
+        candidates jsonb not null default '[]'::jsonb,
+        matched_invoice_id text, matched_student_id text, payment_id text,
+        imported_by uuid references public.app_users(id) on delete set null,
+        confirmed_by uuid references public.app_users(id) on delete set null,
+        created_at timestamptz not null default now(),
+        unique (school_id, dedupe_key)
+      );
+      create index if not exists school_mobile_money_school_idx
+        on public.school_mobile_money_txns(school_id, status, created_at desc);
+    `);
+    await db()
+      .query(
+        `do $$ begin
+           if exists (select 1 from pg_proc where proname = 'current_school_id') then
+             execute 'alter table public.school_mobile_money_txns enable row level security';
+             execute 'drop policy if exists school_mobile_money_isolation on public.school_mobile_money_txns';
+             execute 'create policy school_mobile_money_isolation on public.school_mobile_money_txns using (school_id = public.current_school_id()) with check (school_id = public.current_school_id())';
+           end if;
+         end $$`,
+      )
+      .catch(() => undefined);
+  })();
+  try {
+    await phase20Ready;
+  } catch (error) {
+    phase20Ready = undefined;
+    throw error;
+  }
+}
+
+export type MobileMoneyStatus = "matched" | "needs_confirm" | "unmatched" | "ignored";
+
+export interface MobileMoneyRow {
+  id: string;
+  provider: MobileMoneyProvider;
+  direction: MobileMoneyDirection;
+  amount: number | null;
+  currency: MobileMoneyCurrency;
+  balanceAfter: number | null;
+  counterpartyPhone: string | null;
+  counterpartyName: string;
+  reference: string;
+  invoiceRef: string;
+  date: string | null;
+  raw: string;
+  status: MobileMoneyStatus;
+  matchReason: string;
+  candidates: MatchCandidate[];
+  matchedInvoiceId: string | null;
+  matchedStudentId: string | null;
+  paymentId: string | null;
+  createdAt: string;
+}
+
+interface MobileMoneyDbRow {
+  id: string;
+  provider: string;
+  direction: string;
+  amount: string | number | null;
+  currency: string;
+  balance_after: string | number | null;
+  counterparty_phone: string | null;
+  counterparty_name: string | null;
+  reference: string | null;
+  invoice_ref: string | null;
+  txn_date: Date | string | null;
+  raw_text: string;
+  status: string;
+  match_reason: string | null;
+  candidates: MatchCandidate[] | null;
+  matched_invoice_id: string | null;
+  matched_student_id: string | null;
+  payment_id: string | null;
+  created_at: Date;
+}
+
+function mobileMoneyRow(row: MobileMoneyDbRow): MobileMoneyRow {
+  const num = (v: string | number | null) => (v === null ? null : Number(v));
+  return {
+    id: row.id,
+    provider: row.provider as MobileMoneyProvider,
+    direction: row.direction as MobileMoneyDirection,
+    amount: num(row.amount),
+    currency: row.currency as MobileMoneyCurrency,
+    balanceAfter: num(row.balance_after),
+    counterpartyPhone: row.counterparty_phone,
+    counterpartyName: row.counterparty_name ?? "",
+    reference: row.reference ?? "",
+    invoiceRef: row.invoice_ref ?? "",
+    date: row.txn_date
+      ? row.txn_date instanceof Date
+        ? row.txn_date.toISOString().slice(0, 10)
+        : String(row.txn_date).slice(0, 10)
+      : null,
+    raw: row.raw_text,
+    status: row.status as MobileMoneyStatus,
+    matchReason: row.match_reason ?? "",
+    candidates: Array.isArray(row.candidates) ? row.candidates : [],
+    matchedInvoiceId: row.matched_invoice_id,
+    matchedStudentId: row.matched_student_id,
+    paymentId: row.payment_id,
+    createdAt: new Date(row.created_at).toISOString(),
+  };
+}
+
+function requireFinanceRole(role: string) {
+  if (role !== "school_admin" && role !== "cashier")
+    throw new Error(`${ERR_FORBIDDEN_PREFIX} to reconcile mobile-money payments.`);
+}
+
+/**
+ * Append a workspace Payment for a matched SMS. Caller holds the workspace
+ * row lock (select ... for update) inside withSchool; returns the payment id
+ * and the new state, or null when the invoice cannot take the amount
+ * (already paid / overpayment) — the SMS then stays for the admin.
+ */
+function applyMobileMoneyPayment(
+  state: AppState,
+  txn: ParsedMobileMoneySms,
+  invoiceId: string,
+  amountUsd: number,
+): { state: AppState; paymentId: string } | null {
+  const invoice = (state.invoices ?? []).find((i) => i.id === invoiceId);
+  if (!invoice) return null;
+  const balance = summarizeInvoice(invoice, state.payments ?? []).balance;
+  const amount = round2(amountUsd);
+  if (!(amount > 0) || amount > round2(balance)) return null;
+  const issued = issueNumber(
+    state.counters,
+    "PAY",
+    (state.payments ?? []).map((p) => p.number),
+  );
+  const paymentId = randomBytes(16).toString("hex");
+  const payment = {
+    id: paymentId,
+    number: issued.number,
+    invoiceId,
+    amount,
+    method: providerPaymentMethod(txn.provider),
+    date: txn.date ?? new Date().toISOString().slice(0, 10),
+    reference: txn.reference || txn.invoiceRef || "",
+    note: `Mobile money SMS${txn.counterpartyPhone ? ` from ${txn.counterpartyPhone}` : ""}`,
+    createdAt: new Date().toISOString(),
+  };
+  return {
+    state: {
+      ...state,
+      payments: [...(state.payments ?? []), payment],
+      counters: issued.counters,
+    },
+    paymentId,
+  };
+}
+
+async function saveWorkspaceAfterMobileMoney(
+  client: PoolClient,
+  schoolId: string,
+  userId: string,
+  role: string,
+  version: number,
+  next: AppState,
+  details: Record<string, unknown>,
+) {
+  const newVersion = version + 1;
+  await client.query(
+    "update school_workspace_data set app_state = $2::jsonb, version = $3, updated_at = now() where school_id = $1",
+    [schoolId, JSON.stringify(next), newVersion],
+  );
+  await syncFinancialRecords(client, schoolId, next);
+  await client.query(
+    `insert into school_audit_log (school_id, actor_user_id, action, entity_type, entity_id, details)
+     values ($1, $2, 'mobile_money.match', 'payment', $3, $4::jsonb)`,
+    [schoolId, userId, String(newVersion), JSON.stringify({ role, ...details })],
+  );
+}
+
+export interface MobileMoneyImportResult {
+  imported: number;
+  duplicates: number;
+  autoMatched: number;
+  needsConfirm: number;
+  unmatched: number;
+  unparsed: number;
+}
+
+/** Paste SMS (one or many): parse, de-duplicate, match, auto-apply exact. */
+export const postgresImportMobileMoneySms = createServerFn({ method: "POST" })
+  .inputValidator((data: { text: string }) => data)
+  .handler(async ({ data }): Promise<MobileMoneyImportResult> => {
+    const user = await currentUser();
+    requireFinanceRole(user.role);
+    const text = (data.text ?? "").slice(0, 100_000);
+    const parsed = parseSmsPaste(text);
+    if (!parsed.length)
+      throw new Error("No mobile-money SMS with an amount was found in that text.");
+    await ensurePhase20Tables();
+
+    const result: MobileMoneyImportResult = {
+      imported: 0,
+      duplicates: 0,
+      autoMatched: 0,
+      needsConfirm: 0,
+      unmatched: 0,
+      unparsed: 0,
+    };
+
+    await withSchool(user.school_id, async (client) => {
+      const ws = await client.query(
+        "select app_state, version from school_workspace_data where school_id = $1 for update",
+        [user.school_id],
+      );
+      const row = ws.rows[0] as { app_state: AppState; version: number } | undefined;
+      if (!row) throw new Error("The school workspace is not set up yet.");
+      let state = row.app_state;
+      let stateChanged = false;
+      const autoApplied: { invoiceId: string; amount: number }[] = [];
+
+      for (const txn of parsed) {
+        const match = matchMobileMoneySms(
+          txn,
+          state.students ?? [],
+          state.invoices ?? [],
+          state.payments ?? [],
+        );
+        let status: MobileMoneyStatus =
+          match.status === "auto"
+            ? "matched"
+            : match.status === "needs_confirm"
+              ? "needs_confirm"
+              : "unmatched";
+        let paymentId: string | null = null;
+        let matchedInvoiceId: string | null = null;
+        let matchedStudentId: string | null = null;
+
+        const inserted = await client.query(
+          `insert into school_mobile_money_txns
+             (school_id, provider, direction, amount, currency, balance_after,
+              counterparty_phone, counterparty_name, reference, invoice_ref,
+              txn_date, raw_text, dedupe_key, status, match_reason, candidates,
+              matched_invoice_id, matched_student_id, imported_by)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::jsonb,$17,$18,$19)
+           on conflict (school_id, dedupe_key) do nothing
+           returning id`,
+          [
+            user.school_id,
+            txn.provider,
+            txn.direction,
+            txn.amount,
+            txn.currency,
+            txn.balanceAfter,
+            txn.counterpartyPhone,
+            txn.counterpartyName,
+            txn.reference,
+            txn.invoiceRef,
+            txn.date,
+            txn.raw,
+            txn.dedupeKey,
+            status,
+            match.reason,
+            JSON.stringify(match.candidates),
+            null,
+            null,
+            user.id,
+          ],
+        );
+        const txnId = (inserted.rows[0] as { id: string } | undefined)?.id;
+        if (!txnId) {
+          result.duplicates++;
+          continue;
+        }
+        result.imported++;
+
+        if (match.status === "auto" && match.invoiceId && txn.amount) {
+          const applied = applyMobileMoneyPayment(state, txn, match.invoiceId, txn.amount);
+          if (applied) {
+            state = applied.state;
+            stateChanged = true;
+            paymentId = applied.paymentId;
+            matchedInvoiceId = match.invoiceId;
+            matchedStudentId =
+              (state.invoices ?? []).find((i) => i.id === match.invoiceId)?.studentId ?? null;
+            autoApplied.push({ invoiceId: match.invoiceId, amount: txn.amount });
+            await client.query(
+              `update school_mobile_money_txns
+                  set status='matched', matched_invoice_id=$2, matched_student_id=$3,
+                      payment_id=$4, confirmed_by=$5
+                where id=$1`,
+              [txnId, matchedInvoiceId, matchedStudentId, paymentId, user.id],
+            );
+            result.autoMatched++;
+            continue;
+          }
+          // Invoice filled up between matching and applying: hand to admin.
+          status = "needs_confirm";
+          await client.query(
+            "update school_mobile_money_txns set status='needs_confirm' where id=$1",
+            [txnId],
+          );
+        }
+        if (status === "needs_confirm") result.needsConfirm++;
+        else if (status === "unmatched") result.unmatched++;
+      }
+
+      if (stateChanged) {
+        await saveWorkspaceAfterMobileMoney(
+          client,
+          user.school_id,
+          user.id,
+          user.role,
+          row.version,
+          state,
+          { autoApplied },
+        );
+      }
+    });
+    return result;
+  });
+
+export interface MobileMoneyOverview {
+  rows: MobileMoneyRow[];
+  summary: MobileMoneySummary;
+  /** Total still owed on open invoices (USD). */
+  outstandingUsd: number;
+}
+
+export const postgresListMobileMoney = createServerFn({ method: "GET" }).handler(
+  async (): Promise<MobileMoneyOverview> => {
+    const user = await currentUser();
+    requireFinanceRole(user.role);
+    await ensurePhase20Tables();
+    return withSchool(user.school_id, async (client) => {
+      const r = await client.query(
+        `select * from school_mobile_money_txns where school_id=$1
+          order by (status='needs_confirm') desc, created_at desc limit 500`,
+        [user.school_id],
+      );
+      const rows = (r.rows as MobileMoneyDbRow[]).map(mobileMoneyRow);
+      const ws = await client.query(
+        "select app_state from school_workspace_data where school_id=$1",
+        [user.school_id],
+      );
+      const state = (ws.rows[0] as { app_state: AppState } | undefined)?.app_state;
+      const outstandingUsd = state
+        ? round2(
+            (state.invoices ?? []).reduce(
+              (sum, inv) => sum + summarizeInvoice(inv, state.payments ?? []).balance,
+              0,
+            ),
+          )
+        : 0;
+      return { rows, summary: summarizeMobileMoney(rows), outstandingUsd };
+    });
+  },
+);
+
+/**
+ * Admin confirms an ambiguous SMS against a chosen invoice. amountUsd lets
+ * the admin state the USD value of an SLSH payment (never guessed here).
+ */
+export const postgresConfirmMobileMoney = createServerFn({ method: "POST" })
+  .inputValidator((data: { id: string; invoiceId: string; amountUsd?: number | undefined }) => data)
+  .handler(async ({ data }): Promise<{ success: true }> => {
+    const user = await currentUser();
+    requireFinanceRole(user.role);
+    await ensurePhase20Tables();
+    await withSchool(user.school_id, async (client) => {
+      const txnResult = await client.query(
+        "select * from school_mobile_money_txns where school_id=$1 and id=$2 for update",
+        [user.school_id, data.id],
+      );
+      const txnRow = txnResult.rows[0] as MobileMoneyDbRow | undefined;
+      if (!txnRow) throw new Error("That SMS record was not found.");
+      if (txnRow.status === "matched") throw new Error("That SMS is already matched.");
+      if (txnRow.direction !== "in") throw new Error("Only incoming money can pay an invoice.");
+      const row = mobileMoneyRow(txnRow);
+      const amountUsd =
+        data.amountUsd !== undefined && Number.isFinite(data.amountUsd)
+          ? round2(data.amountUsd)
+          : row.currency === "USD"
+            ? (row.amount ?? 0)
+            : 0;
+      if (!(amountUsd > 0)) throw new Error("Enter the amount in USD that this payment covers.");
+
+      const ws = await client.query(
+        "select app_state, version from school_workspace_data where school_id = $1 for update",
+        [user.school_id],
+      );
+      const wsRow = ws.rows[0] as { app_state: AppState; version: number } | undefined;
+      if (!wsRow) throw new Error("The school workspace is not set up yet.");
+      const parsed: ParsedMobileMoneySms = {
+        provider: row.provider,
+        direction: row.direction,
+        amount: row.amount,
+        currency: row.currency,
+        balanceAfter: row.balanceAfter,
+        counterpartyPhone: row.counterpartyPhone,
+        counterpartyName: row.counterpartyName,
+        reference: row.reference,
+        invoiceRef: row.invoiceRef,
+        date: row.date,
+        raw: row.raw,
+        dedupeKey: "",
+      };
+      const applied = applyMobileMoneyPayment(wsRow.app_state, parsed, data.invoiceId, amountUsd);
+      if (!applied)
+        throw new Error(
+          "That invoice cannot take this amount (already paid, or more than its balance).",
+        );
+      const studentId =
+        (wsRow.app_state.invoices ?? []).find((i) => i.id === data.invoiceId)?.studentId ?? null;
+      await client.query(
+        `update school_mobile_money_txns
+            set status='matched', matched_invoice_id=$2, matched_student_id=$3,
+                payment_id=$4, confirmed_by=$5, match_reason='admin-confirmed'
+          where id=$1`,
+        [data.id, data.invoiceId, studentId, applied.paymentId, user.id],
+      );
+      await saveWorkspaceAfterMobileMoney(
+        client,
+        user.school_id,
+        user.id,
+        user.role,
+        wsRow.version,
+        applied.state,
+        { confirmedTxn: data.id, invoiceId: data.invoiceId, amount: amountUsd },
+      );
+    });
+    return { success: true };
+  });
+
+/** Mark an SMS as not-a-fee (outgoing, airtime, wrong number…). */
+export const postgresIgnoreMobileMoney = createServerFn({ method: "POST" })
+  .inputValidator((data: { id: string }) => data)
+  .handler(async ({ data }): Promise<{ success: true }> => {
+    const user = await currentUser();
+    requireFinanceRole(user.role);
+    await ensurePhase20Tables();
+    const updated = await withSchool(user.school_id, async (client) => {
+      const r = await client.query(
+        `update school_mobile_money_txns set status='ignored', confirmed_by=$3
+          where school_id=$1 and id=$2 and status <> 'matched' returning id`,
+        [user.school_id, data.id, user.id],
+      );
+      return r.rows[0] as { id: string } | undefined;
+    });
+    if (!updated) throw new Error("That SMS record was not found or is already matched.");
+    await writeAuditLog(user.school_id, user.id, "mobile_money.ignore", "mobile_money", data.id);
+    return { success: true };
   });

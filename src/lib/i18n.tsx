@@ -21,6 +21,51 @@ const STORAGE_KEY = "saafi-language";
 export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
   // ---- shared chrome ----
   Dashboard: { so: "Bogga Hore", ar: "لوحة التحكم" },
+  // ---- Phase 20: mobile-money SMS reconciliation ----
+  "Mobile Money": { so: "Lacagta Moobilka", ar: "الأموال عبر الهاتف" },
+  "Paste payment SMS": { so: "Ku dheji SMS-ka lacagta", ar: "الصق رسائل الدفع" },
+  "Copy the Zaad, eDahab or EVC Plus SMS from the school phone and paste them here. An exact match marks the invoice paid by itself; anything unclear waits for you below.":
+    {
+      so: "SMS-ka Zaad, eDahab ama EVC Plus ka soo guuri taleefanka dugsiga oo halkan ku dheji. Midka saxda ah qaansheegta iskiis ayuu u calaamadinayaa; midka aan caddayn hoos ayuu ku sugayaa.",
+      ar: "انسخ رسائل Zaad أو eDahab أو EVC Plus من هاتف المدرسة والصقها هنا. التطابق التام يعلّم الفاتورة مدفوعة تلقائياً؛ وغير الواضح ينتظرك بالأسفل.",
+    },
+  "Import and match": { so: "Soo geli oo iswaafaji", ar: "استيراد ومطابقة" },
+  "{imported} SMS imported: {matched} matched, {pending} to confirm, {dup} duplicates.": {
+    so: "{imported} SMS waa soo galeen: {matched} waa iswaafaqeen, {pending} waa in aad xaqiijisaa, {dup} waa kuwo hore u jiray.",
+    ar: "تم استيراد {imported} رسالة: {matched} تطابقت، {pending} بانتظار تأكيدك، {dup} مكررة.",
+  },
+  "Received (USD)": { so: "Soo gashay (USD)", ar: "المستلم (USD)" },
+  "Sent (USD)": { so: "Baxday (USD)", ar: "المرسل (USD)" },
+  "Still owed on invoices": { so: "Qaansheegyada weli maqan", ar: "المتبقي على الفواتير" },
+  "Waiting for your confirmation": {
+    so: "Xaqiijintaada ayay sugayaan",
+    ar: "بانتظار تأكيدك",
+  },
+  "Confirm payment": { so: "Xaqiiji lacagta", ar: "تأكيد الدفع" },
+  "Not a fee": { so: "Lacag dugsi ma aha", ar: "ليست رسوماً" },
+  "Amount in USD": { so: "Qaddarka USD ahaan", ar: "المبلغ بالدولار" },
+  "Choose the invoice this payment belongs to.": {
+    so: "Dooro qaansheegta lacagtani leedahay.",
+    ar: "اختر الفاتورة التي يخصها هذا الدفع.",
+  },
+  "Payment recorded on the invoice.": {
+    so: "Lacagtii qaansheegta waa ku qoran tahay.",
+    ar: "تم تسجيل الدفع على الفاتورة.",
+  },
+  "Mobile-money history": { so: "Taariikhda lacagta moobilka", ar: "سجل الأموال عبر الهاتف" },
+  "No mobile-money SMS imported yet.": {
+    so: "SMS lacag moobil weli lama soo gelin.",
+    ar: "لم يتم استيراد رسائل أموال عبر الهاتف بعد.",
+  },
+  Provider: { so: "Shirkadda", ar: "الشركة" },
+  "From / to": { so: "Ka yimid / u baxday", ar: "من / إلى" },
+  Matched: { so: "Waa iswaafaqday", ar: "تطابقت" },
+  Unmatched: { so: "Lama helin", ar: "غير متطابقة" },
+  Ignored: { so: "Waa la dhaafay", ar: "تم تجاهلها" },
+  "Only the school administrator or cashier can reconcile mobile-money payments.": {
+    so: "Maamulaha dugsiga ama xisaabiyaha oo keliya ayaa iswaafajin kara lacagta moobilka.",
+    ar: "يمكن لمسؤول المدرسة أو أمين الصندوق فقط مطابقة مدفوعات الهاتف.",
+  },
   // ---- Phase 19: announcements, certificates, activity log ----
   Announcements: { so: "Ogeysiisyada", ar: "الإعلانات" },
   "New announcement": { so: "Ogeysiis cusub", ar: "إعلان جديد" },

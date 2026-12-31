@@ -23,6 +23,7 @@ import {
   Megaphone,
   Award,
   ScrollText,
+  Wallet,
 } from "lucide-react";
 
 /** Build status shown honestly on every dashboard tile. */
@@ -247,6 +248,16 @@ export const MODULES = [
     to: "/activity",
     icon: ScrollText,
     tone: "bg-tile-8/12 text-tile-8",
+    status: "ready",
+  },
+  {
+    key: "mobile-money",
+    title: "Mobile Money",
+    arabic: "الأموال عبر الهاتف",
+    somali: "Lacagta Moobilka",
+    to: "/mobile-money",
+    icon: Wallet,
+    tone: "bg-tile-2/12 text-tile-2",
     status: "ready",
   },
   {

@@ -1,0 +1,487 @@
+/**
+ * Phase 20 pure logic: school mobile-money SMS reconciliation.
+ *
+ * The school's Zaad / eDahab / EVC Plus number receives fee payments and the
+ * operator sends an SMS for each one. The admin pastes those SMS here; this
+ * module parses them and matches incoming money to open student invoices by
+ * guardian phone, amount and reference. Only an unambiguous exact match is
+ * auto-applied — anything else waits for the admin to confirm. No React, no
+ * database: unit-tested in src/test/mobile-money.test.ts, enforced again
+ * server-side in backend.server.ts.
+ */
+import { round2, summarizeInvoice } from "./school";
+import type { Invoice, Payment, PaymentMethod, Student } from "./types";
+
+export type MobileMoneyProvider = "zaad" | "edahab" | "evc" | "unknown";
+export type MobileMoneyDirection = "in" | "out" | "unknown";
+export type MobileMoneyCurrency = "USD" | "SLSH";
+
+export interface ParsedMobileMoneySms {
+  provider: MobileMoneyProvider;
+  direction: MobileMoneyDirection;
+  amount: number | null;
+  currency: MobileMoneyCurrency;
+  /** Balance of the school number after the transaction, when the SMS says. */
+  balanceAfter: number | null;
+  /** The other party (payer when direction is "in"), normalised 252XXXXXXXXX. */
+  counterpartyPhone: string | null;
+  counterpartyName: string;
+  /** Operator transaction reference (tixraac / ref), when present. */
+  reference: string;
+  /** Invoice number mentioned in the SMS (e.g. INV-0012), when present. */
+  invoiceRef: string;
+  /** yyyy-mm-dd when the SMS carries a date. */
+  date: string | null;
+  raw: string;
+  /** Stable key so pasting the same SMS twice never double-counts. */
+  dedupeKey: string;
+}
+
+export const PROVIDER_LABEL: Record<MobileMoneyProvider, string> = {
+  zaad: "Zaad",
+  edahab: "eDahab",
+  evc: "EVC Plus",
+  unknown: "Mobile money",
+};
+
+export function providerPaymentMethod(provider: MobileMoneyProvider): PaymentMethod {
+  if (provider === "zaad") return "Zaad";
+  if (provider === "edahab") return "E-Dahab";
+  // EVC Plus is deliberately not a payment method in this build
+  // (see student-sort.test.ts); its payments record as "Others".
+  return "Others";
+}
+
+/** "063 784 1449" / "+252637841449" / "637841449" -> "252637841449". */
+export function normalizePhone(value: string | null | undefined): string | null {
+  const digits = (value ?? "").replace(/\D/g, "");
+  if (!digits) return null;
+  let national = digits;
+  if (national.startsWith("252")) national = national.slice(3);
+  if (national.startsWith("0")) national = national.slice(1);
+  // Somali mobile numbers are 9 digits starting 6, 7 or 9.
+  if (!/^[679]\d{8}$/.test(national)) return null;
+  return `252${national}`;
+}
+
+function detectProvider(text: string): MobileMoneyProvider {
+  const t = text.toLowerCase();
+  if (/e-?dahab|edahab/.test(t)) return "edahab";
+  if (/evc\s*plus|evcplus|hormuud/.test(t)) return "evc";
+  if (/zaad|telesom/.test(t)) return "zaad";
+  return "unknown";
+}
+
+const IN_PATTERNS = [
+  /\bka heshay\b/i,
+  /\bheshay\b/i,
+  /\bhelay\b/i,
+  /\blaguu soo diray\b/i,
+  /\breceived\b/i,
+  /\bcredited\b/i,
+  /\bsoo gashay\b/i,
+];
+const OUT_PATTERNS = [
+  /\bu dirtay\b/i,
+  /\bdirtay\b/i,
+  /\bbixisay\b/i,
+  /\bsent\b/i,
+  /\bpaid to\b/i,
+  /\bdebited\b/i,
+  /\bka baxday\b/i,
+];
+
+function detectDirection(text: string): MobileMoneyDirection {
+  // Whichever verb appears first decides — an SMS can mention both
+  // ("lacag aad dirtay ... haraagaagu waa ...").
+  let inAt = Infinity;
+  let outAt = Infinity;
+  for (const re of IN_PATTERNS) {
+    const m = text.match(re);
+    if (m?.index !== undefined) inAt = Math.min(inAt, m.index);
+  }
+  for (const re of OUT_PATTERNS) {
+    const m = text.match(re);
+    if (m?.index !== undefined) outAt = Math.min(outAt, m.index);
+  }
+  if (inAt === Infinity && outAt === Infinity) return "unknown";
+  return inAt < outAt ? "in" : "out";
+}
+
+interface AmountHit {
+  value: number;
+  currency: MobileMoneyCurrency;
+  index: number;
+  end: number;
+}
+
+function amountHits(text: string): AmountHit[] {
+  const hits: AmountHit[] = [];
+  const patterns: { re: RegExp; currency: MobileMoneyCurrency }[] = [
+    { re: /\$\s?([\d][\d,]*(?:\.\d{1,2})?)/g, currency: "USD" },
+    { re: /([\d][\d,]*(?:\.\d{1,2})?)\s*(?:USD|dollar)/gi, currency: "USD" },
+    { re: /([\d][\d,]*(?:\.\d{1,2})?)\s*(?:SLSH|SL\.?\s?SH|shilling)/gi, currency: "SLSH" },
+    { re: /(?:SLSH|SL\.?\s?SH)\s?([\d][\d,]*(?:\.\d{1,2})?)/gi, currency: "SLSH" },
+  ];
+  for (const { re, currency } of patterns) {
+    for (const m of text.matchAll(re)) {
+      const value = round2(parseFloat(m[1]!.replace(/,/g, "")));
+      if (!(value > 0)) continue;
+      hits.push({ value, currency, index: m.index!, end: m.index! + m[0].length });
+    }
+  }
+  // De-duplicate overlapping hits ("$15 USD" matches two patterns).
+  hits.sort((a, b) => a.index - b.index);
+  return hits.filter(
+    (h, i) => i === 0 || h.index >= hits[i - 1]!.end || h.value !== hits[i - 1]!.value,
+  );
+}
+
+/** Amount that follows a label word ("haraagaagu waa $40", "khidmad $0.1"). */
+function labelledAmount(text: string, labels: RegExp): AmountHit | null {
+  const m = text.match(labels);
+  if (!m || m.index === undefined) return null;
+  const from = m.index + m[0].length;
+  return (
+    amountHits(text.slice(from, from + 40)).map((h) => ({
+      ...h,
+      index: h.index + from,
+      end: h.end + from,
+    }))[0] ?? null
+  );
+}
+
+function parseDate(text: string): string | null {
+  const iso = text.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+  const dmy = text.match(/\b(\d{1,2})[/-](\d{1,2})[/-](\d{4})\b/);
+  if (dmy) {
+    const d = dmy[1]!.padStart(2, "0");
+    const mo = dmy[2]!.padStart(2, "0");
+    if (Number(mo) >= 1 && Number(mo) <= 12 && Number(d) >= 1 && Number(d) <= 31)
+      return `${dmy[3]}-${mo}-${d}`;
+  }
+  const months: Record<string, string> = {
+    jan: "01",
+    feb: "02",
+    mar: "03",
+    apr: "04",
+    may: "05",
+    jun: "06",
+    jul: "07",
+    aug: "08",
+    sep: "09",
+    oct: "10",
+    nov: "11",
+    dec: "12",
+  };
+  const named = text.match(
+    /\b(\d{1,2})[ -](Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[ -](\d{4})\b/i,
+  );
+  if (named)
+    return `${named[3]}-${months[named[2]!.slice(0, 3).toLowerCase()]}-${named[1]!.padStart(2, "0")}`;
+  return null;
+}
+
+function simpleHash(text: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < text.length; i++) {
+    h1 = Math.imul(h1 ^ text.charCodeAt(i), 0x01000193) >>> 0;
+    h2 = Math.imul(h2 + text.charCodeAt(i), 31) >>> 0;
+  }
+  return `${h1.toString(16)}${h2.toString(16)}`;
+}
+
+/** Parse one SMS. Returns null when it carries no money amount at all. */
+export function parseMobileMoneySms(rawInput: string): ParsedMobileMoneySms | null {
+  const raw = rawInput.trim().replace(/\s+/g, " ");
+  if (!raw) return null;
+
+  const balanceHit = labelledAmount(raw, /haraaga(?:agu|aga|a)?(?:\s+waa)?|balance(?:\s+is)?/i);
+  const feeHit = labelledAmount(raw, /khidmad\w*|fee/i);
+  const excluded = [balanceHit, feeHit].filter(Boolean) as AmountHit[];
+  const hits = amountHits(raw).filter(
+    (h) => !excluded.some((e) => h.index < e.end && e.index < h.end),
+  );
+  if (!hits.length) return null;
+  // The transaction amount is the first money figure that is not the
+  // balance or the fee.
+  const amountHit = hits[0]!;
+
+  const phoneMatch = raw.match(/(?:\+?252|0)?[679]\d{8}\b/);
+  const counterpartyPhone = phoneMatch ? normalizePhone(phoneMatch[0]) : null;
+
+  let counterpartyName = "";
+  if (phoneMatch?.index !== undefined) {
+    const after = raw.slice(phoneMatch.index + phoneMatch[0].length);
+    const nameMatch = after.match(
+      /^\s*[-–]?\s*([A-Za-z][A-Za-z' ]{2,40}?)(?:\.|,| Haraaga| Taariikh| Tixraac|$)/,
+    );
+    if (nameMatch && !/haraaga|taariikh|tixraac/i.test(nameMatch[1]!))
+      counterpartyName = nameMatch[1]!.trim();
+  }
+
+  const refMatch = raw.match(
+    /(?:tixraac\w*|reference|ref|trx\s?id|transaction\s?id)[:#\s]*([A-Za-z0-9][A-Za-z0-9-]{2,})/i,
+  );
+  const invoiceMatch = raw.match(/\bINV-?\d{3,}\b/i);
+  const provider = detectProvider(raw);
+  const reference = refMatch?.[1] ?? "";
+
+  return {
+    provider,
+    direction: detectDirection(raw),
+    amount: amountHit.value,
+    currency: amountHit.currency,
+    balanceAfter: balanceHit?.value ?? null,
+    counterpartyPhone,
+    counterpartyName,
+    reference,
+    invoiceRef: invoiceMatch ? invoiceMatch[0].toUpperCase().replace(/^INV(\d)/, "INV-$1") : "",
+    date: parseDate(raw),
+    raw,
+    dedupeKey: reference
+      ? `${provider}:ref:${reference.toLowerCase()}`
+      : `${provider}:sms:${simpleHash(raw.toLowerCase())}`,
+  };
+}
+
+/**
+ * Split a paste (one SMS or many) into individual messages. Blank lines
+ * separate messages; without them, a new "[Zaad Service]"-style header or a
+ * line that is a complete SMS on its own starts a new one.
+ */
+export function splitSmsPaste(text: string): string[] {
+  const trimmed = text.trim();
+  if (!trimmed) return [];
+  const chunks = trimmed
+    .split(/\n\s*\n/)
+    .map((c) => c.trim())
+    .filter(Boolean);
+  const out: string[] = [];
+  for (const chunk of chunks) {
+    const headerSplit = chunk
+      .split(/\n(?=\s*\[(?:zaad|e-?dahab|evc))/i)
+      .map((c) => c.trim())
+      .filter(Boolean);
+    for (const part of headerSplit) {
+      const lines = part
+        .split("\n")
+        .map((l) => l.trim())
+        .filter(Boolean);
+      const eachLineIsSms = lines.length > 1 && lines.every((l) => parseMobileMoneySms(l) !== null);
+      if (eachLineIsSms) out.push(...lines);
+      else out.push(part);
+    }
+  }
+  return out;
+}
+
+export function parseSmsPaste(text: string): ParsedMobileMoneySms[] {
+  return splitSmsPaste(text)
+    .map(parseMobileMoneySms)
+    .filter((p): p is ParsedMobileMoneySms => p !== null);
+}
+
+/* -------------------------------- matching -------------------------------- */
+
+export interface MatchCandidate {
+  invoiceId: string;
+  invoiceNumber: string;
+  studentId: string;
+  studentName: string;
+  balance: number;
+  /** Why this invoice is a candidate: phone / reference / amount. */
+  reasons: string[];
+}
+
+export type MatchStatus = "auto" | "needs_confirm" | "unmatched";
+
+export interface MatchResult {
+  status: MatchStatus;
+  invoiceId: string | null;
+  candidates: MatchCandidate[];
+  reason: string;
+}
+
+interface OpenInvoice {
+  invoice: Invoice;
+  student: Student | undefined;
+  balance: number;
+}
+
+function openInvoices(
+  students: Student[],
+  invoices: Invoice[],
+  payments: Payment[],
+): OpenInvoice[] {
+  const byId = new Map(students.map((s) => [s.id, s]));
+  return invoices
+    .map((invoice) => ({
+      invoice,
+      student: byId.get(invoice.studentId),
+      balance: summarizeInvoice(invoice, payments).balance,
+    }))
+    .filter((o) => o.balance > 0);
+}
+
+/**
+ * Match one incoming SMS to open invoices.
+ * Auto-apply only when it cannot be wrong: a referenced invoice, or the
+ * payer's phone leads to exactly one open invoice for exactly the amount
+ * received. Partial payments, siblings sharing a phone, SLSH amounts and
+ * amount-only guesses all wait for the admin.
+ */
+export function matchMobileMoneySms(
+  txn: Pick<
+    ParsedMobileMoneySms,
+    "direction" | "amount" | "currency" | "counterpartyPhone" | "reference" | "invoiceRef" | "raw"
+  >,
+  students: Student[],
+  invoices: Invoice[],
+  payments: Payment[],
+): MatchResult {
+  if (txn.direction !== "in" || !txn.amount)
+    return { status: "unmatched", invoiceId: null, candidates: [], reason: "not-incoming" };
+
+  const open = openInvoices(students, invoices, payments);
+  const amount = round2(txn.amount);
+  const phone = txn.counterpartyPhone;
+  const refText = `${txn.invoiceRef} ${txn.reference} ${txn.raw}`.toLowerCase();
+
+  const scored = open.map((o) => {
+    const reasons: string[] = [];
+    const studentPhone = normalizePhone(o.student?.phone);
+    if (phone && studentPhone === phone) reasons.push("phone");
+    const number = (o.invoice.number ?? "").toLowerCase();
+    const admission = (o.student?.admissionNo ?? "").toLowerCase();
+    if (
+      (number && refText.includes(number)) ||
+      (o.invoice.reference && refText.includes(o.invoice.reference.toLowerCase())) ||
+      (admission && admission.length >= 3 && refText.includes(admission))
+    )
+      reasons.push("reference");
+    if (txn.currency === "USD" && round2(o.balance) === amount) reasons.push("amount");
+    return { ...o, reasons };
+  });
+
+  const toCandidate = (o: (typeof scored)[number]): MatchCandidate => ({
+    invoiceId: o.invoice.id,
+    invoiceNumber: o.invoice.number,
+    studentId: o.invoice.studentId,
+    studentName: o.student?.fullName ?? "",
+    balance: o.balance,
+    reasons: o.reasons,
+  });
+
+  const byReference = scored.filter((o) => o.reasons.includes("reference"));
+  const byPhone = scored.filter((o) => o.reasons.includes("phone"));
+  const relevant = scored.filter((o) => o.reasons.length > 0);
+  const candidates = (relevant.length ? relevant : []).map(toCandidate);
+
+  if (txn.currency !== "USD") {
+    // Invoices are in USD; never guess an exchange rate.
+    return {
+      status: candidates.length ? "needs_confirm" : "unmatched",
+      invoiceId: null,
+      candidates,
+      reason: "slsh-amount",
+    };
+  }
+
+  if (byReference.length === 1 && amount <= round2(byReference[0]!.balance)) {
+    return {
+      status: "auto",
+      invoiceId: byReference[0]!.invoice.id,
+      candidates,
+      reason: "reference",
+    };
+  }
+
+  if (byPhone.length === 1 && round2(byPhone[0]!.balance) === amount) {
+    return {
+      status: "auto",
+      invoiceId: byPhone[0]!.invoice.id,
+      candidates,
+      reason: "phone-amount",
+    };
+  }
+
+  if (byPhone.length > 0 || byReference.length > 0) {
+    const reason =
+      byPhone.length > 1
+        ? "several-open-invoices"
+        : amount > round2((byPhone[0] ?? byReference[0])!.balance)
+          ? "overpayment"
+          : "partial-payment";
+    return { status: "needs_confirm", invoiceId: null, candidates, reason };
+  }
+
+  const byAmountOnly = scored.filter((o) => o.reasons.includes("amount"));
+  if (byAmountOnly.length > 0)
+    return {
+      status: "needs_confirm",
+      invoiceId: null,
+      candidates: byAmountOnly.map(toCandidate),
+      reason: "amount-only",
+    };
+
+  return { status: "unmatched", invoiceId: null, candidates: [], reason: "no-match" };
+}
+
+/* --------------------------------- summary --------------------------------- */
+
+export interface MobileMoneySummary {
+  receivedUsd: number;
+  sentUsd: number;
+  receivedSlsh: number;
+  sentSlsh: number;
+  matchedCount: number;
+  pendingCount: number;
+  unmatchedCount: number;
+  /** Latest known balance of the school number, per provider. */
+  latestBalance: Partial<Record<MobileMoneyProvider, number>>;
+}
+
+export function summarizeMobileMoney(
+  rows: {
+    provider: MobileMoneyProvider;
+    direction: MobileMoneyDirection;
+    amount: number | null;
+    currency: MobileMoneyCurrency;
+    balanceAfter: number | null;
+    status: string;
+    createdAt: string;
+  }[],
+): MobileMoneySummary {
+  const sum: MobileMoneySummary = {
+    receivedUsd: 0,
+    sentUsd: 0,
+    receivedSlsh: 0,
+    sentSlsh: 0,
+    matchedCount: 0,
+    pendingCount: 0,
+    unmatchedCount: 0,
+    latestBalance: {},
+  };
+  const newestFirst = [...rows].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  for (const row of newestFirst) {
+    if (row.balanceAfter !== null && sum.latestBalance[row.provider] === undefined)
+      sum.latestBalance[row.provider] = row.balanceAfter;
+  }
+  for (const row of rows) {
+    const amount = row.amount ?? 0;
+    if (row.direction === "in") {
+      if (row.currency === "USD") sum.receivedUsd = round2(sum.receivedUsd + amount);
+      else sum.receivedSlsh = round2(sum.receivedSlsh + amount);
+    } else if (row.direction === "out") {
+      if (row.currency === "USD") sum.sentUsd = round2(sum.sentUsd + amount);
+      else sum.sentSlsh = round2(sum.sentSlsh + amount);
+    }
+    if (row.status === "matched") sum.matchedCount++;
+    else if (row.status === "needs_confirm") sum.pendingCount++;
+    else if (row.status === "unmatched") sum.unmatchedCount++;
+  }
+  return sum;
+}

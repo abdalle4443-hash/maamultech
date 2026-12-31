@@ -57,6 +57,10 @@ import {
   postgresIssueCertificate,
   postgresRevokeCertificate,
   postgresVerifyCertificate,
+  postgresImportMobileMoneySms,
+  postgresListMobileMoney,
+  postgresConfirmMobileMoney,
+  postgresIgnoreMobileMoney,
   type ApplicationRow,
   type BackupRow,
   type ExtractedResultRow,
@@ -451,4 +455,31 @@ export async function revokeCertificate(id: string) {
 /** Public QR verification (no login): number + code from the QR link. */
 export async function verifyCertificate(number: string, code: string) {
   return postgresVerifyCertificate({ data: { number, code } });
+}
+
+/* ------------- Phase 20: mobile-money SMS reconciliation ------------- */
+
+export type {
+  MobileMoneyImportResult,
+  MobileMoneyOverview,
+  MobileMoneyRow,
+  MobileMoneyStatus,
+} from "./backend.server";
+
+/** Paste Zaad/eDahab/EVC SMS: exact matches mark invoices paid by themselves. */
+export async function importMobileMoneySms(text: string) {
+  return postgresImportMobileMoneySms({ data: { text } });
+}
+
+export async function listMobileMoney() {
+  return postgresListMobileMoney();
+}
+
+/** Confirm an ambiguous SMS against a chosen invoice (amountUsd for SLSH). */
+export async function confirmMobileMoney(id: string, invoiceId: string, amountUsd?: number) {
+  return postgresConfirmMobileMoney({ data: { id, invoiceId, amountUsd } });
+}
+
+export async function ignoreMobileMoney(id: string) {
+  return postgresIgnoreMobileMoney({ data: { id } });
 }
