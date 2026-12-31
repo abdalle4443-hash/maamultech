@@ -40,6 +40,7 @@ import {
   planAbsenceSms,
   planExamSms,
   planInvoiceReminders,
+  messageQueueInsertSql,
   planInvoiceSms,
   resolveTextbeeApiKey,
   sendViaTextbee,
@@ -3080,25 +3081,18 @@ async function insertSmsCandidates(
 ): Promise<number> {
   let queued = 0;
   for (const c of candidates) {
-    const r = await db().query(
-      `insert into message_queue
-         (school_id, kind, status, recipient_phone, message, provider, device_id,
-          dedupe_key, student_id, invoice_id, month)
-       values ($1, $2, 'pending', $3, $4, $10, $5, $6, $7, $8, $9)
-       on conflict (school_id, dedupe_key) do nothing`,
-      [
-        schoolId,
-        kind,
-        c.to,
-        c.body,
-        deviceId,
-        c.dedupeKey,
-        c.studentId,
-        c.invoiceId,
-        c.month,
-        c.provider ?? "textbee",
-      ],
-    );
+    const r = await db().query(messageQueueInsertSql(kind), [
+      schoolId,
+      kind,
+      c.to,
+      c.body,
+      deviceId,
+      c.dedupeKey,
+      c.studentId,
+      c.invoiceId,
+      c.month,
+      c.provider ?? "textbee",
+    ]);
     queued += r.rowCount ?? 0;
   }
   return queued;
@@ -3150,9 +3144,8 @@ export const postgresQueueAbsenceSms = createServerFn({ method: "POST" })
     const s = withSmsDefaults(state);
     if (!s.smsTriggers.absence || s.smsProvider === "manual")
       return { queued: 0, provider: "manual" as const, skippedNoPhone: 0 };
-    // Refuse early (instead of queueing rows that would only fail):
-    // a failed row keeps its dedupe key, so the same absence could never
-    // be queued again. The admin sees this error and can send by hand.
+    // Refuse early instead of queueing rows that would only fail;
+    // failed absence rows revive on re-save once config is fixed.
     if (s.smsProvider === "whatsapp") {
       if (!whatsappTemplateConfigured(process.env))
         throw new Error(

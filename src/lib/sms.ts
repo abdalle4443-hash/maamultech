@@ -80,6 +80,34 @@ export function smsDedupeKey(kind: SmsKind, ...parts: string[]): string {
 }
 
 /**
+ * Queue insert SQL (params: school, kind, phone, body, device, dedupe,
+ * student, invoice, month, provider). Absence re-saves revive a FAILED
+ * row to pending with the fresh body/envelope — e.g. rows that failed
+ * 401 under a revoked WhatsApp token must send once the token is fixed,
+ * instead of their dedupe key blocking the absence forever. Sent,
+ * pending and sending rows are never touched (no duplicates), and an
+ * "outcome unknown" failure is never revived: Meta may have accepted
+ * it, so retrying could double-send. Other kinds keep DO NOTHING.
+ */
+export function messageQueueInsertSql(kind: SmsKind): string {
+  const base = `insert into message_queue
+         (school_id, kind, status, recipient_phone, message, provider, device_id,
+          dedupe_key, student_id, invoice_id, month)
+       values ($1, $2, 'pending', $3, $4, $10, $5, $6, $7, $8, $9)
+       on conflict (school_id, dedupe_key)`;
+  if (kind !== "absence") return `${base} do nothing`;
+  return `${base} do update set
+         status = 'pending', recipient_phone = excluded.recipient_phone,
+         message = excluded.message, provider = excluded.provider,
+         device_id = excluded.device_id, student_id = excluded.student_id,
+         attempts = 0, last_error = null, external_id = null,
+         sent_at = null, next_attempt_at = null, updated_at = now()
+       where message_queue.kind = 'absence'
+         and message_queue.status = 'failed'
+         and coalesce(message_queue.last_error, '') not like '%outcome unknown%'`;
+}
+
+/**
  * Normalise a guardian phone to E.164 for textbee (international format).
  * Somali numbers arrive as "+252 61 ...", "061...", "61..." or "25261...".
  * Returns null when the number cannot be used.

@@ -5,6 +5,7 @@ import { outstandingGuardians, studentBalance } from "@/lib/bulk-messages";
 import { createSampleState } from "@/lib/seed";
 import {
   DEFAULT_SMS_TRIGGERS,
+  messageQueueInsertSql,
   planAbsenceSms,
   planExamSms,
   planInvoiceReminders,
@@ -405,5 +406,27 @@ describe("Phase 12 combined invoice — untouched by Phase 13", () => {
     expect(lines[0]!.unitPrice).toBe(12);
     expect(lines[1]!.unitPrice).toBe(3);
     expect(lines.reduce((sum, l) => sum + l.unitPrice * l.quantity, 0)).toBe(15);
+  });
+});
+
+describe("absence re-save revives failed rows, never duplicates sent", () => {
+  it("absence insert updates only failed rows back to pending", () => {
+    const sql = messageQueueInsertSql("absence");
+    expect(sql).toContain("do update set");
+    expect(sql).toContain("status = 'pending'");
+    expect(sql).toContain("message = excluded.message");
+    expect(sql).toContain("provider = excluded.provider");
+    expect(sql).toContain("attempts = 0");
+    expect(sql).toContain("last_error = null");
+    expect(sql).toContain("message_queue.status = 'failed'");
+    // Sent/pending/sending rows fail the WHERE, so no duplicate send.
+    expect(sql).not.toContain("status = 'sent'");
+    // Ambiguous sends may have landed — never revive those.
+    expect(sql).toContain("not like '%outcome unknown%'");
+  });
+
+  it("exam/invoice inserts stay do-nothing on conflict", () => {
+    expect(messageQueueInsertSql("exam_result")).toContain("do nothing");
+    expect(messageQueueInsertSql("invoice_reminder")).toContain("do nothing");
   });
 });
