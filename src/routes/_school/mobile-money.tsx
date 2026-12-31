@@ -16,17 +16,24 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
+  categorizeMobileMoney,
   confirmMobileMoney,
   ignoreMobileMoney,
   importMobileMoneySms,
   listMobileMoney,
+  setMobileMoneyThreshold,
   type MobileMoneyOverview,
   type MobileMoneyRow,
 } from "@/lib/backend";
 import { money } from "@/lib/format";
 import { pageHead } from "@/lib/head";
 import { useT } from "@/lib/i18n";
-import { PROVIDER_LABEL } from "@/lib/mobile-money";
+import {
+  EXPENSE_CATEGORIES,
+  EXPENSE_CATEGORY_LABEL,
+  PROVIDER_LABEL,
+  type ExpenseCategory,
+} from "@/lib/mobile-money";
 import { summarizeInvoice } from "@/lib/school";
 import { useAppState, useSession } from "@/lib/store";
 
@@ -58,6 +65,9 @@ function MobileMoneyPage() {
   const [choice, setChoice] = useState<Record<string, string>>({});
   const [usdAmount, setUsdAmount] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState("");
+  const [catChoice, setCatChoice] = useState<Record<string, string>>({});
+  const [empChoice, setEmpChoice] = useState<Record<string, string>>({});
+  const [threshold, setThreshold] = useState("");
 
   const canUse = session?.role === "school_admin" || session?.role === "cashier";
 
@@ -152,6 +162,33 @@ function MobileMoneyPage() {
     }
   }
 
+  async function categorize(row: MobileMoneyRow) {
+    const category = (catChoice[row.id] || row.category || "other") as ExpenseCategory;
+    setBusyId(row.id);
+    try {
+      const r = await categorizeMobileMoney(
+        row.id,
+        category,
+        category === "salary" ? empChoice[row.id] || row.employeeId || undefined : undefined,
+      );
+      toast.success(t(r.payrollTicked ? "Salary ticked in payroll." : "Category saved."));
+      await load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not save the category.");
+    } finally {
+      setBusyId("");
+    }
+  }
+
+  async function saveThreshold() {
+    try {
+      await setMobileMoneyThreshold(threshold.trim() ? Number(threshold) : null);
+      await load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not save.");
+    }
+  }
+
   const summary = overview?.summary;
   const pending = (overview?.rows ?? []).filter((r) => r.status === "needs_confirm");
   const rest = (overview?.rows ?? []).filter((r) => r.status !== "needs_confirm");
@@ -182,6 +219,78 @@ function MobileMoneyPage() {
             .join(" · ")}
         </Notice>
       )}
+
+      {(overview?.lowBalanceAlerts ?? []).map((a) => (
+        <Notice key={a.provider} tone="warning">
+          {t("Low balance: {provider} is {balance} (alert below {threshold})", {
+            provider: PROVIDER_LABEL[a.provider],
+            balance: money(a.balance),
+            threshold: money(a.threshold),
+          })}
+        </Notice>
+      ))}
+      {(overview?.staleUnmatchedIds.length ?? 0) > 0 && (
+        <Notice tone="warning">
+          {t("{count} incoming payment(s) still unmatched after 2 days — check them below.", {
+            count: overview!.staleUnmatchedIds.length,
+          })}
+        </Notice>
+      )}
+      {overview && (
+        <Notice>
+          {t("Today: received {received}, sent {sent}", {
+            received: money(overview.dailySummary.receivedUsd),
+            sent: money(overview.dailySummary.sentUsd),
+          })}
+        </Notice>
+      )}
+
+      <Card>
+        <CardTitle>{t("Expense report (this month)")}</CardTitle>
+        {overview && overview.expenseReport.rows.length > 0 ? (
+          <TableWrap>
+            <table className="w-full text-sm">
+              <tbody>
+                {overview.expenseReport.rows.map((r) => (
+                  <tr key={r.category} className="border-b last:border-0">
+                    <td className="py-2 pr-2">
+                      {r.category === "uncategorized"
+                        ? t("Uncategorized")
+                        : t(EXPENSE_CATEGORY_LABEL[r.category])}
+                    </td>
+                    <td className="py-2 pr-2">{r.count}</td>
+                    <td className="py-2 font-semibold">{money(r.totalUsd)}</td>
+                  </tr>
+                ))}
+                <tr>
+                  <td className="py-2 pr-2 font-bold">{t("Sent (USD)")}</td>
+                  <td />
+                  <td className="py-2 font-bold">{money(overview.expenseReport.totalUsd)}</td>
+                </tr>
+              </tbody>
+            </table>
+          </TableWrap>
+        ) : (
+          <EmptyState>{t("No mobile-money SMS imported yet.")}</EmptyState>
+        )}
+        <div className="mt-3 grid gap-2 sm:grid-cols-[1fr_auto]">
+          <Field label={t("Warn me when the balance falls below (USD)")}>
+            <Input
+              type="number"
+              min="0"
+              step="1"
+              placeholder={overview?.lowBalanceThresholdUsd?.toString() ?? ""}
+              value={threshold}
+              onChange={(e) => setThreshold(e.target.value)}
+            />
+          </Field>
+          <div className="flex items-end">
+            <Button type="button" variant="outline" onClick={() => void saveThreshold()}>
+              {t("Save")}
+            </Button>
+          </div>
+        </div>
+      </Card>
 
       <Card>
         <CardTitle>
@@ -225,6 +334,45 @@ function MobileMoneyPage() {
                       {row.counterpartyName ? ` · ${row.counterpartyName}` : ""}
                     </p>
                     <p className="mt-1 break-words text-xs text-muted-foreground">{row.raw}</p>
+                    {row.direction === "out" ? (
+                      <div className="mt-3 grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+                        <Field label={t("Category")}>
+                          <NativeSelect
+                            value={catChoice[row.id] || row.category || "other"}
+                            onChange={(e) => setCatChoice((c) => ({ ...c, [row.id]: e.target.value }))}
+                          >
+                            {EXPENSE_CATEGORIES.map((c) => (
+                              <option key={c} value={c}>
+                                {t(EXPENSE_CATEGORY_LABEL[c])}
+                              </option>
+                            ))}
+                          </NativeSelect>
+                        </Field>
+                        {(catChoice[row.id] || row.category) === "salary" && (
+                          <Field label={t("Staff member")}>
+                            <NativeSelect
+                              value={empChoice[row.id] || row.employeeId || ""}
+                              onChange={(e) => setEmpChoice((c) => ({ ...c, [row.id]: e.target.value }))}
+                            >
+                              <option value="">—</option>
+                              {state.employees.map((e) => (
+                                <option key={e.id} value={e.id}>
+                                  {e.fullName} · {money(e.salary)}
+                                </option>
+                              ))}
+                            </NativeSelect>
+                          </Field>
+                        )}
+                        <div className="flex items-end gap-2">
+                          <Button type="button" disabled={busyId === row.id} onClick={() => void categorize(row)}>
+                            <CheckCircle2 className="mr-1 size-4" /> {t("Save")}
+                          </Button>
+                          <Button type="button" variant="outline" disabled={busyId === row.id} onClick={() => void ignore(row)}>
+                            <EyeOff className="mr-1 size-4" /> {t("Not a fee")}
+                          </Button>
+                        </div>
+                      </div>
+                    ) : (
                     <div className="mt-3 grid gap-2 sm:grid-cols-[1fr_auto_auto]">
                       <Field label={t("Invoice")}>
                         <NativeSelect
@@ -270,6 +418,7 @@ function MobileMoneyPage() {
                         </Button>
                       </div>
                     </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -311,6 +460,39 @@ function MobileMoneyPage() {
                             : row.status === "ignored"
                               ? t("Ignored")
                               : t("Unmatched")}
+                          {row.direction === "out" && row.category
+                            ? ` · ${t(EXPENSE_CATEGORY_LABEL[row.category])}`
+                            : ""}
+                          {row.direction === "out" && row.status !== "matched" && row.status !== "ignored" && (
+                            <>
+                              <NativeSelect
+                                value={catChoice[row.id] || row.category || "other"}
+                                onChange={(e) => setCatChoice((c) => ({ ...c, [row.id]: e.target.value }))}
+                              >
+                                {EXPENSE_CATEGORIES.map((c) => (
+                                  <option key={c} value={c}>
+                                    {t(EXPENSE_CATEGORY_LABEL[c])}
+                                  </option>
+                                ))}
+                              </NativeSelect>
+                              {(catChoice[row.id] || row.category) === "salary" && (
+                                <NativeSelect
+                                  value={empChoice[row.id] || row.employeeId || ""}
+                                  onChange={(e) => setEmpChoice((c) => ({ ...c, [row.id]: e.target.value }))}
+                                >
+                                  <option value="">—</option>
+                                  {state.employees.map((e) => (
+                                    <option key={e.id} value={e.id}>
+                                      {e.fullName} · {money(e.salary)}
+                                    </option>
+                                  ))}
+                                </NativeSelect>
+                              )}
+                              <Button type="button" variant="ghost" size="sm" disabled={busyId === row.id} onClick={() => void categorize(row)}>
+                                {t("Save")}
+                              </Button>
+                            </>
+                          )}
                           {row.status === "unmatched" && (
                             <Button
                               type="button"
