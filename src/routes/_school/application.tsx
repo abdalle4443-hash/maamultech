@@ -18,6 +18,8 @@ import { pageHead } from "@/lib/head";
 import { grade, round2, sortStudentsByAdmissionNo, summarizeInvoice } from "@/lib/school";
 import { useAppState, useSession } from "@/lib/store";
 import { cn } from "@/lib/utils";
+import { normalizeOrgType, parentChildMadrasaView } from "@/lib/madrasa";
+import { useT } from "@/lib/i18n";
 
 export const Route = createFileRoute("/_school/application")({
   head: () =>
@@ -27,6 +29,7 @@ export const Route = createFileRoute("/_school/application")({
 
 function ApplicationPage() {
   const s = useAppState();
+  const t = useT();
   const session = useSession();
   const isParent = session?.role === "parent";
   const [studentId, setStudentId] = useState("");
@@ -201,6 +204,37 @@ function ApplicationPage() {
               </ul>
             )}
           </Card>
+          {normalizeOrgType(session?.orgType) === "madrasa" &&
+            (() => {
+              const view = parentChildMadrasaView(s, st.id);
+              return (
+                <Card className="lg:col-span-2">
+                  <CardTitle>{t("Qur'aanka & Subcis")}</CardTitle>
+                  <ul className="divide-y text-sm">
+                    <li className="flex justify-between py-2">
+                      <span>{t("Qur'aan lesson")}</span>
+                      <span className="font-bold">
+                        {view.latestQuran
+                          ? `${formatDate(view.latestQuran.date)} · ${view.latestQuran.knew ? t("Knew it") : t("Did not know")}`
+                          : "—"}
+                      </span>
+                    </li>
+                    <li className="flex justify-between py-2">
+                      <span>{t("Subcis")}</span>
+                      <span className="font-bold">
+                        {view.latestSubcis
+                          ? `${view.latestSubcis.portion} · ${view.latestSubcis.knew ? t("Knew it") : t("Did not know")}`
+                          : "—"}
+                      </span>
+                    </li>
+                    <li className="flex justify-between py-2">
+                      <span>{t("Advance balance")}</span>
+                      <span className="font-bold">{money(view.advanceBalance)}</span>
+                    </li>
+                  </ul>
+                </Card>
+              );
+            })()}
           <Card className="lg:col-span-2">
             <CardTitle>Fees</CardTitle>
             {data.invoices.length === 0 ? (

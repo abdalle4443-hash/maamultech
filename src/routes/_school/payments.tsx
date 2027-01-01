@@ -22,12 +22,26 @@ import { Button } from "@/components/ui/button";
 import { formatDate, money, todayISO, uid } from "@/lib/format";
 import { pageHead } from "@/lib/head";
 import { useT } from "@/lib/i18n";
-import { invoiceTotals, issueNumber, round2, summarizeInvoice, validatePaymentEdit } from "@/lib/school";
+import {
+  invoiceTotals,
+  issueNumber,
+  round2,
+  summarizeInvoice,
+  validatePaymentEdit,
+} from "@/lib/school";
 import { supplierSummary } from "@/lib/supplier-balances";
-import { update, useAppState } from "@/lib/store";
+import { update, useAppState, useSession } from "@/lib/store";
+import {
+  applySalaryAdvanceDeduction,
+  drawStudentAdvance,
+  normalizeOrgType,
+  paymentMethodsForOrg,
+  salaryAdvanceBalance,
+  salaryAdvanceDeductionForMonth,
+  studentAdvanceBalance,
+} from "@/lib/madrasa";
 import {
   EXTRA_PAYMENT_KINDS,
-  PAYMENT_METHODS,
   type ExtraPaymentKind,
   type Payment,
   type PaymentMethod,
@@ -41,6 +55,7 @@ export const Route = createFileRoute("/_school/payments")({
 
 function PaymentsPage() {
   const s = useAppState();
+  const session = useSession();
   const t = useT();
   const [method, setMethod] = useState("");
   const [q, setQ] = useState("");
@@ -110,7 +125,7 @@ function PaymentsPage() {
                 aria-label="Filter by method"
               >
                 <option value="">All methods</option>
-                {PAYMENT_METHODS.map((m) => (
+                {paymentMethodsForOrg(normalizeOrgType(session?.orgType)).map((m) => (
                   <option key={m}>{m}</option>
                 ))}
               </NativeSelect>
@@ -158,66 +173,71 @@ function PaymentsPage() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => { const { p, inv, student } = r; return (
-                  <tr key={p.id}>
-                    <td className="whitespace-nowrap font-semibold">{p.number}</td>
-                    <td className="hidden whitespace-nowrap sm:table-cell">{formatDate(p.date)}</td>
-                    <td>{student}</td>
-                    <td className="hidden sm:table-cell">
-                      {inv ? (
-                        <Link
-                          to="/invoices/$invoiceId"
-                          params={{ invoiceId: inv.id }}
-                          className="text-primary underline"
+                {rows.map((r) => {
+                  const { p, inv, student } = r;
+                  return (
+                    <tr key={p.id}>
+                      <td className="whitespace-nowrap font-semibold">{p.number}</td>
+                      <td className="hidden whitespace-nowrap sm:table-cell">
+                        {formatDate(p.date)}
+                      </td>
+                      <td>{student}</td>
+                      <td className="hidden sm:table-cell">
+                        {inv ? (
+                          <Link
+                            to="/invoices/$invoiceId"
+                            params={{ invoiceId: inv.id }}
+                            className="text-primary underline"
+                          >
+                            {inv.number}
+                          </Link>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap">{p.method}</td>
+                      <td className="whitespace-nowrap text-right font-bold text-success">
+                        {money(p.amount)}
+                      </td>
+                      <td className="whitespace-nowrap">
+                        {r.inv && (
+                          <PrintReceiptButton
+                            data={{
+                              schoolName: s.school.name,
+                              schoolPhone: s.school.phone,
+                              logoFileId: s.school.logoFileId,
+                              receiptNumber: p.number,
+                              studentName: r.student,
+                              studentIdLabel: r.studentObj?.admissionNo || r.inv.number,
+                              className: r.className,
+                              invoiceDate: r.inv.date,
+                              paymentDate: p.date,
+                              amount: p.amount,
+                              balanceAfter: summarizeInvoice(r.inv, s.payments).balance,
+                            }}
+                          />
+                        )}
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          aria-label={`Edit ${p.number}`}
+                          onClick={() => setEditing(p)}
                         >
-                          {inv.number}
-                        </Link>
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                    <td className="whitespace-nowrap">{p.method}</td>
-                    <td className="whitespace-nowrap text-right font-bold text-success">
-                      {money(p.amount)}
-                    </td>
-                    <td className="whitespace-nowrap">
-                      {r.inv && (
-                        <PrintReceiptButton
-                          data={{
-                            schoolName: s.school.name,
-                            schoolPhone: s.school.phone,
-                            logoFileId: s.school.logoFileId,
-                            receiptNumber: p.number,
-                            studentName: r.student,
-                            studentIdLabel: r.studentObj?.admissionNo || r.inv.number,
-                            className: r.className,
-                            invoiceDate: r.inv.date,
-                            paymentDate: p.date,
-                            amount: p.amount,
-                            balanceAfter: summarizeInvoice(r.inv, s.payments).balance,
-                          }}
-                        />
-                      )}
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        aria-label={`Edit ${p.number}`}
-                        onClick={() => setEditing(p)}
-                      >
-                        <Pencil />
-                      </Button>
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        className="text-destructive"
-                        aria-label={`Delete ${p.number}`}
-                        onClick={() => remove(p.id, p.number)}
-                      >
-                        <Trash2 />
-                      </Button>
-                    </td>
-                  </tr>
-                ); })}
+                          <Pencil />
+                        </Button>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="text-destructive"
+                          aria-label={`Delete ${p.number}`}
+                          onClick={() => remove(p.id, p.number)}
+                        >
+                          <Trash2 />
+                        </Button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </TableWrap>
           )}
@@ -232,6 +252,7 @@ function PaymentsPage() {
         </DialogContent>
       </Dialog>
       <OtherPayments />
+      {normalizeOrgType(session?.orgType) === "madrasa" && <MadrasaAdvances />}
       <SupplierBalances />
     </PageShell>
   );
@@ -239,6 +260,7 @@ function PaymentsPage() {
 
 function EditPaymentForm({ payment, onDone }: { payment: Payment; onDone: () => void }) {
   const s = useAppState();
+  const session = useSession();
   const [amount, setAmount] = useState(String(payment.amount));
   const [method, setMethod] = useState<PaymentMethod>(payment.method);
   const [date, setDate] = useState(payment.date);
@@ -301,7 +323,7 @@ function EditPaymentForm({ payment, onDone }: { payment: Payment; onDone: () => 
       </Field>
       <Field label="Method" required>
         <NativeSelect value={method} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
-          {PAYMENT_METHODS.map((m) => (
+          {paymentMethodsForOrg(normalizeOrgType(session?.orgType)).map((m) => (
             <option key={m}>{m}</option>
           ))}
         </NativeSelect>
@@ -334,6 +356,9 @@ function EditPaymentForm({ payment, onDone }: { payment: Payment; onDone: () => 
 
 function OtherPayments() {
   const s = useAppState();
+  const session = useSession();
+  const t = useT();
+  const isMadrasa = normalizeOrgType(session?.orgType) === "madrasa";
   const [f, setF] = useState({
     kind: "Employee Advance" as ExtraPaymentKind,
     employeeId: "",
@@ -343,6 +368,7 @@ function OtherPayments() {
     method: "Cash" as PaymentMethod,
     date: todayISO(),
     note: "",
+    months: "2",
   });
 
   function add(e: FormEvent) {
@@ -403,6 +429,9 @@ function OtherPayments() {
             date: f.date,
             note: f.note.trim(),
             createdAt: created,
+            ...(f.kind === "Employee Advance"
+              ? { months: Math.max(1, Math.min(24, Number(f.months) || 1)), deductedMonths: [] }
+              : {}),
           },
         ],
       };
@@ -416,6 +445,7 @@ function OtherPayments() {
       method: "Cash",
       date: todayISO(),
       note: "",
+      months: "2",
     });
     toast.success("Payment recorded");
   }
@@ -494,12 +524,24 @@ function OtherPayments() {
               onChange={(e) => setF({ ...f, amount: e.target.value })}
             />
           </Field>
+          {f.kind === "Employee Advance" && (
+            <Field label={t("Months advanced")}>
+              <Input
+                className="h-10"
+                type="number"
+                min="1"
+                max="24"
+                value={f.months}
+                onChange={(e) => setF({ ...f, months: e.target.value })}
+              />
+            </Field>
+          )}
           <Field label="Method" required>
             <NativeSelect
               value={f.method}
               onChange={(e) => setF({ ...f, method: e.target.value as PaymentMethod })}
             >
-              {PAYMENT_METHODS.map((m) => (
+              {paymentMethodsForOrg(normalizeOrgType(session?.orgType)).map((m) => (
                 <option key={m}>{m}</option>
               ))}
             </NativeSelect>
@@ -554,6 +596,18 @@ function OtherPayments() {
                   <td>
                     {v.name}
                     <span className="block text-xs text-muted-foreground">{v.method}</span>
+                    {v.kind === "Employee Advance" && v.employeeId && (
+                      <span className="block text-xs text-muted-foreground">
+                        {t("Advance balance")}:{" "}
+                        {money(salaryAdvanceBalance(s.extraPayments, v.employeeId))}
+                      </span>
+                    )}
+                    {v.kind === "Customer Advance" && v.studentId && (
+                      <span className="block text-xs text-muted-foreground">
+                        {t("Advance balance")}:{" "}
+                        {money(studentAdvanceBalance(s.extraPayments, v.studentId))}
+                      </span>
+                    )}
                   </td>
                   <td className="whitespace-nowrap text-right font-bold">{money(v.amount)}</td>
                   <td>
@@ -583,10 +637,149 @@ function OtherPayments() {
   );
 }
 
+/** Phase 33 madrasa: salary payment with advance deduction + applying
+ *  a student's fee advance (hormarin) to their oldest open invoice. */
+function MadrasaAdvances() {
+  const s = useAppState();
+  const t = useT();
+  const [employeeId, setEmployeeId] = useState("");
+  const [month, setMonth] = useState(todayISO().slice(0, 7));
+  const [studentId, setStudentId] = useState("");
+  const emp = s.employees.find((e) => e.id === employeeId);
+  const deduction = emp
+    ? salaryAdvanceDeductionForMonth(s.extraPayments, emp.id, month)
+    : { total: 0, advanceIds: [] as string[] };
+  const advanceBal = studentId ? studentAdvanceBalance(s.extraPayments, studentId) : 0;
+
+  function paySalary(e: FormEvent) {
+    e.preventDefault();
+    if (!emp || !month) return;
+    if (s.payrollRecords.some((r) => r.employeeId === emp.id && r.month === month)) {
+      toast.error(t("Salary already recorded for this month."));
+      return;
+    }
+    const net = Math.max(0, round2(emp.salary - deduction.total));
+    update((x) => ({
+      ...x,
+      payrollRecords: [
+        ...x.payrollRecords,
+        {
+          id: uid(),
+          employeeId: emp.id,
+          month,
+          amount: net,
+          paidOn: todayISO(),
+          note: deduction.total > 0 ? `Advance deduction ${money(deduction.total)}` : "",
+        },
+      ],
+      extraPayments: applySalaryAdvanceDeduction(x.extraPayments, deduction.advanceIds, month),
+    }));
+    toast.success(t("Salary payment recorded"));
+  }
+
+  function applyAdvance() {
+    if (!studentId || advanceBal <= 0) return;
+    const open = s.invoices
+      .filter((inv) => inv.studentId === studentId)
+      .map((inv) => ({ inv, sum: summarizeInvoice(inv, s.payments) }))
+      .filter((x) => x.sum.balance > 0)
+      .sort((a, b) => a.inv.date.localeCompare(b.inv.date))[0];
+    if (!open) {
+      toast.info(t("No open invoice — the advance stays for the next invoice."));
+      return;
+    }
+    const amount = Math.min(advanceBal, open.sum.balance);
+    update((x) => {
+      const drawn = drawStudentAdvance(x.extraPayments, studentId, amount);
+      const issued = issueNumber(
+        x.counters,
+        "PAY",
+        x.payments.map((v) => v.number),
+      );
+      return {
+        ...x,
+        counters: issued.counters,
+        extraPayments: drawn.extraPayments,
+        payments: [
+          ...x.payments,
+          {
+            id: uid(),
+            number: issued.number,
+            invoiceId: open.inv.id,
+            amount: round2(drawn.drawn),
+            method: "Cash" as PaymentMethod,
+            date: todayISO(),
+            reference: "",
+            note: "From student advance (hormarin)",
+            createdAt: new Date().toISOString(),
+          },
+        ],
+      };
+    });
+    toast.success(t("Advance applied to invoice"));
+  }
+
+  return (
+    <div className="grid gap-4 lg:grid-cols-2">
+      <Card>
+        <CardTitle>{t("Teacher salary (advance deduction)")}</CardTitle>
+        <form onSubmit={paySalary} className="grid grid-cols-2 gap-3">
+          <Field label={t("Teacher")} required className="col-span-2">
+            <NativeSelect value={employeeId} onChange={(e) => setEmployeeId(e.target.value)}>
+              <option value="">{t("Choose…")}</option>
+              {s.employees.map((e) => (
+                <option key={e.id} value={e.id}>
+                  {e.fullName} ({money(e.salary)}/{t("month")})
+                </option>
+              ))}
+            </NativeSelect>
+          </Field>
+          <Field label={t("Salary month")} required>
+            <Input type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
+          </Field>
+          <div className="flex items-end text-sm">
+            {emp
+              ? `${t("Advance deduction")}: ${money(deduction.total)} · ${t("Net")}: ${money(Math.max(0, emp.salary - deduction.total))}`
+              : ""}
+          </div>
+          <Button type="submit" className="col-span-2">
+            {t("Record salary payment")}
+          </Button>
+        </form>
+      </Card>
+      <Card>
+        <CardTitle>{t("Student advance (hormarin)")}</CardTitle>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label={t("Student")} className="col-span-2">
+            <NativeSelect value={studentId} onChange={(e) => setStudentId(e.target.value)}>
+              <option value="">{t("Choose…")}</option>
+              {s.students.map((st) => (
+                <option key={st.id} value={st.id}>
+                  {st.fullName} — {st.admissionNo}
+                </option>
+              ))}
+            </NativeSelect>
+          </Field>
+          <div className="text-sm">
+            {t("Advance balance")}: <b>{money(advanceBal)}</b>
+          </div>
+          <Button type="button" onClick={applyAdvance} disabled={!studentId || advanceBal <= 0}>
+            {t("Apply to open invoice")}
+          </Button>
+        </div>
+        <p className="mt-2 text-xs text-muted-foreground">
+          {t("Record the advance above as Customer Advance; apply it here when an invoice is due.")}
+        </p>
+      </Card>
+    </div>
+  );
+}
+
 /* ---------------- Supplier balances (Phase 3) ---------------- */
 
 function SupplierBalances() {
   const s = useAppState();
+  const session = useSession();
   const [f, setF] = useState({
     supplierId: "",
     amount: "",
@@ -700,7 +893,7 @@ function SupplierBalances() {
                 value={f.method}
                 onChange={(e) => setF({ ...f, method: e.target.value as PaymentMethod })}
               >
-                {PAYMENT_METHODS.map((m) => (
+                {paymentMethodsForOrg(normalizeOrgType(session?.orgType)).map((m) => (
                   <option key={m}>{m}</option>
                 ))}
               </NativeSelect>

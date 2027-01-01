@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { formatDate, money, todayISO } from "@/lib/format";
 import { pageHead } from "@/lib/head";
 import { MODULES } from "@/lib/modules";
+import { MADRASA_MODULE_KEYS, moduleVisibleForOrg, normalizeOrgType } from "@/lib/madrasa";
 import { moduleTitle, useLanguage, useT } from "@/lib/i18n";
 import { countStatuses, isTeacherEmployee, round2, summarizeInvoice } from "@/lib/school";
 import { useAppState, useSession } from "@/lib/store";
@@ -34,27 +35,41 @@ function Dashboard() {
   const { lang } = useLanguage();
   const showFinance = role === "school_admin" || role === "cashier";
   const showAttendance = role === "school_admin" || role === "teacher";
-  const visibleModules = MODULES.filter((m) => {
-    if (role === "teacher")
-      return ["attendance", "exams", "messages", "timetable", "teachers", "announcements"].includes(
-        m.key,
-      );
-    if (role === "cashier")
-      return [
-        "invoices",
-        "mobile-money",
-        "payments",
-        "services",
-        "messages",
-        "banking",
-        "accounting",
-        "reports",
-        "announcements",
-      ].includes(m.key);
-    if (role === "parent") return ["application", "announcements"].includes(m.key);
-    if (role === "student") return false;
-    return true;
-  });
+  const orgType = normalizeOrgType(session?.orgType);
+  const visibleModules = MODULES.filter((m) => moduleVisibleForOrg(m.key, orgType))
+    .filter((m) => {
+      if (role === "teacher")
+        return [
+          "quraanka",
+          "attendance",
+          "subcis",
+          "exams",
+          "messages",
+          "timetable",
+          "teachers",
+          "announcements",
+        ].includes(m.key);
+      if (role === "cashier")
+        return [
+          "invoices",
+          "mobile-money",
+          "payments",
+          "services",
+          "messages",
+          "banking",
+          "accounting",
+          "reports",
+          "announcements",
+        ].includes(m.key);
+      if (role === "parent") return ["application", "announcements"].includes(m.key);
+      if (role === "student") return false;
+      return true;
+    })
+    .sort((a, b) =>
+      orgType === "madrasa"
+        ? MADRASA_MODULE_KEYS.indexOf(a.key as never) - MADRASA_MODULE_KEYS.indexOf(b.key as never)
+        : 0,
+    );
 
   const stats = useMemo(() => {
     const today = todayISO();
@@ -251,7 +266,6 @@ function Dashboard() {
 
   return (
     <div className="space-y-5">
-
       <div className="no-print flex justify-end">
         <Button variant="outline" onClick={() => window.print()}>
           <Printer /> {t("Print")}

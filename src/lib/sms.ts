@@ -58,7 +58,8 @@ import type { AppState } from "./types";
 export type SmsProvider = "manual" | "textbee" | "whatsapp";
 
 /** Kinds of automatic message. "test" is the Settings test SMS. */
-export type SmsKind = "absence" | "exam_result" | "invoice_reminder" | "homework" | "test";
+export type SmsKind =
+  "absence" | "exam_result" | "invoice_reminder" | "homework" | "quran_lesson" | "test";
 
 /** One planned message: everything the queue row needs. */
 export interface SmsCandidate {
@@ -143,7 +144,8 @@ export function withSmsDefaults(state: AppState): AppState {
 }
 
 /** Which kinds of automatic message a school may queue. */
-export type SmsTriggerKind = "absence" | "exam_result" | "invoice_reminder" | "homework";
+export type SmsTriggerKind =
+  "absence" | "exam_result" | "invoice_reminder" | "homework" | "quran_lesson";
 export type SmsTriggers = Record<SmsTriggerKind, boolean>;
 
 /**
@@ -157,6 +159,7 @@ export const DEFAULT_SMS_TRIGGERS: SmsTriggers = {
   exam_result: false,
   invoice_reminder: false,
   homework: false,
+  quran_lesson: false,
 };
 
 /**

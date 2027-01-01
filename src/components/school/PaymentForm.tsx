@@ -6,8 +6,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { money, todayISO, uid } from "@/lib/format";
 import { issueNumber, round2, summarizeInvoice, validatePayment } from "@/lib/school";
-import { getState, update, useAppState } from "@/lib/store";
+import { getState, update, useAppState, useSession } from "@/lib/store";
 import { PAYMENT_METHODS, type PaymentMethod } from "@/lib/types";
+import { normalizeOrgType, paymentMethodsForOrg } from "@/lib/madrasa";
 
 /** Records a payment against an invoice. Records only — no money moves. */
 export function PaymentForm({
@@ -18,6 +19,7 @@ export function PaymentForm({
   onRecorded?: () => void;
 }) {
   const s = useAppState();
+  const session = useSession();
   const outstanding = useMemo(
     () =>
       s.invoices
@@ -157,7 +159,7 @@ export function PaymentForm({
       </Field>
       <Field label="Method" required>
         <NativeSelect value={method} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
-          {PAYMENT_METHODS.map((m) => (
+          {paymentMethodsForOrg(normalizeOrgType(session?.orgType)).map((m) => (
             <option key={m}>{m}</option>
           ))}
         </NativeSelect>

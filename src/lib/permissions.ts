@@ -12,7 +12,15 @@ const ALL_KEYS = [...LIST_KEYS, ...VALUE_KEYS, "counters"];
 /** Parts of the workspace each role may change. */
 export const WRITABLE_KEYS: Record<SchoolRole, readonly string[]> = {
   school_admin: ALL_KEYS,
-  cashier: ["invoices", "payments", "bankAccounts", "bankTxns", "messages", "counters"],
+  cashier: [
+    "invoices",
+    "payments",
+    "bankAccounts",
+    "bankTxns",
+    "messages",
+    "counters",
+    "extraPayments",
+  ],
   teacher: [
     "attendance",
     "exams",
@@ -21,6 +29,9 @@ export const WRITABLE_KEYS: Record<SchoolRole, readonly string[]> = {
     "assignments",
     "assignmentSubmissions",
     "staffAttendance",
+    "quranLessonMarks",
+    "subcis",
+    "subcisMarks",
   ],
   parent: [],
   student: [],

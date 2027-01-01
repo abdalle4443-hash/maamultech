@@ -24,8 +24,9 @@ import { useT } from "@/lib/i18n";
 import { pageHead } from "@/lib/head";
 import { lineAmount, summarizeInvoice } from "@/lib/school";
 import { remainingDeposit } from "@/lib/sponsor-finances";
-import { update, useAppState } from "@/lib/store";
+import { update, useAppState, useSession } from "@/lib/store";
 import { PAYMENT_METHODS, type Invoice, type PaymentMethod, type Student } from "@/lib/types";
+import { normalizeOrgType, paymentMethodsForOrg } from "@/lib/madrasa";
 
 export const Route = createFileRoute("/_school/invoices/$invoiceId")({
   head: () => pageHead("Invoice", "Invoice details, payments and balance."),
@@ -221,6 +222,7 @@ function InvoiceDetail() {
 }
 
 function SponsorPayCard({ inv, student }: { inv: Invoice; student?: Student | undefined }) {
+  const session = useSession();
   const t = useT();
   const s = useAppState();
   const sum = summarizeInvoice(inv, s.payments);
@@ -311,7 +313,7 @@ function SponsorPayCard({ inv, student }: { inv: Invoice; student?: Student | un
         </Field>
         <Field label={t("Method")} required>
           <NativeSelect value={method} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
-            {PAYMENT_METHODS.map((m) => (
+            {paymentMethodsForOrg(normalizeOrgType(session?.orgType)).map((m) => (
               <option key={m}>{m}</option>
             ))}
           </NativeSelect>

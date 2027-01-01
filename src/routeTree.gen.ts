@@ -33,10 +33,12 @@ import { Route as SchoolMessagesRouteImport } from './routes/_school/messages'
 import { Route as SchoolMobileMoneyRouteImport } from './routes/_school/mobile-money'
 import { Route as SchoolPaymentsRouteImport } from './routes/_school/payments'
 import { Route as SchoolPurchasingRouteImport } from './routes/_school/purchasing'
+import { Route as SchoolQuraankaRouteImport } from './routes/_school/quraanka'
 import { Route as SchoolRegistrationRouteImport } from './routes/_school/registration'
 import { Route as SchoolReportsRouteImport } from './routes/_school/reports'
 import { Route as SchoolServicesRouteImport } from './routes/_school/services'
 import { Route as SchoolSettingsRouteImport } from './routes/_school/settings'
+import { Route as SchoolSubcisRouteImport } from './routes/_school/subcis'
 import { Route as SchoolTeachersRouteImport } from './routes/_school/teachers'
 import { Route as SchoolTimetableRouteImport } from './routes/_school/timetable'
 import { Route as SchoolUsersRouteImport } from './routes/_school/users'
@@ -165,6 +167,11 @@ const SchoolPurchasingRoute = SchoolPurchasingRouteImport.update({
   path: '/purchasing',
   getParentRoute: () => SchoolRoute,
 } as any)
+const SchoolQuraankaRoute = SchoolQuraankaRouteImport.update({
+  id: '/quraanka',
+  path: '/quraanka',
+  getParentRoute: () => SchoolRoute,
+} as any)
 const SchoolRegistrationRoute = SchoolRegistrationRouteImport.update({
   id: '/registration',
   path: '/registration',
@@ -183,6 +190,11 @@ const SchoolServicesRoute = SchoolServicesRouteImport.update({
 const SchoolSettingsRoute = SchoolSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
+  getParentRoute: () => SchoolRoute,
+} as any)
+const SchoolSubcisRoute = SchoolSubcisRouteImport.update({
+  id: '/subcis',
+  path: '/subcis',
   getParentRoute: () => SchoolRoute,
 } as any)
 const SchoolTeachersRoute = SchoolTeachersRouteImport.update({
@@ -250,10 +262,12 @@ export interface FileRoutesByFullPath {
   '/mobile-money': typeof SchoolMobileMoneyRoute
   '/payments': typeof SchoolPaymentsRoute
   '/purchasing': typeof SchoolPurchasingRoute
+  '/quraanka': typeof SchoolQuraankaRoute
   '/registration': typeof SchoolRegistrationRoute
   '/reports': typeof SchoolReportsRoute
   '/services': typeof SchoolServicesRoute
   '/settings': typeof SchoolSettingsRoute
+  '/subcis': typeof SchoolSubcisRoute
   '/teachers': typeof SchoolTeachersRoute
   '/timetable': typeof SchoolTimetableRoute
   '/users': typeof SchoolUsersRoute
@@ -287,10 +301,12 @@ export interface FileRoutesByTo {
   '/mobile-money': typeof SchoolMobileMoneyRoute
   '/payments': typeof SchoolPaymentsRoute
   '/purchasing': typeof SchoolPurchasingRoute
+  '/quraanka': typeof SchoolQuraankaRoute
   '/registration': typeof SchoolRegistrationRoute
   '/reports': typeof SchoolReportsRoute
   '/services': typeof SchoolServicesRoute
   '/settings': typeof SchoolSettingsRoute
+  '/subcis': typeof SchoolSubcisRoute
   '/teachers': typeof SchoolTeachersRoute
   '/timetable': typeof SchoolTimetableRoute
   '/users': typeof SchoolUsersRoute
@@ -326,10 +342,12 @@ export interface FileRoutesById {
   '/_school/mobile-money': typeof SchoolMobileMoneyRoute
   '/_school/payments': typeof SchoolPaymentsRoute
   '/_school/purchasing': typeof SchoolPurchasingRoute
+  '/_school/quraanka': typeof SchoolQuraankaRoute
   '/_school/registration': typeof SchoolRegistrationRoute
   '/_school/reports': typeof SchoolReportsRoute
   '/_school/services': typeof SchoolServicesRoute
   '/_school/settings': typeof SchoolSettingsRoute
+  '/_school/subcis': typeof SchoolSubcisRoute
   '/_school/teachers': typeof SchoolTeachersRoute
   '/_school/timetable': typeof SchoolTimetableRoute
   '/_school/users': typeof SchoolUsersRoute
@@ -365,10 +383,12 @@ export interface FileRouteTypes {
     | '/mobile-money'
     | '/payments'
     | '/purchasing'
+    | '/quraanka'
     | '/registration'
     | '/reports'
     | '/services'
     | '/settings'
+    | '/subcis'
     | '/teachers'
     | '/timetable'
     | '/users'
@@ -402,10 +422,12 @@ export interface FileRouteTypes {
     | '/mobile-money'
     | '/payments'
     | '/purchasing'
+    | '/quraanka'
     | '/registration'
     | '/reports'
     | '/services'
     | '/settings'
+    | '/subcis'
     | '/teachers'
     | '/timetable'
     | '/users'
@@ -440,10 +462,12 @@ export interface FileRouteTypes {
     | '/_school/mobile-money'
     | '/_school/payments'
     | '/_school/purchasing'
+    | '/_school/quraanka'
     | '/_school/registration'
     | '/_school/reports'
     | '/_school/services'
     | '/_school/settings'
+    | '/_school/subcis'
     | '/_school/teachers'
     | '/_school/timetable'
     | '/_school/users'
@@ -635,6 +659,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SchoolPurchasingRouteImport
       parentRoute: typeof SchoolRoute
     }
+    '/_school/quraanka': {
+      id: '/_school/quraanka'
+      path: '/quraanka'
+      fullPath: '/quraanka'
+      preLoaderRoute: typeof SchoolQuraankaRouteImport
+      parentRoute: typeof SchoolRoute
+    }
     '/_school/registration': {
       id: '/_school/registration'
       path: '/registration'
@@ -661,6 +692,13 @@ declare module '@tanstack/react-router' {
       path: '/settings'
       fullPath: '/settings'
       preLoaderRoute: typeof SchoolSettingsRouteImport
+      parentRoute: typeof SchoolRoute
+    }
+    '/_school/subcis': {
+      id: '/_school/subcis'
+      path: '/subcis'
+      fullPath: '/subcis'
+      preLoaderRoute: typeof SchoolSubcisRouteImport
       parentRoute: typeof SchoolRoute
     }
     '/_school/teachers': {
@@ -740,10 +778,12 @@ interface SchoolRouteChildren {
   SchoolMobileMoneyRoute: typeof SchoolMobileMoneyRoute
   SchoolPaymentsRoute: typeof SchoolPaymentsRoute
   SchoolPurchasingRoute: typeof SchoolPurchasingRoute
+  SchoolQuraankaRoute: typeof SchoolQuraankaRoute
   SchoolRegistrationRoute: typeof SchoolRegistrationRoute
   SchoolReportsRoute: typeof SchoolReportsRoute
   SchoolServicesRoute: typeof SchoolServicesRoute
   SchoolSettingsRoute: typeof SchoolSettingsRoute
+  SchoolSubcisRoute: typeof SchoolSubcisRoute
   SchoolTeachersRoute: typeof SchoolTeachersRoute
   SchoolTimetableRoute: typeof SchoolTimetableRoute
   SchoolUsersRoute: typeof SchoolUsersRoute
@@ -771,10 +811,12 @@ const SchoolRouteChildren: SchoolRouteChildren = {
   SchoolMobileMoneyRoute: SchoolMobileMoneyRoute,
   SchoolPaymentsRoute: SchoolPaymentsRoute,
   SchoolPurchasingRoute: SchoolPurchasingRoute,
+  SchoolQuraankaRoute: SchoolQuraankaRoute,
   SchoolRegistrationRoute: SchoolRegistrationRoute,
   SchoolReportsRoute: SchoolReportsRoute,
   SchoolServicesRoute: SchoolServicesRoute,
   SchoolSettingsRoute: SchoolSettingsRoute,
+  SchoolSubcisRoute: SchoolSubcisRoute,
   SchoolTeachersRoute: SchoolTeachersRoute,
   SchoolTimetableRoute: SchoolTimetableRoute,
   SchoolUsersRoute: SchoolUsersRoute,

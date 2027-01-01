@@ -26,7 +26,8 @@ import { pageHead } from "@/lib/head";
 import { useT } from "@/lib/i18n";
 import { isStudentActive } from "@/lib/report-card";
 import { compareStudentsByAdmissionNo, issueNumber } from "@/lib/school";
-import { update, useAppState } from "@/lib/store";
+import { update, useAppState, useSession } from "@/lib/store";
+import { normalizeOrgType } from "@/lib/madrasa";
 import { cn } from "@/lib/utils";
 import {
   GENDERS,
@@ -108,11 +109,7 @@ function StudentAvatar({ student, size }: { student: Student; size?: string }) {
   const src = useStudentPhoto(student.photoFileId);
   if (!src) return null;
   return (
-    <img
-      src={src}
-      alt=""
-      className={cn("shrink-0 rounded-full object-cover", size ?? "size-8")}
-    />
+    <img src={src} alt="" className={cn("shrink-0 rounded-full object-cover", size ?? "size-8")} />
   );
 }
 
@@ -526,9 +523,7 @@ function StudentDetail({
       });
       update((x) => ({
         ...x,
-        students: x.students.map((y) =>
-          y.id === student.id ? { ...y, photoFileId: row.id } : y,
-        ),
+        students: x.students.map((y) => (y.id === student.id ? { ...y, photoFileId: row.id } : y)),
       }));
       toast.success(t("Photo uploaded"));
     } catch {
@@ -542,9 +537,7 @@ function StudentDetail({
   function toggleActive() {
     update((x) => ({
       ...x,
-      students: x.students.map((y) =>
-        y.id === student.id ? { ...y, isActive: !active } : y,
-      ),
+      students: x.students.map((y) => (y.id === student.id ? { ...y, isActive: !active } : y)),
     }));
     toast.success(active ? t("Student deactivated") : t("Student reactivated"));
   }
@@ -622,6 +615,8 @@ function StudentDetail({
 function StudentForm({ student, onDone }: { student: Student | null; onDone: () => void }) {
   const t = useT();
   const s = useAppState();
+  const session = useSession();
+  const isMadrasa = normalizeOrgType(session?.orgType) === "madrasa";
   const [f, setF] = useState({
     fullName: student?.fullName ?? "",
     gender: (student?.gender ?? "Male") as Gender,
@@ -634,6 +629,7 @@ function StudentForm({ student, onDone }: { student: Student | null; onDone: () 
     guardianName: student?.guardianName ?? "",
     phone: student?.phone ?? "",
     address: student?.address ?? "",
+    currentSurah: student?.currentSurah ?? "",
   });
   const [error, setError] = useState("");
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((p) => ({ ...p, [k]: v }));
@@ -656,7 +652,9 @@ function StudentForm({ student, onDone }: { student: Student | null; onDone: () 
       employeeSponsored: f.employeeSponsored,
       guardianName: f.guardianName.trim(),
       phone: f.phone.trim(),
-      address: f.address.trim(),
+      // Madrasa form has no address (Phase 33); keep any old value.
+      address: isMadrasa ? (student?.address ?? "") : f.address.trim(),
+      currentSurah: f.currentSurah.trim(),
     };
     if (student) {
       update((x) => ({
@@ -737,36 +735,40 @@ function StudentForm({ student, onDone }: { student: Student | null; onDone: () 
           ))}
         </NativeSelect>
       </Field>
-      <Field label="Bus">
-        <NativeSelect value={f.busId} onChange={(e) => set("busId", e.target.value)}>
-          <option value="">No bus</option>
-          {s.buses.map((b) => (
-            <option key={b.id} value={b.id}>
-              {b.name} — {b.route}
-            </option>
-          ))}
-        </NativeSelect>
-      </Field>
-      <div className="flex flex-wrap gap-4 sm:col-span-2">
-        <label className="flex items-center gap-2 text-sm font-medium">
-          <input
-            type="checkbox"
-            className="size-4"
-            checked={f.boarding}
-            onChange={(e) => set("boarding", e.target.checked)}
-          />
-          {t("Boarding")}
-        </label>
-        <label className="flex items-center gap-2 text-sm font-medium">
-          <input
-            type="checkbox"
-            className="size-4"
-            checked={f.employeeSponsored}
-            onChange={(e) => set("employeeSponsored", e.target.checked)}
-          />
-          {t("Employee sponsored")}
-        </label>
-      </div>
+      {!isMadrasa && (
+        <Field label="Bus">
+          <NativeSelect value={f.busId} onChange={(e) => set("busId", e.target.value)}>
+            <option value="">No bus</option>
+            {s.buses.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name} — {b.route}
+              </option>
+            ))}
+          </NativeSelect>
+        </Field>
+      )}
+      {!isMadrasa && (
+        <div className="flex flex-wrap gap-4 sm:col-span-2">
+          <label className="flex items-center gap-2 text-sm font-medium">
+            <input
+              type="checkbox"
+              className="size-4"
+              checked={f.boarding}
+              onChange={(e) => set("boarding", e.target.checked)}
+            />
+            {t("Boarding")}
+          </label>
+          <label className="flex items-center gap-2 text-sm font-medium">
+            <input
+              type="checkbox"
+              className="size-4"
+              checked={f.employeeSponsored}
+              onChange={(e) => set("employeeSponsored", e.target.checked)}
+            />
+            {t("Employee sponsored")}
+          </label>
+        </div>
+      )}
       <Field label="Guardian name" required>
         <Input
           className="h-10"
@@ -783,13 +785,24 @@ function StudentForm({ student, onDone }: { student: Student | null; onDone: () 
           onChange={(e) => set("phone", e.target.value)}
         />
       </Field>
-      <Field label="Address" className="sm:col-span-2">
-        <Input
-          className="h-10"
-          value={f.address}
-          onChange={(e) => set("address", e.target.value)}
-        />
-      </Field>
+      {isMadrasa ? (
+        <Field label={t("Current surah")} className="sm:col-span-2">
+          <Input
+            className="h-10"
+            value={f.currentSurah}
+            onChange={(e) => set("currentSurah", e.target.value)}
+            placeholder={t("e.g. Al-Mulk")}
+          />
+        </Field>
+      ) : (
+        <Field label="Address" className="sm:col-span-2">
+          <Input
+            className="h-10"
+            value={f.address}
+            onChange={(e) => set("address", e.target.value)}
+          />
+        </Field>
+      )}
       {error && <p className="text-sm font-semibold text-destructive sm:col-span-2">{error}</p>}
       {student &&
         s.attendanceCases.filter((c) => c.studentId === student.id && c.status === "open").length >

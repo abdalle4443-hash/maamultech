@@ -30,6 +30,7 @@ import { useT } from "@/lib/i18n";
 import { compareStudentsByAdmissionNo, isTeacherEmployee } from "@/lib/school";
 import { update, useAppState, useSession } from "@/lib/store";
 import { cn } from "@/lib/utils";
+import { normalizeOrgType } from "@/lib/madrasa";
 import type {
   AppState,
   Assignment,
@@ -142,14 +143,76 @@ function TeachersTab() {
   const s = useAppState();
   const session = useSession();
   const isAdmin = session?.role === "school_admin";
+  const isMadrasa = normalizeOrgType(session?.orgType) === "madrasa";
   const [viewing, setViewing] = useState<Employee | null>(null);
+  const [nf, setNf] = useState({ fullName: "", phone: "", salary: "", classId: "" });
   const teachers = useMemo(() => s.employees.filter(isTeacherEmployee), [s.employees]);
   const subjectName = (id: string) => s.subjects.find((x) => x.id === id)?.name ?? "—";
   const className = (id: string) => s.classes.find((c) => c.id === id)?.name ?? "—";
 
+  function addMadrasaTeacher(e: FormEvent) {
+    e.preventDefault();
+    if (!nf.fullName.trim()) return;
+    update((x) => ({
+      ...x,
+      employees: [
+        ...x.employees,
+        {
+          id: uid(),
+          fullName: nf.fullName.trim(),
+          role: "Teacher",
+          phone: nf.phone.trim(),
+          salary: Math.max(0, Number(nf.salary) || 0),
+          startDate: todayISO(),
+          subjects: [],
+          classIds: nf.classId ? [nf.classId] : [],
+        },
+      ],
+    }));
+    setNf({ fullName: "", phone: "", salary: "", classId: "" });
+    toast.success(t("Teacher registered"));
+  }
+
   return (
     <Card>
       <CardTitle>{t("Teachers")}</CardTitle>
+      {isMadrasa && isAdmin && (
+        <form onSubmit={addMadrasaTeacher} className="mb-4 grid gap-3 sm:grid-cols-5">
+          <Field label={t("Full name")} required>
+            <Input
+              value={nf.fullName}
+              onChange={(e) => setNf({ ...nf, fullName: e.target.value })}
+            />
+          </Field>
+          <Field label={t("Phone")}>
+            <Input value={nf.phone} onChange={(e) => setNf({ ...nf, phone: e.target.value })} />
+          </Field>
+          <Field label={t("Monthly salary")}>
+            <Input
+              type="number"
+              min="0"
+              value={nf.salary}
+              onChange={(e) => setNf({ ...nf, salary: e.target.value })}
+            />
+          </Field>
+          <Field label={t("Class / level")}>
+            <NativeSelect
+              value={nf.classId}
+              onChange={(e) => setNf({ ...nf, classId: e.target.value })}
+            >
+              <option value="">—</option>
+              {s.classes.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </NativeSelect>
+          </Field>
+          <div className="flex items-end">
+            <Button type="submit">{t("Add teacher")}</Button>
+          </div>
+        </form>
+      )}
       {teachers.length === 0 ? (
         <EmptyState>{t("No teachers registered yet.")}</EmptyState>
       ) : (
@@ -161,7 +224,7 @@ function TeachersTab() {
               <th>{t("Subjects")}</th>
               <th>{t("Classes")}</th>
               <th>{t("Phone")}</th>
-              <th>{t("Email")}</th>
+              {!isMadrasa && <th>{t("Email")}</th>}
               <th />
             </tr>
           </thead>
@@ -178,7 +241,7 @@ function TeachersTab() {
                 <td>{(teacher.subjects ?? []).map(subjectName).join(", ") || "—"}</td>
                 <td>{(teacher.classIds ?? []).map(className).join(", ") || "—"}</td>
                 <td>{teacher.phone || "—"}</td>
-                <td>{teacher.email || "—"}</td>
+                {!isMadrasa && <td>{teacher.email || "—"}</td>}
                 <td className="text-right">
                   <Button variant="outline" size="sm" onClick={() => setViewing(teacher)}>
                     <Eye className="size-4" /> {t("View")}

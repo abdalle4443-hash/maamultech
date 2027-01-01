@@ -988,6 +988,7 @@ function SmsSettings() {
                       label: t("Invoice reminder messages"),
                     },
                     { kind: "homework", label: t("Homework messages") },
+                    { kind: "quran_lesson", label: t("Qur'aan lesson messages (SMS only)") },
                   ] as { kind: SmsTriggerKind; label: string }[]
                 ).map(({ kind, label }) => (
                   <label key={kind} className="flex items-center gap-2 text-sm">
@@ -1032,6 +1033,7 @@ function SmsSettings() {
                     },
                     { kind: "exam_result", label: t("Exam result messages") },
                     { kind: "homework", label: t("Homework messages") },
+                    { kind: "quran_lesson", label: t("Qur'aan lesson messages (SMS only)") },
                   ] as { kind: SmsTriggerKind; label: string }[]
                 ).map(({ kind, label }) => (
                   <label key={kind} className="flex items-center gap-2 text-sm">

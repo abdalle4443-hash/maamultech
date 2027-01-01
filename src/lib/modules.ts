@@ -23,6 +23,8 @@ import {
   Megaphone,
   ScrollText,
   Wallet,
+  BookMarked,
+  Repeat2,
 } from "lucide-react";
 
 /** Build status shown honestly on every dashboard tile. */
@@ -77,6 +79,26 @@ export const MODULES = [
     to: "/attendance",
     icon: ClipboardCheck,
     tone: "bg-tile-5/12 text-tile-5",
+    status: "ready",
+  },
+  {
+    key: "quraanka",
+    title: "Qur'aan Lesson",
+    arabic: "درس القرآن",
+    somali: "Qur'aanka",
+    to: "/quraanka",
+    icon: BookMarked,
+    tone: "bg-tile-2/12 text-tile-2",
+    status: "ready",
+  },
+  {
+    key: "subcis",
+    title: "Subcis",
+    arabic: "السبع",
+    somali: "Subcis",
+    to: "/subcis",
+    icon: Repeat2,
+    tone: "bg-tile-4/12 text-tile-4",
     status: "ready",
   },
   {
