@@ -513,7 +513,7 @@ export function hasUnsavedChanges(): boolean {
 function sessionFrom(auth: AuthSession): Session {
   const meta = auth.user.user_metadata ?? {};
   return {
-    username: String(meta["full_name"] || auth.user.email.split("@")[0]),
+    username: String(meta["username"] || meta["full_name"] || auth.user.email.split("@")[0]),
     userId: auth.user.id,
     email: auth.user.email,
     schoolId: String(meta["school_id"] ?? ""),
@@ -537,12 +537,12 @@ export function useSession(): Session | null {
 
 /** Create a real PostgreSQL-backed account. */
 export async function signUp(
-  email: string,
+  username: string,
   password: string,
   fullName: string,
   schoolName: string,
 ) {
-  return createAccount(email, password, fullName, schoolName);
+  return createAccount(username, password, fullName, schoolName);
 }
 
 /**

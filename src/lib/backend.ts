@@ -123,13 +123,14 @@ function saveAuthSession(session: AuthSession | null) {
   if (session) window.localStorage.setItem(SESSION_KEY, JSON.stringify(session));
   else window.localStorage.removeItem(SESSION_KEY);
 }
+/** Phase 28: signup asks for a self-chosen username — no email. */
 export async function createAccount(
-  email: string,
+  username: string,
   password: string,
   fullName: string,
   schoolName: string,
 ) {
-  return postgresSignUp({ data: { email, password, fullName, schoolName } });
+  return postgresSignUp({ data: { username, password, fullName, schoolName } });
 }
 /** Phase 18: is public self-service signup open? Closed unless SIGNUP_ENABLED=true. */
 export async function getSignupStatus(): Promise<{ enabled: boolean }> {
@@ -189,24 +190,33 @@ export async function resetPassword(token: string, newPassword: string) {
 export async function listInvitations(): Promise<InvitationRow[]> {
   return postgresListInvitations();
 }
+/** Phase 28: link-only invitation — no email is entered, only the link is copied. */
 export async function createInvitation(
-  email: string,
   role: "teacher" | "cashier" | "parent" | "student" | "school_admin",
   studentIds: string[] = [],
   classIds: string[] = [],
 ) {
   return postgresCreateInvitation({
     data: {
-      email,
       role,
       ...(role === "parent" || role === "student" ? { studentIds } : {}),
       ...(role === "teacher" ? { classIds } : {}),
     },
   });
 }
-export async function acceptInvitation(token: string, fullName?: string, password?: string) {
+export async function acceptInvitation(
+  token: string,
+  fullName?: string,
+  password?: string,
+  username?: string,
+) {
   return postgresAcceptInvitation({
-    data: { token, ...(fullName ? { fullName } : {}), ...(password ? { password } : {}) },
+    data: {
+      token,
+      ...(fullName ? { fullName } : {}),
+      ...(password ? { password } : {}),
+      ...(username ? { username } : {}),
+    },
   });
 }
 
@@ -222,14 +232,15 @@ export async function resendInvitation(id: string) {
   return postgresResendInvitation({ data: { id } });
 }
 
-export async function createSchoolAdminInvitation(schoolId: string, email: string) {
-  return postgresCreateSchoolAdminInvitation({ data: { schoolId, email } });
+export async function createSchoolAdminInvitation(schoolId: string) {
+  return postgresCreateSchoolAdminInvitation({ data: { schoolId } });
 }
 
-/** Phase 18: create a single-use invitation link (no email is sent). */
-export async function createInvite(email: string, role: InviteRole, schoolName?: string) {
+/** Phase 18/28: create a single-use invitation link. No email is entered
+ *  or sent — the admin only copies the link. */
+export async function createInvite(role: InviteRole, schoolName?: string) {
   return postgresCreateInvite({
-    data: { email, role, ...(schoolName ? { schoolName } : {}) },
+    data: { role, ...(schoolName ? { schoolName } : {}) },
   });
 }
 
@@ -241,9 +252,19 @@ export async function getInvitePreview(token: string): Promise<InvitePreview> {
   return postgresInvitePreview({ data: { token } });
 }
 
-export async function acceptInvite(token: string, fullName?: string, password?: string) {
+export async function acceptInvite(
+  token: string,
+  fullName?: string,
+  password?: string,
+  username?: string,
+) {
   return postgresAcceptInvite({
-    data: { token, ...(fullName ? { fullName } : {}), ...(password ? { password } : {}) },
+    data: {
+      token,
+      ...(fullName ? { fullName } : {}),
+      ...(password ? { password } : {}),
+      ...(username ? { username } : {}),
+    },
   });
 }
 

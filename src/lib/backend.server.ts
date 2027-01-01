@@ -330,6 +330,56 @@ function usernameFromEmail(email: string): string {
   return (email.split("@")[0] ?? "").toLowerCase().replace(/[^a-z0-9._-]/g, "") || "user";
 }
 
+/* ---------------- Phase 28: username-only accounts, 4-char passwords ------- */
+/** Minimum password length everywhere a password is SET (never at login). */
+export const PASSWORD_MIN_LENGTH = 4;
+export const PASSWORD_MIN_MESSAGE = "Password must contain at least 4 characters.";
+export const NEW_PASSWORD_MIN_MESSAGE = "New password must contain at least 4 characters.";
+export const USERNAME_TAKEN_MESSAGE = "This username is already taken. Choose another username.";
+export const USERNAME_RULES_MESSAGE =
+  "Username must be 3–30 characters: lowercase letters, numbers, dot, underscore or hyphen, starting and ending with a letter or number.";
+
+/** Internal storage address for username-only accounts. app_users.email is
+ *  NOT NULL UNIQUE and many code paths assume a string, so new accounts
+ *  store `<username>@users.maamultech.local`. It is never displayed as a
+ *  real email and never used for sending mail. */
+export const SYNTHETIC_EMAIL_DOMAIN = "users.maamultech.local";
+export function syntheticEmailForUsername(username: string): string {
+  return `${username}@${SYNTHETIC_EMAIL_DOMAIN}`;
+}
+export function isSyntheticEmail(email: string | null | undefined): boolean {
+  return (email ?? "").trim().toLowerCase().endsWith(`@${SYNTHETIC_EMAIL_DOMAIN}`);
+}
+/** Email safe to show in the UI: synthetic addresses become "". */
+export function displayEmail(email: string | null | undefined): string {
+  return isSyntheticEmail(email) ? "" : (email ?? "");
+}
+/** Unique placeholder stored in invitation email columns (NOT NULL) for
+ *  Phase 28 link-only invitations. Unique per invite, so several pending
+ *  invitations for the same role/school never collide. */
+function invitePlaceholderEmail(): string {
+  return `invite-${randomBytes(12).toString("hex")}@${SYNTHETIC_EMAIL_DOMAIN}`;
+}
+
+export function normalizeUsername(value: string | null | undefined): string {
+  return (value ?? "").trim().toLowerCase();
+}
+/** DB-free username validation. Returns an error message, or null if valid. */
+export function validateUsername(value: string | null | undefined): string | null {
+  const username = normalizeUsername(value);
+  if (!/^[a-z0-9][a-z0-9._-]{1,28}[a-z0-9]$/.test(username)) return USERNAME_RULES_MESSAGE;
+  return null;
+}
+/** The person chose their username themselves — never append suffixes.
+ *  Throws a clear "already taken" error instead. */
+async function assertUsernameAvailable(
+  query: (sql: string, params: unknown[]) => Promise<{ rowCount: number | null }>,
+  username: string,
+): Promise<void> {
+  const r = await query("select 1 from app_users where lower(username) = $1", [username]);
+  if (r.rowCount) throw new Error(USERNAME_TAKEN_MESSAGE);
+}
+
 /** First free username: base, base-2, base-3… (usernames are unique). */
 async function findFreeUsername(base: string): Promise<string> {
   let candidate = base;
@@ -798,7 +848,13 @@ export const SIGNUP_CLOSED_MESSAGE =
 
 export const postgresSignUp = createServerFn({ method: "POST" })
   .inputValidator(
-    (data: { email: string; password: string; fullName: string; schoolName: string }) => data,
+    (data: {
+      username?: string;
+      email?: string;
+      password: string;
+      fullName: string;
+      schoolName: string;
+    }) => data,
   )
   .handler(async ({ data }) => {
     // Phase 18: reject before any rate-limit or database work — no account
@@ -808,22 +864,36 @@ export const postgresSignUp = createServerFn({ method: "POST" })
     if ((await attemptsIn("signup", ip, 60)) >= 5) throw tooManyError(60);
     await recordAttempt("signup", ip);
 
-    const email = data.email.trim().toLowerCase();
     const fullName = data.fullName.trim();
     const schoolName = data.schoolName.trim();
-    if (!email || !email.includes("@") || email.length > 200)
-      throw new Error("Enter a valid email address.");
-    if (data.password.length < 8) throw new Error("Password must contain at least 8 characters.");
+    // Phase 28: no email is asked. The person chooses their own username.
+    // A legacy cached client may still send an email; only then is the old
+    // derived-username behaviour kept so that client does not break.
+    const legacyEmail = (data.email ?? "").trim().toLowerCase();
+    const chosenUsername = normalizeUsername(data.username);
+    let username: string;
+    let email: string;
+    if (chosenUsername) {
+      const usernameError = validateUsername(chosenUsername);
+      if (usernameError) throw new Error(usernameError);
+      username = chosenUsername;
+      email = syntheticEmailForUsername(username);
+    } else if (legacyEmail && legacyEmail.includes("@") && legacyEmail.length <= 200) {
+      email = legacyEmail;
+      username = await findFreeUsername(usernameFromEmail(email));
+    } else {
+      throw new Error(USERNAME_RULES_MESSAGE);
+    }
+    if (data.password.length < PASSWORD_MIN_LENGTH) throw new Error(PASSWORD_MIN_MESSAGE);
     if (!fullName || !schoolName || fullName.length > 120 || schoolName.length > 160) {
       throw new Error("Enter your name and school name.");
     }
     const password_hash = await passwordHash(data.password);
-    // Phase 7 (item 14a): the account's username comes from the email
-    // local-part. The user signs in with this username, never with email.
-    const username = await findFreeUsername(usernameFromEmail(email));
     const client = await db().connect();
     try {
       await client.query("begin");
+      if (chosenUsername)
+        await assertUsernameAvailable((sql, params) => client.query(sql, params), username);
       const inserted = await client.query(
         // Email verification was removed (2026-11-22): Resend test mode never
         // delivers the verification email, so it blocked every new school.
@@ -847,7 +917,7 @@ export const postgresSignUp = createServerFn({ method: "POST" })
       // still reject/lock a school later from /admin.
       const school = await client.query(
         "insert into schools (name, slug, email, status) values ($1, $2, $3, 'active') returning id",
-        [schoolName, slug, email],
+        [schoolName, slug, displayEmail(email)],
       );
       const schoolId = (school.rows[0] as { id: string }).id;
       await client.query(
@@ -870,7 +940,9 @@ export const postgresSignUp = createServerFn({ method: "POST" })
     } catch (error) {
       await client.query("rollback").catch(() => undefined);
       if ((error as { code?: string }).code === "23505")
-        throw new Error("An account with this email already exists.");
+        throw new Error(
+          chosenUsername ? USERNAME_TAKEN_MESSAGE : "An account with this email already exists.",
+        );
       throw error;
     } finally {
       client.release();
@@ -880,7 +952,7 @@ export const postgresSignUp = createServerFn({ method: "POST" })
     // can sign in immediately after signup.
     return {
       needsApproval: false,
-      email,
+      email: displayEmail(email),
       username,
     };
   });
@@ -994,6 +1066,7 @@ export const postgresSignIn = createServerFn({ method: "POST" })
         id: user.id,
         email: user.email,
         user_metadata: {
+          username: user.username,
           full_name: user.full_name,
           school_id: usable ? member.school_id : "",
           school_name: usable ? member.school_name : "",
@@ -1024,8 +1097,7 @@ export const postgresChangePassword = createServerFn({ method: "POST" })
   .inputValidator((data: { currentPassword: string; newPassword: string }) => data)
   .handler(async ({ data }) => {
     const user = await sessionUser();
-    if (data.newPassword.length < 8)
-      throw new Error("New password must contain at least 8 characters.");
+    if (data.newPassword.length < PASSWORD_MIN_LENGTH) throw new Error(NEW_PASSWORD_MIN_MESSAGE);
     const row = await db().query("select password_hash from app_users where id = $1", [user.id]);
     const stored = (row.rows[0] as { password_hash: string } | undefined)?.password_hash ?? "";
     if (!(await passwordMatches(data.currentPassword, stored)))
@@ -1085,6 +1157,7 @@ export const postgresResendVerification = createServerFn({ method: "POST" })
     );
     if (
       found.rowCount &&
+      !isSyntheticEmail(email) &&
       !(found.rows[0] as { email_verified_at: Date | null }).email_verified_at
     ) {
       const row = found.rows[0] as { id: string; full_name: string };
@@ -1111,8 +1184,11 @@ export const postgresRequestPasswordReset = createServerFn({ method: "POST" })
     if ((await attemptsIn("password_reset", `email:${email}`, 15)) >= 5) throw tooManyError(15);
     await recordAttempt("password_reset", `email:${email}`);
     const found = await db().query("select id from app_users where email = $1", [email]);
-    // Always return the same message to avoid exposing registered email addresses.
-    if (found.rowCount) {
+    // Always return the same message to avoid exposing registered email
+    // addresses. Phase 28 username-only accounts have no real email, so no
+    // reset mail is ever sent to a synthetic address — the school admin
+    // resets their password from Users instead.
+    if (found.rowCount && !isSyntheticEmail(email)) {
       const userId = (found.rows[0] as { id: string }).id;
       const token = await issueAuthToken(userId, "reset_password");
       const url = appUrl(`/reset-password?token=${encodeURIComponent(token)}`);
@@ -1124,7 +1200,8 @@ export const postgresRequestPasswordReset = createServerFn({ method: "POST" })
     }
     return {
       success: true,
-      message: "If the email is registered, a password reset link has been sent.",
+      message:
+        "If the email is registered, a password reset link has been sent. If your account has no email, ask your school administrator to reset your password.",
     };
   });
 
@@ -1132,8 +1209,7 @@ export const postgresResetPassword = createServerFn({ method: "POST" })
   .inputValidator((data: { token: string; newPassword: string }) => data)
   .handler(async ({ data }) => {
     if (!data.token || data.token.length > 200) throw new Error("Invalid reset link.");
-    if (data.newPassword.length < 8)
-      throw new Error("Password must contain at least 8 characters.");
+    if (data.newPassword.length < PASSWORD_MIN_LENGTH) throw new Error(PASSWORD_MIN_MESSAGE);
     const client = await db().connect();
     try {
       await client.query("begin");
@@ -1189,6 +1265,7 @@ export const postgresListInvitations = createServerFn({ method: "GET" }).handler
       })[]
     ).map((x) => ({
       ...x,
+      email: displayEmail(x.email),
       expires_at: x.expires_at.toISOString(),
       created_at: x.created_at.toISOString(),
       accepted_at: x.accepted_at?.toISOString() ?? null,
@@ -1199,7 +1276,6 @@ export const postgresListInvitations = createServerFn({ method: "GET" }).handler
 export const postgresCreateInvitation = createServerFn({ method: "POST" })
   .inputValidator(
     (data: {
-      email: string;
       role: "teacher" | "cashier" | "parent" | "student" | "school_admin";
       studentIds?: string[];
       classIds?: string[];
@@ -1209,9 +1285,9 @@ export const postgresCreateInvitation = createServerFn({ method: "POST" })
     const user = await currentUser();
     if (user.role !== "school_admin")
       throw new Error(`${ERR_FORBIDDEN_PREFIX} to invite staff, parents or students.`);
-    const email = data.email.trim().toLowerCase();
-    if (!email || !email.includes("@") || email.length > 200)
-      throw new Error("Enter a valid email address.");
+    // Phase 28: no email is entered for an invitation. The admin only
+    // copies the link; the placeholder below satisfies the NOT NULL column.
+    const email = invitePlaceholderEmail();
     if (!["teacher", "cashier", "parent", "student", "school_admin"].includes(data.role))
       throw new Error("Invalid invitation role.");
     const studentIds = [
@@ -1283,17 +1359,6 @@ export const postgresCreateInvitation = createServerFn({ method: "POST" })
             throw new Error("One or more selected classes do not belong to this school.");
         }
       }
-      if (data.role === "school_admin") {
-        const dup = await client.query(
-          `select 1 from school_invitations where school_id=$1 and email=$2 and role='school_admin'
-            and accepted_at is null and revoked_at is null and expires_at>now()`,
-          [user.school_id, email],
-        );
-        if (dup.rowCount)
-          throw new Error(
-            "This email already has a pending school admin invitation for this school.",
-          );
-      }
       const r = await client.query(
         `insert into school_invitations(school_id,email,role,token_hash,invited_by,expires_at,student_ids,class_ids)
          values($1,$2,$3,$4,$5,now()+interval '7 days',$6::jsonb,$7::jsonb) returning id`,
@@ -1309,23 +1374,14 @@ export const postgresCreateInvitation = createServerFn({ method: "POST" })
       );
       return (r.rows[0] as { id: string }).id;
     });
-    const link = appUrl(`/accept-invitation?token=${encodeURIComponent(inviteToken)}`);
-    const inviteLine =
-      data.role === "school_admin"
-        ? `You have been invited as <strong>School Admin</strong> of ${user.school_name ?? "a school"}. As school admin you manage only this school's data.`
-        : `You have been invited as <strong>${data.role}</strong>.`;
-    const delivery = await sendEmail(
-      email,
-      data.role === "school_admin"
-        ? `Invitation to manage ${user.school_name ?? "a school"} on MaamulTech`
-        : `Invitation to join ${user.school_name ?? "a school"} on MaamulTech`,
-      `<h2>You are invited to MaamulTech School Hub</h2><p>${inviteLine}</p>${emailButton(link, "Accept invitation")}<p>This invitation expires in 7 days. Use the invited email address to accept.</p>`,
-    );
+    const link = appUrl(`/accept-invitation?token=${inviteToken}`);
+    // Phase 28: link-only invitation — no email is sent. The admin copies
+    // the link and shares it (e.g. WhatsApp).
     return {
       success: true,
       id: inviteId,
-      emailSent: delivery.sent,
-      emailMessage: delivery.reason,
+      emailSent: false,
+      emailMessage: null as string | null,
       invitationUrl: link,
     };
   });
@@ -1359,7 +1415,7 @@ export const postgresInvitationPreview = createServerFn({ method: "GET" })
       school_name: string;
     };
     return {
-      email: preview.email,
+      email: displayEmail(preview.email),
       role: preview.role,
       schoolName: preview.school_name,
       expiresAt: preview.expires_at.toISOString(),
@@ -1367,7 +1423,9 @@ export const postgresInvitationPreview = createServerFn({ method: "GET" })
   });
 
 export const postgresAcceptInvitation = createServerFn({ method: "POST" })
-  .inputValidator((data: { token: string; fullName?: string; password?: string }) => data)
+  .inputValidator(
+    (data: { token: string; username?: string; fullName?: string; password?: string }) => data,
+  )
   .handler(async ({ data }) => {
     if (!data.token || data.token.length > 200) throw new Error("Invalid invitation link.");
     const invite = await db().query(
@@ -1391,10 +1449,16 @@ export const postgresAcceptInvitation = createServerFn({ method: "POST" })
     let createNewAccount = false;
     let newFullName = "";
     let newPassword = "";
+    let newUsername = "";
     let alreadySignedIn = false;
+    // Phase 28 link-only invitations carry a synthetic placeholder email:
+    // anyone signed in may accept with their existing account, and a new
+    // person chooses their own username + password. Legacy invitations
+    // with a real email keep the old email-matched behaviour.
+    const linkOnly = isSyntheticEmail(row.email);
     try {
       const user = await sessionUser();
-      if (user.email.toLowerCase() !== row.email.toLowerCase())
+      if (!linkOnly && user.email.toLowerCase() !== row.email.toLowerCase())
         throw new Error(`Sign in using ${row.email} to accept this invitation.`);
       userId = user.id;
       alreadySignedIn = true;
@@ -1405,23 +1469,35 @@ export const postgresAcceptInvitation = createServerFn({ method: "POST" })
         ![ERR_NO_SESSION, ERR_SESSION_EXPIRED].includes(error.message)
       )
         throw error;
-      const existing = await db().query("select id,password_hash from app_users where email=$1", [
-        row.email.toLowerCase(),
-      ]);
       newPassword = data.password ?? "";
-      if (existing.rowCount) {
-        const account = existing.rows[0] as { id: string; password_hash: string };
-        if (!(await passwordMatches(newPassword, account.password_hash)))
-          throw new Error(
-            `An account already exists for ${row.email}. Enter its current password, or sign in first and reopen this invitation.`,
-          );
-        userId = account.id;
-      } else {
+      if (linkOnly) {
         newFullName = (data.fullName ?? "").trim();
         if (!newFullName || newFullName.length > 120)
           throw new Error("Enter your full name to create your MaamulTech account.");
-        if (newPassword.length < 8) throw new Error("Password must contain at least 8 characters.");
+        newUsername = normalizeUsername(data.username);
+        const usernameError = validateUsername(newUsername);
+        if (usernameError) throw new Error(usernameError);
+        if (newPassword.length < PASSWORD_MIN_LENGTH) throw new Error(PASSWORD_MIN_MESSAGE);
+        await assertUsernameAvailable((sql, params) => db().query(sql, params), newUsername);
         createNewAccount = true;
+      } else {
+        const existing = await db().query("select id,password_hash from app_users where email=$1", [
+          row.email.toLowerCase(),
+        ]);
+        if (existing.rowCount) {
+          const account = existing.rows[0] as { id: string; password_hash: string };
+          if (!(await passwordMatches(newPassword, account.password_hash)))
+            throw new Error(
+              `An account already exists for ${row.email}. Enter its current password, or sign in first and reopen this invitation.`,
+            );
+          userId = account.id;
+        } else {
+          newFullName = (data.fullName ?? "").trim();
+          if (!newFullName || newFullName.length > 120)
+            throw new Error("Enter your full name to create your MaamulTech account.");
+          if (newPassword.length < PASSWORD_MIN_LENGTH) throw new Error(PASSWORD_MIN_MESSAGE);
+          createNewAccount = true;
+        }
       }
     }
     await withSchool(row.school_id, async (client) => {
@@ -1432,11 +1508,15 @@ export const postgresAcceptInvitation = createServerFn({ method: "POST" })
       if (!locked.rowCount)
         throw new Error("This invitation has already been accepted or has expired.");
       if (createNewAccount) {
+        if (linkOnly)
+          await assertUsernameAvailable((sql, params) => client.query(sql, params), newUsername);
         const created = await client.query(
           "insert into app_users(email,username,full_name,password_hash,email_verified_at) values($1,$2,$3,$4,now()) returning id",
           [
-            row.email.toLowerCase(),
-            await findFreeUsername(usernameFromEmail(row.email.toLowerCase())),
+            linkOnly ? syntheticEmailForUsername(newUsername) : row.email.toLowerCase(),
+            linkOnly
+              ? newUsername
+              : await findFreeUsername(usernameFromEmail(row.email.toLowerCase())),
             newFullName,
             await passwordHash(newPassword),
           ],
@@ -1555,8 +1635,9 @@ export const postgresRevokeInvitation = createServerFn({ method: "POST" })
   });
 
 /**
- * Re-send a pending invitation email. The link gets a fresh token and a fresh
- * 7-day expiry, so an old forwarded link stops working.
+ * Renew a pending invitation link. The link gets a fresh token and a fresh
+ * 7-day expiry, so an old forwarded link stops working. Phase 28: no email
+ * is sent for link-only invitations; the admin copies the new link.
  */
 export const postgresResendInvitation = createServerFn({ method: "POST" })
   .inputValidator((data: { id: string }) => data)
@@ -1577,12 +1658,16 @@ export const postgresResendInvitation = createServerFn({ method: "POST" })
       "update school_invitations set token_hash=$1, expires_at=now()+interval '7 days' where id=$2",
       [hashToken(inviteToken), row.id],
     );
-    const link = appUrl(`/accept-invitation?token=${encodeURIComponent(inviteToken)}`);
-    const delivery = await sendEmail(
-      row.email,
-      `Invitation to join ${user.school_name ?? "a school"} on MaamulTech`,
-      `<h2>You are invited to MaamulTech School Hub</h2><p>You have been invited as <strong>${row.role}</strong>.</p>${emailButton(link, "Accept invitation")}<p>This invitation expires in 7 days. Use the invited email address to accept.</p>`,
-    );
+    const link = appUrl(`/accept-invitation?token=${inviteToken}`);
+    // Phase 28: link-only invitations are never emailed — the admin copies
+    // the renewed link. Legacy invitations with a real email still get mail.
+    const delivery = isSyntheticEmail(row.email)
+      ? { sent: false, reason: null as string | null }
+      : await sendEmail(
+          row.email,
+          `Invitation to join ${user.school_name ?? "a school"} on MaamulTech`,
+          `<h2>You are invited to MaamulTech School Hub</h2><p>You have been invited as <strong>${row.role}</strong>.</p>${emailButton(link, "Accept invitation")}<p>This invitation expires in 7 days.</p>`,
+        );
     return {
       success: true,
       emailSent: delivery.sent,
@@ -1597,12 +1682,11 @@ export const postgresResendInvitation = createServerFn({ method: "POST" })
  * and manages only that school's data.
  */
 export const postgresCreateSchoolAdminInvitation = createServerFn({ method: "POST" })
-  .inputValidator((data: { schoolId: string; email: string }) => data)
+  .inputValidator((data: { schoolId: string }) => data)
   .handler(async ({ data }) => {
     const admin = await requireSuperAdmin();
-    const email = data.email.trim().toLowerCase();
-    if (!email || !email.includes("@") || email.length > 200)
-      throw new Error("Enter a valid email address.");
+    // Phase 28: link-only — no email is entered or sent.
+    const email = invitePlaceholderEmail();
     const school = await db().query("select id,name,status from schools where id=$1", [
       data.schoolId,
     ]);
@@ -1610,13 +1694,6 @@ export const postgresCreateSchoolAdminInvitation = createServerFn({ method: "POS
     const schoolRow = school.rows[0] as { id: string; name: string; status: string };
     if (schoolRow.status !== "active")
       throw new Error("Only an active school can receive a school admin invitation.");
-    const existing = await db().query(
-      `select 1 from school_invitations where school_id=$1 and email=$2 and role='school_admin'
-        and accepted_at is null and revoked_at is null and expires_at>now()`,
-      [data.schoolId, email],
-    );
-    if (existing.rowCount)
-      throw new Error("This email already has a pending school admin invitation for this school.");
     const inviteToken = randomBytes(32).toString("hex");
     const inviteId = await withSchool(data.schoolId, async (client) => {
       const r = await client.query(
@@ -1626,17 +1703,12 @@ export const postgresCreateSchoolAdminInvitation = createServerFn({ method: "POS
       );
       return (r.rows[0] as { id: string }).id;
     });
-    const link = appUrl(`/accept-invitation?token=${encodeURIComponent(inviteToken)}`);
-    const delivery = await sendEmail(
-      email,
-      `Invitation to manage ${schoolRow.name} on MaamulTech`,
-      `<h2>You are invited to MaamulTech School Hub</h2><p>You have been invited as <strong>School Admin</strong> of ${schoolRow.name}. As school admin you manage only this school's data.</p>${emailButton(link, "Accept invitation")}<p>This invitation expires in 7 days. Use the invited email address to accept.</p>`,
-    );
+    const link = appUrl(`/accept-invitation?token=${inviteToken}`);
     return {
       success: true,
       id: inviteId,
-      emailSent: delivery.sent,
-      emailMessage: delivery.reason,
+      emailSent: false,
+      emailMessage: null as string | null,
       invitationUrl: link,
     };
   });
@@ -1677,11 +1749,10 @@ export interface InvitePreview {
 
 /** Create an invitation and return the one-time link (shown, never emailed). */
 export const postgresCreateInvite = createServerFn({ method: "POST" })
-  .inputValidator((data: { email: string; role: InviteRole; schoolName?: string }) => data)
+  .inputValidator((data: { role: InviteRole; schoolName?: string }) => data)
   .handler(async ({ data }) => {
-    const email = data.email.trim().toLowerCase();
-    if (!email || !email.includes("@") || email.length > 200)
-      throw new Error("Enter a valid email address.");
+    // Phase 28: link-only — the admin enters no email, only copies the link.
+    const email = invitePlaceholderEmail();
     if (!["school_admin", "teacher", "cashier"].includes(data.role))
       throw new Error("Invalid invitation role.");
     const token = randomBytes(32).toString("hex");
@@ -1691,13 +1762,6 @@ export const postgresCreateInvite = createServerFn({ method: "POST" })
       const schoolName = (data.schoolName ?? "").trim();
       if (!schoolName || schoolName.length > 160) throw new Error("Enter the new school's name.");
       const admin = await requireSuperAdmin();
-      const dup = await db().query(
-        `select 1 from invitations where school_id is null and lower(school_name)=lower($1) and email=$2
-          and used_at is null and expires_at>now()`,
-        [schoolName, email],
-      );
-      if (dup.rowCount)
-        throw new Error("This email already has a pending invitation for this school.");
       const r = await db().query(
         `insert into invitations(token_hash,email,role,school_id,school_name,invited_by,expires_at)
          values($1,$2,'school_admin',null,$3,$4,now()+interval '7 days') returning id`,
@@ -1730,13 +1794,6 @@ export const postgresCreateInvite = createServerFn({ method: "POST" })
           (subscription.rows[0] as { staff_limit: number } | undefined)?.staff_limit ?? 50;
         const count = (members.rows[0] as { n: number }).n;
         assertStaffLimit(count, limit);
-        const dup = await client.query(
-          `select 1 from invitations where school_id=$1 and email=$2 and role=$3
-            and used_at is null and expires_at>now()`,
-          [schoolId, email, data.role],
-        );
-        if (dup.rowCount)
-          throw new Error("This email already has a pending invitation for this school.");
         const r = await client.query(
           `insert into invitations(token_hash,email,role,school_id,school_name,invited_by,expires_at)
            values($1,$2,$3,$4,null,$5,now()+interval '7 days') returning id`,
@@ -1778,7 +1835,7 @@ export const postgresListInvites = createServerFn({ method: "GET" }).handler(
       })[]
     ).map((x) => ({
       id: x.id,
-      email: x.email,
+      email: displayEmail(x.email),
       role: x.role,
       schoolId: x.school_id,
       schoolName: x.school_name,
@@ -1812,7 +1869,7 @@ export const postgresInvitePreview = createServerFn({ method: "GET" })
       existing_school_name: string | null;
     };
     return {
-      email: row.email,
+      email: displayEmail(row.email),
       role: row.role,
       schoolName: row.school_name ?? row.existing_school_name ?? null,
       isNewSchool: row.school_id === null,
@@ -1828,7 +1885,9 @@ export const postgresInvitePreview = createServerFn({ method: "GET" })
  * login page with the returned username.
  */
 export const postgresAcceptInvite = createServerFn({ method: "POST" })
-  .inputValidator((data: { token: string; fullName?: string; password?: string }) => data)
+  .inputValidator(
+    (data: { token: string; username?: string; fullName?: string; password?: string }) => data,
+  )
   .handler(async ({ data }) => {
     if (!data.token || data.token.length > 200) throw new Error("Invalid invitation link.");
     const password = data.password ?? "";
@@ -1856,14 +1915,17 @@ export const postgresAcceptInvite = createServerFn({ method: "POST" })
         if ((school.rows[0] as { status: string } | undefined)?.status !== "active")
           throw new Error("This school is not active. Ask the school administrator for help.");
       }
-      // Resolve the account: a signed-in user must be the invited email;
-      // otherwise an existing account signs in with its current password,
-      // and a new account is created from the full name + password.
+      // Resolve the account. Phase 28 link-only invitations (synthetic
+      // placeholder email): a signed-in user accepts with their existing
+      // account; a new person chooses their own username + password.
+      // Legacy invitations with a real email keep the old behaviour.
+      const linkOnly = isSyntheticEmail(email);
       let userId: string | null = null;
       let createNewAccount = false;
+      let chosenUsername = "";
       try {
         const user = await sessionUser();
-        if (user.email.toLowerCase() !== email)
+        if (!linkOnly && user.email.toLowerCase() !== email)
           throw new Error(`Sign in using ${email} to accept this invitation.`);
         userId = user.id;
       } catch (error) {
@@ -1873,33 +1935,50 @@ export const postgresAcceptInvite = createServerFn({ method: "POST" })
           ![ERR_NO_SESSION, ERR_SESSION_EXPIRED].includes(error.message)
         )
           throw error;
-        const existing = await client.query(
-          "select id,password_hash from app_users where email=$1",
-          [email],
-        );
-        if (existing.rowCount) {
-          if (password.length < 8)
-            throw new Error("Enter your current password to accept this invitation.");
-          const account = existing.rows[0] as { id: string; password_hash: string };
-          if (!(await passwordMatches(password, account.password_hash)))
-            throw new Error(
-              `An account already exists for ${email}. Enter its current password, or sign in first and reopen this invitation.`,
-            );
-          userId = account.id;
-        } else {
-          if (password.length < 8) throw new Error("Password must contain at least 8 characters.");
+        if (linkOnly) {
+          if (password.length < PASSWORD_MIN_LENGTH) throw new Error(PASSWORD_MIN_MESSAGE);
           const fullName = (data.fullName ?? "").trim();
           if (!fullName || fullName.length > 120)
             throw new Error("Enter your full name to create your MaamulTech account.");
+          chosenUsername = normalizeUsername(data.username);
+          const usernameError = validateUsername(chosenUsername);
+          if (usernameError) throw new Error(usernameError);
+          await assertUsernameAvailable((sql, params) => client.query(sql, params), chosenUsername);
           createNewAccount = true;
+        } else {
+          const existing = await client.query(
+            "select id,password_hash from app_users where email=$1",
+            [email],
+          );
+          if (existing.rowCount) {
+            if (password.length < PASSWORD_MIN_LENGTH)
+              throw new Error("Enter your current password to accept this invitation.");
+            const account = existing.rows[0] as { id: string; password_hash: string };
+            if (!(await passwordMatches(password, account.password_hash)))
+              throw new Error(
+                `An account already exists for ${email}. Enter its current password, or sign in first and reopen this invitation.`,
+              );
+            userId = account.id;
+          } else {
+            if (password.length < PASSWORD_MIN_LENGTH) throw new Error(PASSWORD_MIN_MESSAGE);
+            const fullName = (data.fullName ?? "").trim();
+            if (!fullName || fullName.length > 120)
+              throw new Error("Enter your full name to create your MaamulTech account.");
+            createNewAccount = true;
+          }
         }
       }
       let username = "";
       if (createNewAccount) {
-        username = await findFreeUsername(usernameFromEmail(email));
+        username = linkOnly ? chosenUsername : await findFreeUsername(usernameFromEmail(email));
         const created = await client.query(
           "insert into app_users(email,username,full_name,password_hash,email_verified_at) values($1,$2,$3,$4,now()) returning id",
-          [email, username, (data.fullName ?? "").trim(), await passwordHash(password)],
+          [
+            linkOnly ? syntheticEmailForUsername(username) : email,
+            username,
+            (data.fullName ?? "").trim(),
+            await passwordHash(password),
+          ],
         );
         userId = (created.rows[0] as { id: string }).id;
       }
@@ -1919,7 +1998,7 @@ export const postgresAcceptInvite = createServerFn({ method: "POST" })
         const slug = `${slugBase}-${randomBytes(3).toString("hex")}`;
         const school = await client.query(
           "insert into schools (name, slug, email, status) values ($1, $2, $3, 'active') returning id",
-          [schoolName, slug, email],
+          [schoolName, slug, displayEmail(email)],
         );
         schoolId = (school.rows[0] as { id: string }).id;
         await client.query(
@@ -1954,8 +2033,7 @@ export const postgresAcceptInvite = createServerFn({ method: "POST" })
       return { success: true, username, schoolId, role: invite.role };
     } catch (error) {
       await client.query("rollback").catch(() => undefined);
-      if ((error as { code?: string }).code === "23505")
-        throw new Error("An account with this email already exists.");
+      if ((error as { code?: string }).code === "23505") throw new Error(USERNAME_TAKEN_MESSAGE);
       throw error;
     } finally {
       client.release();
@@ -1964,7 +2042,7 @@ export const postgresAcceptInvite = createServerFn({ method: "POST" })
 
 /** Cancel a pending invitation. Only its hash is stored, so a lost link
  *  cannot be shown again — cancelling lets the administrator create a
- *  fresh one for the same email. */
+ *  fresh one. */
 export const postgresRevokeInvite = createServerFn({ method: "POST" })
   .inputValidator((data: { id: string }) => data)
   .handler(async ({ data }) => {
@@ -2749,6 +2827,7 @@ export const postgresAdminListSchools = createServerFn({ method: "GET" }).handle
         });
         return {
           ...x,
+          email: displayEmail(x.email),
           created_at: x.created_at.toISOString(),
           subscription_ends_at: x.subscription_ends_at?.toISOString() ?? null,
           student_count: studentCount,
@@ -2947,7 +3026,8 @@ export function toSchoolUserRow(row: SchoolUserDbRow): SchoolUserRow {
     id: row.id,
     username: row.username ?? "",
     fullName: row.full_name,
-    email: row.email,
+    // Phase 28: synthetic username-only addresses are never shown.
+    email: displayEmail(row.email),
     role: row.role,
     status: row.status,
     schoolId: row.school_id,
@@ -2961,8 +3041,7 @@ export function toSchoolUserRow(row: SchoolUserDbRow): SchoolUserRow {
  *  message, or null when the input is valid. */
 export function validateResetPasswordInput(userId: string, newPassword: string): string | null {
   if (!userId || !userId.trim()) return "Select a user first.";
-  if (!newPassword || newPassword.length < 8)
-    return "New password must contain at least 8 characters.";
+  if (!newPassword || newPassword.length < PASSWORD_MIN_LENGTH) return NEW_PASSWORD_MIN_MESSAGE;
   return null;
 }
 
@@ -3194,6 +3273,8 @@ export const postgresAdminListApplications = createServerFn({ method: "GET" }).h
     );
     return (r.rows as (Omit<ApplicationRow, "created_at"> & { created_at: Date })[]).map((x) => ({
       ...x,
+      school_email: displayEmail(x.school_email),
+      applicant_email: displayEmail(x.applicant_email),
       created_at: x.created_at.toISOString(),
     }));
   },
@@ -4652,9 +4733,11 @@ async function loadLearnedGuardians(
     "select phone, student_id, guardian_name from school_mobile_money_guardians where school_id=$1",
     [schoolId],
   );
-  return (r.rows as { phone: string; student_id: string; guardian_name: string }[]).map(
-    (row) => ({ phone: row.phone, studentId: row.student_id, guardianName: row.guardian_name }),
-  );
+  return (r.rows as { phone: string; student_id: string; guardian_name: string }[]).map((row) => ({
+    phone: row.phone,
+    studentId: row.student_id,
+    guardianName: row.guardian_name,
+  }));
 }
 
 async function loadLearnedRecipients(
@@ -4665,9 +4748,9 @@ async function loadLearnedRecipients(
     "select phone, category, employee_id from school_mobile_money_recipients where school_id=$1",
     [schoolId],
   );
-  return (
-    r.rows as { phone: string; category: ExpenseCategory; employee_id: string | null }[]
-  ).map((row) => ({ phone: row.phone, category: row.category, employeeId: row.employee_id }));
+  return (r.rows as { phone: string; category: ExpenseCategory; employee_id: string | null }[]).map(
+    (row) => ({ phone: row.phone, category: row.category, employeeId: row.employee_id }),
+  );
 }
 
 async function learnGuardian(
@@ -4800,80 +4883,80 @@ export async function importMobileMoneySmsForSchool(
   rawText: string,
   options: { throwOnEmpty?: boolean } = {},
 ): Promise<MobileMoneyImportResult> {
-    const text = (rawText ?? "").slice(0, 100_000);
-    const parsed = parseSmsPaste(text);
-    const result: MobileMoneyImportResult = {
-      imported: 0,
-      duplicates: 0,
-      autoMatched: 0,
-      needsConfirm: 0,
-      unmatched: 0,
-      unparsed: parsed.length ? 0 : 1,
-    };
-    if (!parsed.length) {
-      if (options.throwOnEmpty !== false)
-        throw new Error("No mobile-money SMS with an amount was found in that text.");
-      return result;
-    }
-    await ensurePhase20Tables();
+  const text = (rawText ?? "").slice(0, 100_000);
+  const parsed = parseSmsPaste(text);
+  const result: MobileMoneyImportResult = {
+    imported: 0,
+    duplicates: 0,
+    autoMatched: 0,
+    needsConfirm: 0,
+    unmatched: 0,
+    unparsed: parsed.length ? 0 : 1,
+  };
+  if (!parsed.length) {
+    if (options.throwOnEmpty !== false)
+      throw new Error("No mobile-money SMS with an amount was found in that text.");
+    return result;
+  }
+  await ensurePhase20Tables();
 
-    await withSchool(schoolId, async (client) => {
-      const ws = await client.query(
-        "select app_state, version from school_workspace_data where school_id = $1 for update",
-        [schoolId],
+  await withSchool(schoolId, async (client) => {
+    const ws = await client.query(
+      "select app_state, version from school_workspace_data where school_id = $1 for update",
+      [schoolId],
+    );
+    const row = ws.rows[0] as { app_state: AppState; version: number } | undefined;
+    if (!row) throw new Error("The school workspace is not set up yet.");
+    let state = row.app_state;
+    let stateChanged = false;
+    const learnedGuardians = await loadLearnedGuardians(client, schoolId);
+    const learnedRecipients = await loadLearnedRecipients(client, schoolId);
+    const autoApplied: { invoiceId: string; amount: number }[] = [];
+
+    for (const txn of parsed) {
+      const match = matchMobileMoneySms(
+        txn,
+        state.students ?? [],
+        state.invoices ?? [],
+        state.payments ?? [],
+        learnedGuardians,
       );
-      const row = ws.rows[0] as { app_state: AppState; version: number } | undefined;
-      if (!row) throw new Error("The school workspace is not set up yet.");
-      let state = row.app_state;
-      let stateChanged = false;
-      const learnedGuardians = await loadLearnedGuardians(client, schoolId);
-      const learnedRecipients = await loadLearnedRecipients(client, schoolId);
-      const autoApplied: { invoiceId: string; amount: number }[] = [];
+      let status: MobileMoneyStatus =
+        match.status === "auto"
+          ? "matched"
+          : match.status === "needs_confirm"
+            ? "needs_confirm"
+            : "unmatched";
+      let paymentId: string | null = null;
+      let matchedInvoiceId: string | null = null;
+      let matchedStudentId: string | null = null;
+      // Phase 21: outgoing money — categorize; a salary to a teacher's
+      // phone for exactly their salary ticks payroll by itself.
+      const month = (txn.date ?? new Date().toISOString().slice(0, 10)).slice(0, 7);
+      const resolved =
+        txn.direction === "out"
+          ? resolveExpenseCategory(txn.raw, txn.counterpartyPhone, learnedRecipients)
+          : { category: null, learned: null };
+      const salary =
+        txn.direction === "out"
+          ? matchSalarySms(
+              txn,
+              state.employees ?? [],
+              state.payrollRecords ?? [],
+              month,
+              resolved.learned?.category === "salary" ? resolved.learned.employeeId : null,
+            )
+          : null;
+      const category: ExpenseCategory | null =
+        txn.direction === "out"
+          ? salary && salary.status !== "unmatched"
+            ? "salary"
+            : resolved.category
+          : null;
+      if (salary?.status === "needs_confirm") status = "needs_confirm";
 
-      for (const txn of parsed) {
-        const match = matchMobileMoneySms(
-          txn,
-          state.students ?? [],
-          state.invoices ?? [],
-          state.payments ?? [],
-          learnedGuardians,
-        );
-        let status: MobileMoneyStatus =
-          match.status === "auto"
-            ? "matched"
-            : match.status === "needs_confirm"
-              ? "needs_confirm"
-              : "unmatched";
-        let paymentId: string | null = null;
-        let matchedInvoiceId: string | null = null;
-        let matchedStudentId: string | null = null;
-        // Phase 21: outgoing money — categorize; a salary to a teacher's
-        // phone for exactly their salary ticks payroll by itself.
-        const month = (txn.date ?? new Date().toISOString().slice(0, 10)).slice(0, 7);
-        const resolved =
-          txn.direction === "out"
-            ? resolveExpenseCategory(txn.raw, txn.counterpartyPhone, learnedRecipients)
-            : { category: null, learned: null };
-        const salary =
-          txn.direction === "out"
-            ? matchSalarySms(
-                txn,
-                state.employees ?? [],
-                state.payrollRecords ?? [],
-                month,
-                resolved.learned?.category === "salary" ? resolved.learned.employeeId : null,
-              )
-            : null;
-        const category: ExpenseCategory | null =
-          txn.direction === "out"
-            ? salary && salary.status !== "unmatched"
-              ? "salary"
-              : resolved.category
-            : null;
-        if (salary?.status === "needs_confirm") status = "needs_confirm";
-
-        const inserted = await client.query(
-          `insert into school_mobile_money_txns
+      const inserted = await client.query(
+        `insert into school_mobile_money_txns
              (school_id, provider, direction, amount, currency, balance_after,
               counterparty_phone, counterparty_name, reference, invoice_ref,
               txn_date, raw_text, dedupe_key, status, match_reason, candidates,
@@ -4881,136 +4964,136 @@ export async function importMobileMoneySmsForSchool(
            values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::jsonb,$17,$18,$19,$20,$21)
            on conflict (school_id, dedupe_key) do nothing
            returning id`,
-          [
-            schoolId,
-            txn.provider,
-            txn.direction,
-            txn.amount,
-            txn.currency,
-            txn.balanceAfter,
-            txn.counterpartyPhone,
-            txn.counterpartyName,
-            txn.reference,
-            txn.invoiceRef,
-            txn.date,
-            txn.raw,
-            txn.dedupeKey,
-            status,
-            match.reason,
-            JSON.stringify(match.candidates),
-            null,
-            null,
-            actor.id,
-            category,
-            salary?.employeeId ?? salary?.candidates[0]?.employeeId ?? null,
-          ],
-        );
-        const txnId = (inserted.rows[0] as { id: string } | undefined)?.id;
-        if (!txnId) {
-          result.duplicates++;
-          continue;
-        }
-        result.imported++;
+        [
+          schoolId,
+          txn.provider,
+          txn.direction,
+          txn.amount,
+          txn.currency,
+          txn.balanceAfter,
+          txn.counterpartyPhone,
+          txn.counterpartyName,
+          txn.reference,
+          txn.invoiceRef,
+          txn.date,
+          txn.raw,
+          txn.dedupeKey,
+          status,
+          match.reason,
+          JSON.stringify(match.candidates),
+          null,
+          null,
+          actor.id,
+          category,
+          salary?.employeeId ?? salary?.candidates[0]?.employeeId ?? null,
+        ],
+      );
+      const txnId = (inserted.rows[0] as { id: string } | undefined)?.id;
+      if (!txnId) {
+        result.duplicates++;
+        continue;
+      }
+      result.imported++;
 
-        if (match.status === "auto" && match.invoiceId && txn.amount) {
-          const applied = applyMobileMoneyPayment(state, txn, match.invoiceId, txn.amount);
-          if (applied) {
-            state = applied.state;
-            stateChanged = true;
-            paymentId = applied.paymentId;
-            matchedInvoiceId = match.invoiceId;
-            matchedStudentId =
-              (state.invoices ?? []).find((i) => i.id === match.invoiceId)?.studentId ?? null;
-            autoApplied.push({ invoiceId: match.invoiceId, amount: txn.amount });
-            await client.query(
-              `update school_mobile_money_txns
+      if (match.status === "auto" && match.invoiceId && txn.amount) {
+        const applied = applyMobileMoneyPayment(state, txn, match.invoiceId, txn.amount);
+        if (applied) {
+          state = applied.state;
+          stateChanged = true;
+          paymentId = applied.paymentId;
+          matchedInvoiceId = match.invoiceId;
+          matchedStudentId =
+            (state.invoices ?? []).find((i) => i.id === match.invoiceId)?.studentId ?? null;
+          autoApplied.push({ invoiceId: match.invoiceId, amount: txn.amount });
+          await client.query(
+            `update school_mobile_money_txns
                   set status='matched', matched_invoice_id=$2, matched_student_id=$3,
                       payment_id=$4, confirmed_by=$5
                 where id=$1`,
-              [txnId, matchedInvoiceId, matchedStudentId, paymentId, actor.id],
-            );
-            result.autoMatched++;
-            await learnGuardian(
-              client,
-              schoolId,
-              txn.counterpartyPhone,
-              matchedStudentId,
-              txn.counterpartyName,
-            );
-            if (
-              txn.counterpartyPhone &&
-              matchedStudentId &&
-              !learnedGuardians.some(
-                (g) => g.phone === txn.counterpartyPhone && g.studentId === matchedStudentId,
-              )
-            )
-              learnedGuardians.push({
-                phone: txn.counterpartyPhone,
-                studentId: matchedStudentId,
-                guardianName: txn.counterpartyName,
-              });
-            continue;
-          }
-          // Invoice filled up between matching and applying: hand to admin.
-          status = "needs_confirm";
-          await client.query(
-            "update school_mobile_money_txns set status='needs_confirm' where id=$1",
-            [txnId],
-          );
-        }
-        if (salary?.status === "auto" && salary.employeeId && txn.amount) {
-          const emp = (state.employees ?? []).find((e) => e.id === salary.employeeId);
-          const recordId = randomBytes(16).toString("hex");
-          state = {
-            ...state,
-            payrollRecords: [
-              ...(state.payrollRecords ?? []),
-              {
-                id: recordId,
-                employeeId: salary.employeeId,
-                month,
-                amount: round2(txn.amount),
-                paidOn: txn.date ?? new Date().toISOString().slice(0, 10),
-                note: `Mobile money SMS${emp ? ` — ${emp.fullName}` : ""}`,
-              },
-            ],
-          };
-          stateChanged = true;
-          await client.query(
-            `update school_mobile_money_txns
-                set status='matched', category='salary', employee_id=$2,
-                    payroll_record_id=$3, confirmed_by=$4, match_reason='phone-salary'
-              where id=$1`,
-            [txnId, salary.employeeId, recordId, actor.id],
+            [txnId, matchedInvoiceId, matchedStudentId, paymentId, actor.id],
           );
           result.autoMatched++;
-          await learnRecipient(
+          await learnGuardian(
             client,
             schoolId,
             txn.counterpartyPhone,
-            "salary",
-            salary.employeeId,
+            matchedStudentId,
             txn.counterpartyName,
           );
+          if (
+            txn.counterpartyPhone &&
+            matchedStudentId &&
+            !learnedGuardians.some(
+              (g) => g.phone === txn.counterpartyPhone && g.studentId === matchedStudentId,
+            )
+          )
+            learnedGuardians.push({
+              phone: txn.counterpartyPhone,
+              studentId: matchedStudentId,
+              guardianName: txn.counterpartyName,
+            });
           continue;
         }
-        if (status === "needs_confirm") result.needsConfirm++;
-        else if (status === "unmatched") result.unmatched++;
-      }
-
-      if (stateChanged) {
-        await saveWorkspaceAfterMobileMoney(
-          client,
-          schoolId,
-          actor.id,
-          actor.role,
-          row.version,
-          state,
-          { autoApplied },
+        // Invoice filled up between matching and applying: hand to admin.
+        status = "needs_confirm";
+        await client.query(
+          "update school_mobile_money_txns set status='needs_confirm' where id=$1",
+          [txnId],
         );
       }
-    });
-    return result;
+      if (salary?.status === "auto" && salary.employeeId && txn.amount) {
+        const emp = (state.employees ?? []).find((e) => e.id === salary.employeeId);
+        const recordId = randomBytes(16).toString("hex");
+        state = {
+          ...state,
+          payrollRecords: [
+            ...(state.payrollRecords ?? []),
+            {
+              id: recordId,
+              employeeId: salary.employeeId,
+              month,
+              amount: round2(txn.amount),
+              paidOn: txn.date ?? new Date().toISOString().slice(0, 10),
+              note: `Mobile money SMS${emp ? ` — ${emp.fullName}` : ""}`,
+            },
+          ],
+        };
+        stateChanged = true;
+        await client.query(
+          `update school_mobile_money_txns
+                set status='matched', category='salary', employee_id=$2,
+                    payroll_record_id=$3, confirmed_by=$4, match_reason='phone-salary'
+              where id=$1`,
+          [txnId, salary.employeeId, recordId, actor.id],
+        );
+        result.autoMatched++;
+        await learnRecipient(
+          client,
+          schoolId,
+          txn.counterpartyPhone,
+          "salary",
+          salary.employeeId,
+          txn.counterpartyName,
+        );
+        continue;
+      }
+      if (status === "needs_confirm") result.needsConfirm++;
+      else if (status === "unmatched") result.unmatched++;
+    }
+
+    if (stateChanged) {
+      await saveWorkspaceAfterMobileMoney(
+        client,
+        schoolId,
+        actor.id,
+        actor.role,
+        row.version,
+        state,
+        { autoApplied },
+      );
+    }
+  });
+  return result;
 }
 
 /** Paste SMS (one or many) from the web UI. */
@@ -5102,14 +5185,20 @@ export const postgresCreateSmsDevice = createServerFn({ method: "POST" })
         [user.school_id, name, smsDeviceTokenHash(token), user.id],
       );
       return r.rows[0] as {
-        id: string; name: string; sim_label: string;
-        created_at: string; last_seen_at: string | null; revoked_at: string | null;
+        id: string;
+        name: string;
+        sim_label: string;
+        created_at: string;
+        last_seen_at: string | null;
+        revoked_at: string | null;
       };
     });
     return {
       token,
       device: {
-        id: row.id, name: row.name, simLabel: row.sim_label,
+        id: row.id,
+        name: row.name,
+        simLabel: row.sim_label,
         createdAt: new Date(row.created_at).toISOString(),
         lastSeenAt: row.last_seen_at ? new Date(row.last_seen_at).toISOString() : null,
         revoked: Boolean(row.revoked_at),
@@ -5128,11 +5217,19 @@ export const postgresListSmsDevices = createServerFn({ method: "GET" }).handler(
            from school_sms_devices where school_id=$1 order by created_at desc`,
         [user.school_id],
       );
-      return (r.rows as {
-        id: string; name: string; sim_label: string;
-        created_at: string; last_seen_at: string | null; revoked_at: string | null;
-      }[]).map((row) => ({
-        id: row.id, name: row.name, simLabel: row.sim_label,
+      return (
+        r.rows as {
+          id: string;
+          name: string;
+          sim_label: string;
+          created_at: string;
+          last_seen_at: string | null;
+          revoked_at: string | null;
+        }[]
+      ).map((row) => ({
+        id: row.id,
+        name: row.name,
+        simLabel: row.sim_label,
         createdAt: new Date(row.created_at).toISOString(),
         lastSeenAt: row.last_seen_at ? new Date(row.last_seen_at).toISOString() : null,
         revoked: Boolean(row.revoked_at),
@@ -5276,8 +5373,7 @@ export const postgresListMobileMoney = createServerFn({ method: "GET" }).handler
           phone: g.phone,
           studentId: g.student_id,
           guardianName: g.guardian_name,
-          studentName:
-            (state?.students ?? []).find((st) => st.id === g.student_id)?.fullName ?? "",
+          studentName: (state?.students ?? []).find((st) => st.id === g.student_id)?.fullName ?? "",
           timesSeen: Number(g.times_seen),
         })),
         learnedRecipients: (
@@ -5497,7 +5593,13 @@ export const postgresCategorizeMobileMoney = createServerFn({ method: "POST" })
         ],
       );
     });
-    await writeAuditLog(user.school_id, user.id, "mobile_money.categorize", "mobile_money", data.id);
+    await writeAuditLog(
+      user.school_id,
+      user.id,
+      "mobile_money.categorize",
+      "mobile_money",
+      data.id,
+    );
     return { success: true, payrollTicked };
   });
 
