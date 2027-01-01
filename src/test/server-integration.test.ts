@@ -770,4 +770,49 @@ describe.skipIf(!url)("server functions against PostgreSQL", () => {
     );
     await api.postgresSignOut();
   });
+
+  it("Phase 27: super admin deletes a school only with its exact name typed", async () => {
+    const created = await api.postgresSignUp({
+      data: {
+        email: "throwaway@test.com",
+        password: "password1",
+        fullName: "Throwaway",
+        schoolName: "Throwaway School",
+      },
+    });
+    const login = await api.postgresSignIn({
+      data: { username: created.username, password: "password1" },
+    });
+    const throwawayId = login.user.user_metadata.school_id;
+    expect(throwawayId).not.toBe("");
+    // A school admin (not super admin) may not delete any school.
+    await expect(
+      api.postgresAdminDeleteSchool({
+        data: { schoolId: throwawayId, confirmName: "Throwaway School" },
+      }),
+    ).rejects.toThrow(/permission/);
+    await api.postgresSignOut();
+    await api.postgresSignIn({ data: { username: "root", password: "password1" } });
+    // Wrong name typed: nothing is deleted.
+    await expect(
+      api.postgresAdminDeleteSchool({ data: { schoolId: throwawayId, confirmName: "Test School" } }),
+    ).rejects.toThrow(/exactly/);
+    const before = await api.postgresAdminListSchools();
+    expect(before.some((r: { id: string }) => r.id === throwawayId)).toBe(true);
+    // Exact name: the school and its memberships/workspace are gone,
+    // other schools are untouched.
+    const result = await api.postgresAdminDeleteSchool({
+      data: { schoolId: throwawayId, confirmName: "Throwaway School" },
+    });
+    expect(result.deletedName).toBe("Throwaway School");
+    const after = await api.postgresAdminListSchools();
+    expect(after.some((r: { id: string }) => r.id === throwawayId)).toBe(false);
+    expect(after.some((r: { name: string }) => r.name === "Test School")).toBe(true);
+    const members = await pg.query(
+      "select count(*)::int n from school_memberships where school_id = $1",
+      [throwawayId],
+    );
+    expect(members.rows[0].n).toBe(0);
+    await api.postgresSignOut();
+  });
 });
