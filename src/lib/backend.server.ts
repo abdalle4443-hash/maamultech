@@ -17,7 +17,14 @@ import {
   ERR_NO_SESSION,
   ERR_SESSION_EXPIRED,
 } from "./errors";
-import { assertWritable, canReadWorkspace, WRITABLE_KEYS } from "./permissions";
+import {
+  assertRoleIn,
+  assertSchoolAdmin,
+  assertWritable,
+  canReadWorkspace,
+  validateRemoveUser,
+  WRITABLE_KEYS,
+} from "./permissions";
 import { LIST_KEYS, VALUE_KEYS } from "./sync";
 import { validateState } from "./state-validation";
 import { createEmptyState } from "./seed";
@@ -491,6 +498,7 @@ function tooManyError(minutes: number) {
 interface SessionUser {
   id: string;
   email: string;
+  username: string | null;
   full_name: string;
   platform_role: string;
   school_id: string | null;
@@ -504,7 +512,7 @@ async function sessionUser(): Promise<SessionUser & { token_hash: string }> {
   if (!token) throw new Error(ERR_NO_SESSION);
   const tokenHash = hashToken(token);
   const result = await db().query(
-    `select u.id, u.email, u.full_name, u.platform_role, sm.school_id, sm.role, sc.name as school_name
+    `select u.id, u.email, u.username, u.full_name, u.platform_role, sm.school_id, sm.role, sc.name as school_name
        from app_sessions s
        join app_users u on u.id = s.user_id
        left join lateral (
@@ -1091,6 +1099,32 @@ export const postgresSignOut = createServerFn({ method: "POST" }).handler(async 
   if (token) await db().query("delete from app_sessions where token_hash = $1", [hashToken(token)]);
   deleteCookie(COOKIE_NAME, { path: "/" });
   return { success: true };
+});
+
+/**
+ * Phase 29: server truth for the signed-in person. The browser's
+ * localStorage session can be stale (previous admin on the same browser,
+ * role changed after sign-in); the layout refreshes from here on load and
+ * overwrites the local copy, so UI role checks match the cookie session.
+ * A super admin viewing a school gets role school_admin + that school
+ * (sessionUser override), exactly as every other server function sees them.
+ */
+export const postgresCurrentSession = createServerFn({ method: "GET" }).handler(async () => {
+  const user = await sessionUser();
+  return {
+    user: {
+      id: user.id,
+      email: displayEmail(user.email),
+      user_metadata: {
+        username: user.username ?? "",
+        full_name: user.full_name,
+        school_id: user.school_id ?? "",
+        school_name: user.school_name ?? "",
+        role: user.role ?? "",
+        platform_role: user.platform_role,
+      },
+    },
+  };
 });
 
 export const postgresChangePassword = createServerFn({ method: "POST" })
@@ -2473,6 +2507,8 @@ export const postgresUploadFile = createServerFn({ method: "POST" })
   )
   .handler(async ({ data }): Promise<UploadedFileRow> => {
     const user = await currentUser();
+    // Phase 29: uploads are staff work (admin documents/logo, teacher photo).
+    assertRoleIn(user, ["school_admin", "teacher"], "to upload files");
     const name = (data.name ?? "").trim().slice(0, 200);
     if (!name) throw new Error("Enter a file name.");
     if (typeof data.data !== "string" || !data.data) throw new Error("No file data received.");
@@ -2503,6 +2539,7 @@ export const postgresUploadFile = createServerFn({ method: "POST" })
 export const postgresListFiles = createServerFn({ method: "GET" }).handler(
   async (): Promise<UploadedFileRow[]> => {
     const user = await currentUser();
+    assertSchoolAdmin(user, "to list school files");
     const r = await db().query(
       "select * from uploaded_files where school_id=$1 order by created_at desc limit 500",
       [user.school_id],
@@ -2979,6 +3016,7 @@ export const postgresAdminExitSchool = createServerFn({ method: "POST" }).handle
 export const postgresMySchoolUserCount = createServerFn({ method: "GET" }).handler(
   async (): Promise<{ active: number; total: number }> => {
     const user = await currentUser();
+    assertSchoolAdmin(user, "to view school user counts");
     const r = await db().query(
       `select count(*)::int filter (where status='active') as active,
               count(*)::int as total
@@ -3062,6 +3100,8 @@ export const postgresListSchoolUsers = createServerFn({ method: "GET" }).handler
       r = await db().query(`${SCHOOL_USER_SELECT} order by u.full_name asc limit 500`);
     } else {
       const user = await currentUser();
+      // Phase 29: teacher/cashier/parent/student must not list school users.
+      assertSchoolAdmin(user, "to view school users");
       r = await db().query(
         `${SCHOOL_USER_SELECT} where m.school_id = $1 order by u.full_name asc limit 500`,
         [user.school_id],
@@ -3088,6 +3128,9 @@ export const postgresAdminResetPassword = createServerFn({ method: "POST" })
     let callerSchoolId: string | null = null;
     if (!isSuperAdmin) {
       const user = await currentUser();
+      // Phase 29: only a school admin may reset another member's password —
+      // a teacher/cashier must never reset the school admin's password.
+      assertSchoolAdmin(user, "to reset another user's password");
       callerSchoolId = user.school_id;
     }
     const target = await db().query("select id, platform_role from app_users where id = $1", [
@@ -3130,6 +3173,94 @@ export const postgresAdminResetPassword = createServerFn({ method: "POST" })
         // succeeded, so a missing audit table must not block it.
       }
     }
+    return { success: true };
+  });
+
+/**
+ * Phase 29: remove a user from a school. Deletes only the membership (and
+ * the teacher/parent/student links for that school) — the account itself is
+ * kept, so the person can be re-invited later. Their sessions are deleted so
+ * they are signed out at once. Guards: school_admin/super_admin only, never
+ * yourself, never the last school_admin, a school admin cannot remove a
+ * super admin. Audit-logged as user.removed.
+ */
+export const postgresRemoveSchoolUser = createServerFn({ method: "POST" })
+  .inputValidator((data: { userId: string; schoolId?: string | undefined }) => data)
+  .handler(async ({ data }) => {
+    const caller = await sessionUser();
+    const isSuperAdmin = caller.platform_role === "super_admin";
+    let schoolId: string;
+    if (isSuperAdmin) {
+      // Viewing a school (override) or removing from a named school in the
+      // platform-wide users list.
+      schoolId = (data.schoolId ?? caller.school_id ?? "").trim();
+      if (!schoolId) throw new Error("Select a school first.");
+    } else {
+      const user = await currentUser();
+      assertSchoolAdmin(user, "to remove users");
+      schoolId = user.school_id;
+    }
+    if (!data.userId?.trim()) throw new Error("Select a user first.");
+
+    const removed = await withSchool(schoolId, async (client) => {
+      const target = await client.query(
+        `select u.id, u.full_name, u.username, u.platform_role, m.role
+           from app_users u
+           join school_memberships m on m.user_id = u.id and m.school_id = $2
+          where u.id = $1 for update of m`,
+        [data.userId, schoolId],
+      );
+      if (!target.rowCount) throw new Error("User not found in this school.");
+      const row = target.rows[0] as {
+        id: string;
+        full_name: string;
+        username: string | null;
+        platform_role: string;
+        role: string;
+      };
+      const admins = await client.query(
+        `select count(*)::int as n from school_memberships
+          where school_id = $1 and role = 'school_admin' and status = 'active'`,
+        [schoolId],
+      );
+      const guardError = validateRemoveUser({
+        callerId: caller.id,
+        callerRole: caller.role,
+        callerPlatformRole: caller.platform_role,
+        targetId: row.id,
+        targetRole: row.role,
+        targetPlatformRole: row.platform_role,
+        schoolAdminCount: (admins.rows[0] as { n: number }).n,
+      });
+      if (guardError) throw new Error(guardError);
+
+      await client.query(
+        "delete from school_teacher_classes where school_id = $1 and teacher_user_id = $2",
+        [schoolId, row.id],
+      );
+      await client.query(
+        "delete from school_parent_students where school_id = $1 and parent_user_id = $2",
+        [schoolId, row.id],
+      );
+      await client.query(
+        "delete from school_student_accounts where school_id = $1 and user_id = $2",
+        [schoolId, row.id],
+      );
+      await client.query(
+        "delete from school_memberships where school_id = $1 and user_id = $2",
+        [schoolId, row.id],
+      );
+      // Force sign-out everywhere: the membership is gone, so the session
+      // must not keep working against this school.
+      await client.query("delete from app_sessions where user_id = $1", [row.id]);
+      return row;
+    });
+
+    await writeAuditLog(schoolId, caller.id, "user.removed", "user", removed.id, {
+      username: removed.username ?? "",
+      fullName: removed.full_name,
+      role: removed.role,
+    });
     return { success: true };
   });
 
@@ -3455,6 +3586,7 @@ export const postgresQueueAbsenceSms = createServerFn({ method: "POST" })
   .inputValidator((data: { date: string; classId: string; studentIds: string[] }) => data)
   .handler(async ({ data }) => {
     const user = await currentUser();
+    assertRoleIn(user, ["school_admin", "teacher"], "to send absence messages");
     const state = await loadSchoolAppState(user.school_id);
     if (!state) return { queued: 0, provider: "manual" as const, skippedNoPhone: 0 };
     const s = withSmsDefaults(state);
@@ -3506,6 +3638,7 @@ export const postgresQueueExamSms = createServerFn({ method: "POST" })
   .inputValidator((data: { examKey: string; items: { studentId: string; body: string }[] }) => data)
   .handler(async ({ data }) => {
     const user = await currentUser();
+    assertRoleIn(user, ["school_admin", "teacher"], "to send exam messages");
     const state = await loadSchoolAppState(user.school_id);
     if (!state) return { queued: 0, provider: "manual" as const, skippedNoPhone: 0 };
     const s = withSmsDefaults(state);
@@ -3535,6 +3668,7 @@ export const postgresQueueInvoiceReminders = createServerFn({ method: "POST" })
   .inputValidator((data: { month: string; items?: { studentId: string; body: string }[] }) => data)
   .handler(async ({ data }) => {
     const user = await currentUser();
+    assertRoleIn(user, ["school_admin", "cashier"], "to send invoice reminders");
     if (!/^\d{4}-\d{2}$/.test(data.month)) throw new Error("Invalid month.");
     const state = await loadSchoolAppState(user.school_id);
     if (!state)

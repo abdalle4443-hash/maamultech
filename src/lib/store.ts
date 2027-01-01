@@ -22,6 +22,7 @@ import {
   loadSchoolData,
   loginAccount,
   logoutAccount,
+  refreshAuthSession,
   saveSchoolData,
   type AuthSession,
 } from "./backend";
@@ -112,9 +113,35 @@ function activeSchoolId(): string {
   const auth = getAuthSession();
   return String(auth?.user.user_metadata?.["school_id"] ?? "");
 }
-const dataKey = () => `${DATA_KEY_PREFIX}${activeSchoolId() || "signed-out"}`;
-const baseKey = () => `${BASE_KEY_PREFIX}${activeSchoolId() || "signed-out"}`;
-const dirtyKey = () => `${DIRTY_KEY_PREFIX}${activeSchoolId() || "signed-out"}`;
+/**
+ * Phase 29: the cached workspace is scoped to school + user + role. Before,
+ * it was keyed by school only, so a teacher signing in on a browser the
+ * school admin had used inherited the admin's full cached workspace
+ * (invoices, outstanding balances) until sync replaced it.
+ */
+function cacheScope(): string {
+  const auth = getAuthSession();
+  const meta = auth?.user.user_metadata ?? {};
+  const schoolId = String(meta["school_id"] ?? "");
+  if (!auth || !schoolId) return "signed-out";
+  return `${schoolId}:${auth.user.id}:${String(meta["role"] ?? "")}`;
+}
+const dataKey = () => `${DATA_KEY_PREFIX}${cacheScope()}`;
+const baseKey = () => `${BASE_KEY_PREFIX}${cacheScope()}`;
+const dirtyKey = () => `${DIRTY_KEY_PREFIX}${cacheScope()}`;
+
+/** Forget one scope's cached workspace (previous user/role on this browser). */
+function clearScopeCache(schoolId: string, userId: string, role: string) {
+  if (!schoolId) return;
+  const scope = `${schoolId}:${userId}:${role}`;
+  lsRemove(`${DATA_KEY_PREFIX}${scope}`);
+  lsRemove(`${BASE_KEY_PREFIX}${scope}`);
+  lsRemove(`${DIRTY_KEY_PREFIX}${scope}`);
+  // Pre-Phase-29 school-only keys: never leave a full admin workspace behind.
+  lsRemove(`${DATA_KEY_PREFIX}${schoolId}`);
+  lsRemove(`${BASE_KEY_PREFIX}${schoolId}`);
+  lsRemove(`${DIRTY_KEY_PREFIX}${schoolId}`);
+}
 
 function normalize(remote: Partial<AppState> | null | undefined): AppState {
   const empty = createEmptyState();
@@ -535,6 +562,66 @@ export function useSession(): Session | null {
   return useSyncExternalStore(subscribe, readSession, () => null);
 }
 
+/**
+ * Phase 29: refresh the local session from the server (cookie is truth).
+ * Called by the school layout on load, before sync starts or any module
+ * renders. When the person, school, or role differs from the local copy,
+ * the old scope's cached workspace is cleared and memory reset, so a stale
+ * admin session can never paint admin modules for a teacher. Returns the
+ * fresh session, or null when the server says there is no session (local
+ * copy forgotten). Network errors are rethrown and the local copy kept.
+ */
+export async function refreshSession(): Promise<Session | null> {
+  const previous = readSession();
+  let auth: AuthSession;
+  try {
+    auth = await refreshAuthSession();
+  } catch (error) {
+    if (isAuthError(error)) {
+      if (previous) clearScopeCache(previous.schoolId, previous.userId, previous.role);
+      forgetAuthSession();
+      resetMemory();
+      sessionCache = null;
+      cache = createEmptyState();
+      emit();
+      return null;
+    }
+    throw error;
+  }
+  const next = sessionFrom(auth);
+  // Keep the super-admin "viewing school" marker in step with the server.
+  if (typeof window !== "undefined") {
+    try {
+      if (next.platformRole === "super_admin" && next.schoolId) {
+        window.localStorage.setItem(
+          "saafi-admin-viewing-school",
+          JSON.stringify({ schoolId: next.schoolId, schoolName: next.schoolName }),
+        );
+      } else if (next.platformRole === "super_admin") {
+        window.localStorage.removeItem("saafi-admin-viewing-school");
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  const changed =
+    !previous ||
+    previous.userId !== next.userId ||
+    previous.schoolId !== next.schoolId ||
+    previous.role !== next.role ||
+    previous.platformRole !== next.platformRole;
+  if (changed && previous) {
+    clearScopeCache(previous.schoolId, previous.userId, previous.role);
+  }
+  if (changed) {
+    resetMemory();
+    cache = createEmptyState();
+  }
+  sessionCache = next;
+  emit();
+  return next;
+}
+
 /** Create a real PostgreSQL-backed account. */
 export async function signUp(
   username: string,
@@ -551,9 +638,20 @@ export async function signUp(
  * were left unsaved on this device (for example after a session expired).
  */
 export async function signIn(username: string, password: string) {
+  const previous = readSession();
   const auth: AuthSession = await loginAccount(username, password);
   resetMemory();
   sessionCache = sessionFrom(auth);
+  if (
+    previous &&
+    (previous.userId !== sessionCache.userId ||
+      previous.schoolId !== sessionCache.schoolId ||
+      previous.role !== sessionCache.role)
+  ) {
+    // A different person (or the same person with a new role) on this
+    // browser: their predecessor's cached workspace must not leak across.
+    clearScopeCache(previous.schoolId, previous.userId, previous.role);
+  }
   if (!activeSchoolId()) {
     // A platform administrator without a school: nothing to sync.
     cache = createEmptyState();

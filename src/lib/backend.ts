@@ -42,6 +42,8 @@ import {
   postgresMySchoolUserCount,
   postgresListSchoolUsers,
   postgresAdminResetPassword,
+  postgresCurrentSession,
+  postgresRemoveSchoolUser,
   postgresUploadFile,
   postgresQueueAbsenceSms,
   postgresQueueExamSms,
@@ -152,6 +154,17 @@ export async function logoutAccount() {
 /** Forget the browser-side login without calling the server (the server session is already gone). */
 export function forgetAuthSession() {
   saveAuthSession(null);
+}
+/**
+ * Phase 29: ask the server who the cookie session really belongs to and
+ * overwrite the browser copy. Kills stale-role UI (previous admin's
+ * localStorage session on the same browser, role changed after sign-in).
+ * Throws the server's auth error when there is no valid session.
+ */
+export async function refreshAuthSession(): Promise<AuthSession> {
+  const session = await postgresCurrentSession();
+  saveAuthSession(session);
+  return session;
 }
 export async function loadSchoolData(): Promise<LoadResult> {
   return postgresLoadSchoolData();
@@ -327,6 +340,12 @@ export async function listSchoolUsers(): Promise<SchoolUserRow[]> {
  *  The new password is hashed on the server and never returned. */
 export async function adminResetPassword(userId: string, newPassword: string) {
   return postgresAdminResetPassword({ data: { userId, newPassword } });
+}
+
+/** Phase 29: remove a user from the school (membership only; the account
+ *  is kept and can be re-invited). School/super admin only, server-checked. */
+export async function removeSchoolUser(userId: string, schoolId?: string) {
+  return postgresRemoveSchoolUser({ data: { userId, schoolId } });
 }
 
 /** Phase 7 (item 6): real file uploads — bytes go to the server disk. */
