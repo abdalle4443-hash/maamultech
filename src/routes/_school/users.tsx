@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Copy, Eye, KeyRound, Printer, Search } from "lucide-react";
+import { Copy, Eye, KeyRound, Printer, Search, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 
@@ -24,6 +24,7 @@ import {
   downloadFile,
   listInvites,
   listSchoolUsers,
+  removeSchoolUser,
   revokeInvite,
   type InviteRow,
   type SchoolUserRow,
@@ -303,6 +304,7 @@ function UsersTable() {
   const [statusFilter, setStatusFilter] = useState("all");
   const [viewing, setViewing] = useState<SchoolUserRow | null>(null);
   const [resetting, setResetting] = useState<SchoolUserRow | null>(null);
+  const [removing, setRemoving] = useState<SchoolUserRow | null>(null);
 
   const isSuperAdmin = session?.platformRole === "super_admin";
 
@@ -466,6 +468,17 @@ function UsersTable() {
                       >
                         <KeyRound className="size-4" /> {t("Reset password")}
                       </Button>
+                      {session?.userId !== row.id && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setRemoving(row)}
+                          title={t("Remove user")}
+                          className="text-destructive"
+                        >
+                          <Trash2 className="size-4" /> {t("Remove")}
+                        </Button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -483,6 +496,16 @@ function UsersTable() {
         />
       )}
       {resetting && <ResetPasswordDialog user={resetting} onClose={() => setResetting(null)} />}
+      {removing && (
+        <RemoveUserDialog
+          user={removing}
+          onClose={() => setRemoving(null)}
+          onRemoved={() => {
+            setRemoving(null);
+            void load();
+          }}
+        />
+      )}
     </Card>
   );
 }
@@ -681,6 +704,65 @@ function ResetPasswordDialog({ user, onClose }: { user: SchoolUserRow; onClose: 
             </div>
           </div>
         )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Phase 29: remove a user from the school. Membership only — the account
+ *  is kept and can be re-invited; the server enforces who may do this. */
+function RemoveUserDialog({
+  user,
+  onClose,
+  onRemoved,
+}: {
+  user: SchoolUserRow;
+  onClose: () => void;
+  onRemoved: () => void;
+}) {
+  const t = useT();
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+
+  async function confirm() {
+    setBusy(true);
+    setMessage("");
+    try {
+      await removeSchoolUser(user.id, user.schoolId || undefined);
+      toast.success(
+        t("{{name}} was removed from the school.").replace("{{name}}", user.fullName),
+      );
+      onRemoved();
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : t("Could not remove the user."));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>
+            {t("Remove {{name}} from the school?").replace("{{name}}", user.fullName)}
+          </DialogTitle>
+        </DialogHeader>
+        <div className="space-y-3">
+          <p className="text-sm text-muted-foreground">
+            {t(
+              "They will be signed out and will no longer be able to open this school. Their account is kept, so you can invite them again later.",
+            )}
+          </p>
+          {message && <Notice tone="warning">{message}</Notice>}
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={onClose} disabled={busy}>
+              {t("Cancel")}
+            </Button>
+            <Button variant="destructive" onClick={() => void confirm()} disabled={busy}>
+              <Trash2 /> {busy ? t("Please wait…") : t("Remove user")}
+            </Button>
+          </div>
+        </div>
       </DialogContent>
     </Dialog>
   );
