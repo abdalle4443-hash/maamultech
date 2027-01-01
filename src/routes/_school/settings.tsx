@@ -412,7 +412,10 @@ function SchoolDetails() {
         data,
         category: "Logo",
       });
-      update((x) => ({ ...x, school: { ...x.school, logoFileId: row.id } }));
+      update((x) => ({
+        ...x,
+        school: { ...x.school, logoFileId: row.id, logoRemoved: false },
+      }));
       clearSchoolLogoCache();
       toast.success(t("School logo saved"));
     } catch (err) {
@@ -423,7 +426,11 @@ function SchoolDetails() {
   }
 
   function removeLogo() {
-    update((x) => ({ ...x, school: { ...x.school, logoFileId: null } }));
+    // Explicit removal: logoRemoved distinguishes this from a stale copy.
+    update((x) => ({
+      ...x,
+      school: { ...x.school, logoFileId: null, logoRemoved: true },
+    }));
     clearSchoolLogoCache();
     setLogoUrl(null);
     toast.success(t("School logo removed"));
@@ -438,7 +445,13 @@ function SchoolDetails() {
     const { academicYear, ...school } = form;
     update((x) => ({
       ...x,
-      school: { ...school, name: school.name.trim() },
+      // Keep the current logo: the form may predate a logo upload/removal.
+      school: {
+        ...school,
+        name: school.name.trim(),
+        logoFileId: x.school.logoFileId ?? null,
+        logoRemoved: x.school.logoRemoved ?? false,
+      },
       academicYear: academicYear.trim(),
     }));
     toast.success(t("School details saved"));

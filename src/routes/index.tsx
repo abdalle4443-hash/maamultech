@@ -57,7 +57,10 @@ async function uploadPendingLogo() {
       data: logo.data,
       category: "Logo",
     });
-    update((x) => ({ ...x, school: { ...x.school, logoFileId: row.id } }));
+    update((x) => ({
+      ...x,
+      school: { ...x.school, logoFileId: row.id, logoRemoved: false },
+    }));
     clearSchoolLogoCache();
   } catch {
     // Ignore silently — see above.

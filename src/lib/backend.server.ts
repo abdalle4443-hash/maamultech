@@ -22,6 +22,7 @@ import { LIST_KEYS, VALUE_KEYS } from "./sync";
 import { validateState } from "./state-validation";
 import { createEmptyState } from "./seed";
 import { projectStudentWorkspace } from "./role-projections";
+import { withOfficialSchoolName, withPreservedBranding } from "./school-branding";
 import {
   assertStaffLimit,
   assertStudentLimit,
@@ -2032,7 +2033,10 @@ export const postgresLoadSchoolData = createServerFn({ method: "GET" }).handler(
       return {
         state: row?.app_state
           ? projectWorkspaceForRole(
-              row.app_state,
+              // Workspace name starts empty; the official name from the
+              // schools row (set at invite/creation) fills the gap so
+              // invited staff always see the school name.
+              withOfficialSchoolName(row.app_state, user.school_name),
               user.role,
               linkedStudentIds,
               linkedClassIds,
@@ -2095,6 +2099,22 @@ async function syncFinancialRecords(client: PoolClient, schoolId: string, state:
   }
 }
 
+/** Keep the official schools-row name in step with an admin rename in
+ *  Settings, so invite previews and the admin list never show a stale
+ *  name. Staff saves and blank names never touch it. */
+async function syncOfficialSchoolName(
+  client: PoolClient,
+  user: { role: string; school_id: string; school_name: string | null },
+  next: AppState,
+) {
+  const name = next.school?.name?.trim();
+  if (user.role !== "school_admin" || !name || name === user.school_name) return;
+  await client.query("update schools set name=$2, updated_at=now() where id=$1", [
+    user.school_id,
+    name,
+  ]);
+}
+
 export const postgresSaveSchoolData = createServerFn({ method: "POST" })
   .inputValidator((data: { state: AppState; baseVersion: number }) => data)
   .handler(async ({ data }): Promise<SaveResult> => {
@@ -2141,15 +2161,26 @@ export const postgresSaveSchoolData = createServerFn({ method: "POST" })
                 e.email.toLowerCase() === user.email.toLowerCase(),
             )?.id ?? null)
           : null;
-      const next = row
-        ? preserveRestrictedWorkspace(
-            row.app_state,
-            submitted,
-            user.role,
-            linkedClassIds,
-            ownEmployeeId,
-          )
-        : submitted;
+      // Name/logo persist unless explicitly removed: a stale or empty
+      // client copy (e.g. a newly invited staff member's first save, or a
+      // Settings form opened before the logo was uploaded) must not wipe
+      // the saved branding. Blank workspace name also inherits the
+      // official schools-row name.
+      const next = withOfficialSchoolName(
+        row
+          ? withPreservedBranding(
+              row.app_state,
+              preserveRestrictedWorkspace(
+                row.app_state,
+                submitted,
+                user.role,
+                linkedClassIds,
+                ownEmployeeId,
+              ),
+            )
+          : submitted,
+        user.school_name,
+      );
       if (!row) {
         if (user.role === "school_admin") {
           if ((next.students?.length ?? 0) > 0) {
@@ -2171,6 +2202,7 @@ export const postgresSaveSchoolData = createServerFn({ method: "POST" })
           [user.school_id, JSON.stringify(next)],
         );
         await syncFinancialRecords(client, user.school_id, next);
+        await syncOfficialSchoolName(client, user, next);
         await client.query(
           `insert into school_audit_log (school_id, actor_user_id, action, entity_type, details) values ($1, $2, 'workspace.create', 'workspace', $3::jsonb)`,
           [user.school_id, user.id, JSON.stringify({ role: user.role })],
@@ -2244,6 +2276,7 @@ export const postgresSaveSchoolData = createServerFn({ method: "POST" })
         [user.school_id, JSON.stringify(next), version],
       );
       await syncFinancialRecords(client, user.school_id, next);
+      await syncOfficialSchoolName(client, user, next);
       await client.query(
         `insert into school_audit_log (school_id, actor_user_id, action, entity_type, entity_id, details)
          values ($1, $2, 'workspace.save', 'workspace', $3, $4::jsonb)`,
