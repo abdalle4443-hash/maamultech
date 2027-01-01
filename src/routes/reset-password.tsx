@@ -21,8 +21,8 @@ function ResetPasswordPage() {
   async function submit(e: FormEvent) {
     e.preventDefault();
     setError("");
-    if (password.length < 8) {
-      setError("Password must contain at least 8 characters.");
+    if (password.length < 4) {
+      setError("Password must contain at least 4 characters.");
       return;
     }
     if (password !== confirm) {
