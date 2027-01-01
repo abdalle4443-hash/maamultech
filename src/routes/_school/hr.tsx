@@ -19,6 +19,7 @@ import { formatDate, money, todayISO, uid } from "@/lib/format";
 import { pageHead } from "@/lib/head";
 import { isTeacherEmployee, round2 } from "@/lib/school";
 import { update, useAppState } from "@/lib/store";
+import { applySalaryAdvanceDeduction, salaryAdvanceDeductionForMonth } from "@/lib/madrasa";
 import { useT } from "@/lib/i18n";
 import {
   CONTRACT_TYPES,
@@ -521,6 +522,7 @@ function Payroll() {
       );
       return;
     }
+    const deduction = salaryAdvanceDeductionForMonth(s.extraPayments, emp.id, f.month);
     update((x) => ({
       ...x,
       payrollRecords: [
@@ -529,11 +531,14 @@ function Payroll() {
           id: uid(),
           employeeId: emp.id,
           month: f.month,
-          amount: round2(amount),
+          amount: round2(Math.max(0, amount - deduction.total)),
           paidOn: f.paidOn,
-          note: f.note.trim(),
+          note:
+            f.note.trim() ||
+            (deduction.total > 0 ? `Advance deduction ${money(deduction.total)}` : ""),
         },
       ],
+      extraPayments: applySalaryAdvanceDeduction(x.extraPayments, deduction.advanceIds, f.month),
     }));
     setF({
       employeeId: "",
@@ -1025,7 +1030,9 @@ function StaffAttendance() {
   const s = useAppState();
   const [date, setDate] = useState(todayISO());
   const [month, setMonth] = useState(todayISO().slice(0, 7));
-  const [statuses, setStatuses] = useState<Record<string, "Present" | "Absent" | "Late" | "Leave">>({});
+  const [statuses, setStatuses] = useState<Record<string, "Present" | "Absent" | "Late" | "Leave">>(
+    {},
+  );
   const saved = s.staffAttendance.filter((r) => r.date === date);
   const current = (id: string) =>
     statuses[id] ?? saved.find((r) => r.employeeId === id)?.status ?? "Present";
@@ -1081,107 +1088,20 @@ function StaffAttendance() {
   }
   return (
     <div className="space-y-4">
-    <Card>
-      <CardTitle>{t("Staff attendance")}</CardTitle>
-      <div className="mb-3 flex flex-wrap items-end gap-3">
-        <Field label={t("Date")}>
-          <Input
-            type="date"
-            value={date}
-            onChange={(e) => {
-              setDate(e.target.value);
-              setStatuses({});
-            }}
-          />
-        </Field>
-        <Button onClick={save}>{t("Save attendance")}</Button>
-      </div>
-      {s.employees.length === 0 ? (
-        <EmptyState>{t("Add staff members before taking attendance.")}</EmptyState>
-      ) : (
-        <TableWrap>
-          <thead>
-            <tr>
-              <th>{t("Staff member")}</th>
-              <th>{t("Role")}</th>
-              <th>{t("Status")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {s.employees.map((employee) => (
-              <tr key={employee.id}>
-                <td className="font-semibold">{employee.fullName}</td>
-                <td>{employee.role}</td>
-                <td>
-                  <NativeSelect
-                    value={current(employee.id)}
-                    onChange={(e) =>
-                      setStatuses((v) => ({
-                        ...v,
-                        [employee.id]: e.target.value as "Present" | "Absent" | "Late" | "Leave",
-                      }))
-                    }
-                  >
-                    <option value="Present">{t("Present")}</option>
-                    <option value="Absent">{t("Absent")}</option>
-                    <option value="Late">{t("Late")}</option>
-                    <option value="Leave">{t("Leave")}</option>
-                  </NativeSelect>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </TableWrap>
-      )}
-      <p className="mt-2 text-xs text-muted-foreground">
-        {t("Daily staff attendance is stored separately from student attendance.")}
-      </p>
-    </Card>
-    <div className="grid gap-4 lg:grid-cols-2">
       <Card>
-        <CardTitle>{t("Past records")}</CardTitle>
-        {pastDates.length === 0 ? (
-          <EmptyState>{t("No staff attendance records yet.")}</EmptyState>
-        ) : (
-          <ul className="divide-y">
-            {pastDates.map((d) => {
-              const rows = s.staffAttendance.filter((r) => r.date === d);
-              const present = rows.filter((r) => r.status === "Present").length;
-              const absent = rows.filter((r) => r.status === "Absent").length;
-              const late = rows.filter((r) => r.status === "Late").length;
-              const absentNames = rows
-                .filter((r) => r.status !== "Present")
-                .map(
-                  (r) =>
-                    `${s.employees.find((e) => e.id === r.employeeId)?.fullName ?? "—"} (${t(r.status)})`,
-                );
-              return (
-                <li key={d} className="py-2 text-sm">
-                  <div className="flex flex-wrap justify-between gap-2">
-                    <span className="font-semibold">{formatDate(d)}</span>
-                    <span className="text-muted-foreground">
-                      {present} {t("Present")} · {absent} {t("Absent")} · {late} {t("Late")}
-                    </span>
-                  </div>
-                  {absentNames.length > 0 && (
-                    <div className="text-xs text-muted-foreground">{absentNames.join(", ")}</div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </Card>
-      <Card>
-        <CardTitle>{t("Monthly summary")}</CardTitle>
+        <CardTitle>{t("Staff attendance")}</CardTitle>
         <div className="mb-3 flex flex-wrap items-end gap-3">
-          <Field label={t("Month")}>
+          <Field label={t("Date")}>
             <Input
-              type="month"
-              value={month}
-              onChange={(e) => setMonth(e.target.value)}
+              type="date"
+              value={date}
+              onChange={(e) => {
+                setDate(e.target.value);
+                setStatuses({});
+              }}
             />
           </Field>
+          <Button onClick={save}>{t("Save attendance")}</Button>
         </div>
         {s.employees.length === 0 ? (
           <EmptyState>{t("Add staff members before taking attendance.")}</EmptyState>
@@ -1190,30 +1110,115 @@ function StaffAttendance() {
             <thead>
               <tr>
                 <th>{t("Staff member")}</th>
-                <th className="text-center">{t("Present")}</th>
-                <th className="text-center">{t("Absent")}</th>
-                <th className="text-center">{t("Late")}</th>
-                <th className="text-center">{t("Leave")}</th>
+                <th>{t("Role")}</th>
+                <th>{t("Status")}</th>
               </tr>
             </thead>
             <tbody>
-              {monthly.map(({ employee, present, absent, late, leave }) => (
+              {s.employees.map((employee) => (
                 <tr key={employee.id}>
-                  <td className="font-semibold">
-                    {employee.fullName}
-                    <div className="text-xs font-normal text-muted-foreground">{employee.role}</div>
+                  <td className="font-semibold">{employee.fullName}</td>
+                  <td>{employee.role}</td>
+                  <td>
+                    <NativeSelect
+                      value={current(employee.id)}
+                      onChange={(e) =>
+                        setStatuses((v) => ({
+                          ...v,
+                          [employee.id]: e.target.value as "Present" | "Absent" | "Late" | "Leave",
+                        }))
+                      }
+                    >
+                      <option value="Present">{t("Present")}</option>
+                      <option value="Absent">{t("Absent")}</option>
+                      <option value="Late">{t("Late")}</option>
+                      <option value="Leave">{t("Leave")}</option>
+                    </NativeSelect>
                   </td>
-                  <td className="text-center font-bold">{present}</td>
-                  <td className="text-center font-bold">{absent}</td>
-                  <td className="text-center font-bold">{late}</td>
-                  <td className="text-center font-bold">{leave}</td>
                 </tr>
               ))}
             </tbody>
           </TableWrap>
         )}
+        <p className="mt-2 text-xs text-muted-foreground">
+          {t("Daily staff attendance is stored separately from student attendance.")}
+        </p>
       </Card>
-    </div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <CardTitle>{t("Past records")}</CardTitle>
+          {pastDates.length === 0 ? (
+            <EmptyState>{t("No staff attendance records yet.")}</EmptyState>
+          ) : (
+            <ul className="divide-y">
+              {pastDates.map((d) => {
+                const rows = s.staffAttendance.filter((r) => r.date === d);
+                const present = rows.filter((r) => r.status === "Present").length;
+                const absent = rows.filter((r) => r.status === "Absent").length;
+                const late = rows.filter((r) => r.status === "Late").length;
+                const absentNames = rows
+                  .filter((r) => r.status !== "Present")
+                  .map(
+                    (r) =>
+                      `${s.employees.find((e) => e.id === r.employeeId)?.fullName ?? "—"} (${t(r.status)})`,
+                  );
+                return (
+                  <li key={d} className="py-2 text-sm">
+                    <div className="flex flex-wrap justify-between gap-2">
+                      <span className="font-semibold">{formatDate(d)}</span>
+                      <span className="text-muted-foreground">
+                        {present} {t("Present")} · {absent} {t("Absent")} · {late} {t("Late")}
+                      </span>
+                    </div>
+                    {absentNames.length > 0 && (
+                      <div className="text-xs text-muted-foreground">{absentNames.join(", ")}</div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </Card>
+        <Card>
+          <CardTitle>{t("Monthly summary")}</CardTitle>
+          <div className="mb-3 flex flex-wrap items-end gap-3">
+            <Field label={t("Month")}>
+              <Input type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
+            </Field>
+          </div>
+          {s.employees.length === 0 ? (
+            <EmptyState>{t("Add staff members before taking attendance.")}</EmptyState>
+          ) : (
+            <TableWrap>
+              <thead>
+                <tr>
+                  <th>{t("Staff member")}</th>
+                  <th className="text-center">{t("Present")}</th>
+                  <th className="text-center">{t("Absent")}</th>
+                  <th className="text-center">{t("Late")}</th>
+                  <th className="text-center">{t("Leave")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {monthly.map(({ employee, present, absent, late, leave }) => (
+                  <tr key={employee.id}>
+                    <td className="font-semibold">
+                      {employee.fullName}
+                      <div className="text-xs font-normal text-muted-foreground">
+                        {employee.role}
+                      </div>
+                    </td>
+                    <td className="text-center font-bold">{present}</td>
+                    <td className="text-center font-bold">{absent}</td>
+                    <td className="text-center font-bold">{late}</td>
+                    <td className="text-center font-bold">{leave}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </TableWrap>
+          )}
+        </Card>
+      </div>
     </div>
   );
 }

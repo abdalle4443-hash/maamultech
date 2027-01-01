@@ -30,17 +30,14 @@ import { formatDate, todayISO, uid } from "@/lib/format";
 import { queueAbsenceSms } from "@/lib/backend";
 import { pageHead } from "@/lib/head";
 import { isLate, minutesAfterBell } from "@/lib/attendance-depth";
-import {
-  canEditAttendance,
-  editMinutesLeft,
-  editWindowMinutes,
-} from "@/lib/attendance-window";
+import { canEditAttendance, editMinutesLeft, editWindowMinutes } from "@/lib/attendance-window";
 import { attendancePercentage, compareStudentsByAdmissionNo, countStatuses } from "@/lib/school";
 import { update, useAppState, useSession } from "@/lib/store";
 import { useT } from "@/lib/i18n";
 import type { AttendanceCaseKind, AttendanceStatus } from "@/lib/types";
 import { ATTENDANCE_CASE_KINDS } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { madrasaWeek, monthAttendanceSummary, normalizeOrgType, shiftWeek } from "@/lib/madrasa";
 
 export const Route = createFileRoute("/_school/attendance")({
   head: () => pageHead("Attendance", "Mark daily attendance by class and view past records."),
@@ -84,6 +81,8 @@ function pctTone(pct: number | null): string {
 
 function AttendancePage() {
   const t = useT();
+  const session = useSession();
+  const isMadrasa = normalizeOrgType(session?.orgType) === "madrasa";
   const [tab, setTab] = useState<"take" | "history" | "cases" | "exams">("take");
   return (
     <PageShell
@@ -101,7 +100,11 @@ function AttendancePage() {
         ]}
       />
       {tab === "take" ? (
-        <TakeAttendance />
+        isMadrasa ? (
+          <MadrasaWeekAttendance />
+        ) : (
+          <TakeAttendance />
+        )
       ) : tab === "history" ? (
         <History />
       ) : tab === "cases" ? (
@@ -306,9 +309,7 @@ function TakeAttendance() {
     // (textbee only; with the manual provider this is a no-op and the
     // existing WhatsApp queue is used instead). The queue dedupes by
     // student + date, so re-saving cannot double-send.
-    const absentIds = students
-      .filter((st) => clean[st.id] === "Absent")
-      .map((st) => st.id);
+    const absentIds = students.filter((st) => clean[st.id] === "Absent").map((st) => st.id);
     if (absentIds.length > 0) {
       void queueAbsenceSms({ date, classId, studentIds: absentIds })
         .then((result) => {
@@ -330,9 +331,7 @@ function TakeAttendance() {
           }
         })
         .catch((error) => {
-          toast.error(
-            error instanceof Error ? error.message : t("Could not queue absence SMS."),
-          );
+          toast.error(error instanceof Error ? error.message : t("Could not queue absence SMS."));
         });
     }
   }
@@ -341,9 +340,7 @@ function TakeAttendance() {
     if (!existing) return;
     update((x) => ({
       ...x,
-      attendance: x.attendance.map((r) =>
-        r.id === existing.id ? { ...r, reopened: true } : r,
-      ),
+      attendance: x.attendance.map((r) => (r.id === existing.id ? { ...r, reopened: true } : r)),
     }));
     toast.success(t("Attendance record re-opened"));
   }
@@ -407,9 +404,12 @@ function TakeAttendance() {
         {existing && !canEdit && (
           <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm font-semibold text-destructive">
             <span>
-              {t("This record is locked. Teachers can edit attendance for {minutes} minutes after saving.", {
-                minutes: windowMinutes,
-              })}
+              {t(
+                "This record is locked. Teachers can edit attendance for {minutes} minutes after saving.",
+                {
+                  minutes: windowMinutes,
+                },
+              )}
             </span>
             {isAdmin && (
               <Button size="sm" variant="outline" onClick={reopenRecord}>
@@ -591,11 +591,7 @@ function TakeAttendance() {
               </tbody>
             </TableWrap>
             <div className="sticky bottom-0 -mx-4 mt-3 border-t bg-card px-4 py-3 sm:static sm:mx-0 sm:border-0 sm:p-0">
-              <Button
-                className="h-10 w-full sm:w-auto sm:px-8"
-                onClick={save}
-                disabled={!canEdit}
-              >
+              <Button className="h-10 w-full sm:w-auto sm:px-8" onClick={save} disabled={!canEdit}>
                 {existing ? t("Update record") : t("Save attendance")}
               </Button>
             </div>
@@ -1112,6 +1108,226 @@ function ExamAttendance() {
             {existing ? t("Update record") : t("Save exam attendance")}
           </Button>
         </>
+      )}
+    </Card>
+  );
+}
+
+/**
+ * Phase 33 madrasa weekly attendance (screenshot layout): Sabti–Khamiis
+ * side by side, green tick / red cross / excuse per student per day,
+ * "Dhammaan" mark-all per day, prev/next week, monthly counts + %.
+ * Clicking a cell cycles Present -> Absent -> Excused -> clear.
+ */
+function MadrasaWeekAttendance() {
+  const t = useT();
+  const s = useAppState();
+  const [classId, setClassId] = useState(s.classes[0]?.id ?? "");
+  const [weekDate, setWeekDate] = useState(todayISO());
+  const days = madrasaWeek(weekDate);
+  const students = s.students.filter((st) => st.classId === classId && st.isActive !== false);
+  const month = days[0]!.date.slice(0, 7);
+
+  const statusOf = (studentId: string, date: string) =>
+    s.attendance.find((r) => r.classId === classId && r.date === date)?.entries[studentId];
+
+  function setStatus(studentId: string, date: string, status: AttendanceStatus | null) {
+    update((x) => {
+      const existing = x.attendance.find((r) => r.classId === classId && r.date === date);
+      const entries = { ...(existing?.entries ?? {}) };
+      if (status) entries[studentId] = status;
+      else delete entries[studentId];
+      const record = {
+        id: existing?.id ?? uid(),
+        classId,
+        date,
+        entries,
+        savedAt: new Date().toISOString(),
+        submittedAt: new Date().toISOString(),
+      };
+      return {
+        ...x,
+        attendance: existing
+          ? x.attendance.map((r) => (r.id === existing.id ? { ...r, ...record } : r))
+          : [...x.attendance, record],
+      };
+    });
+    if (status === "Absent") {
+      const absentIds = students
+        .filter((st) => st.id === studentId || statusOf(st.id, date) === "Absent")
+        .map((st) => st.id);
+      void queueAbsenceSms({ date, classId, studentIds: absentIds }).catch(() => undefined);
+    }
+  }
+
+  function cycle(studentId: string, date: string) {
+    const cur = statusOf(studentId, date);
+    setStatus(
+      studentId,
+      date,
+      cur === undefined
+        ? "Present"
+        : cur === "Present"
+          ? "Absent"
+          : cur === "Absent"
+            ? "Excused"
+            : null,
+    );
+  }
+
+  function markAllPresent(date: string) {
+    update((x) => {
+      const existing = x.attendance.find((r) => r.classId === classId && r.date === date);
+      const entries = { ...(existing?.entries ?? {}) };
+      for (const st of students) entries[st.id] = "Present";
+      const record = {
+        id: existing?.id ?? uid(),
+        classId,
+        date,
+        entries,
+        savedAt: new Date().toISOString(),
+        submittedAt: new Date().toISOString(),
+      };
+      return {
+        ...x,
+        attendance: existing
+          ? x.attendance.map((r) => (r.id === existing.id ? { ...r, ...record } : r))
+          : [...x.attendance, record],
+      };
+    });
+  }
+
+  const weekPresent = days.reduce(
+    (n, d) => n + students.filter((st) => statusOf(st.id, d.date) === "Present").length,
+    0,
+  );
+  const weekAbsent = days.reduce(
+    (n, d) => n + students.filter((st) => statusOf(st.id, d.date) === "Absent").length,
+    0,
+  );
+
+  return (
+    <Card>
+      <CardTitle>{t("Weekly attendance")}</CardTitle>
+      <div className="mb-4 grid gap-3 sm:grid-cols-3">
+        <div className="rounded-xl bg-green-600 p-3 text-white">
+          <div className="text-2xl font-extrabold">{weekPresent}</div>
+          <div className="text-xs">{t("Total days attended")}</div>
+        </div>
+        <div className="rounded-xl bg-orange-500 p-3 text-white">
+          <div className="text-2xl font-extrabold">{weekAbsent}</div>
+          <div className="text-xs">{t("Total days absent")}</div>
+        </div>
+        <Field label={t("Class / level")}>
+          <NativeSelect value={classId} onChange={(e) => setClassId(e.target.value)}>
+            {s.classes.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </NativeSelect>
+        </Field>
+      </div>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => setWeekDate(shiftWeek(weekDate, -1))}
+        >
+          ◀ {t("Previous week")}
+        </Button>
+        <span className="text-sm font-semibold">
+          {days[0]!.somali} {formatDate(days[0]!.date)} – {days[5]!.somali}{" "}
+          {formatDate(days[5]!.date)}
+        </span>
+        <Button type="button" variant="outline" onClick={() => setWeekDate(shiftWeek(weekDate, 1))}>
+          {t("Next week")} ▶
+        </Button>
+        <span className="text-xs text-muted-foreground">
+          ✓ {t("Present")} · ✗ {t("Absent")} · {t("Excused")}
+        </span>
+      </div>
+      {students.length === 0 ? (
+        <EmptyState>{t("No students in this class yet.")}</EmptyState>
+      ) : (
+        <TableWrap>
+          <table className="w-full text-sm">
+            <thead>
+              <tr>
+                <th className="text-left">{t("Student")}</th>
+                {days.map((d) => (
+                  <th key={d.date} className="px-1 text-center">
+                    <div>{d.somali}</div>
+                    <div className="text-xs font-normal text-muted-foreground">
+                      {d.date.slice(8)}/{d.date.slice(5, 7)}
+                    </div>
+                    <button
+                      type="button"
+                      className="text-xs font-semibold text-green-700 underline"
+                      onClick={() => markAllPresent(d.date)}
+                    >
+                      ✓ {t("All")}
+                    </button>
+                  </th>
+                ))}
+                <th className="text-center">{t("Present (month)")}</th>
+                <th className="text-center">{t("Absent (month)")}</th>
+                <th className="text-center">%</th>
+              </tr>
+            </thead>
+            <tbody>
+              {students.map((st) => {
+                const sum = monthAttendanceSummary(s.attendance, st.id, month);
+                return (
+                  <tr key={st.id} className="border-t">
+                    <td className="py-2">
+                      <div className="font-semibold text-primary">{st.fullName}</div>
+                      <div className="text-xs text-muted-foreground">{st.admissionNo}</div>
+                    </td>
+                    {days.map((d) => {
+                      const status = statusOf(st.id, d.date);
+                      return (
+                        <td key={d.date} className="px-1 text-center">
+                          <button
+                            type="button"
+                            aria-label={`${st.fullName} ${d.date} ${status ?? ""}`}
+                            onClick={() => cycle(st.id, d.date)}
+                            className={cn(
+                              "grid size-10 place-items-center rounded-lg border-2 text-lg font-extrabold",
+                              status === "Present" && "border-green-500 bg-green-50 text-green-600",
+                              status === "Absent" && "border-red-400 bg-red-50 text-red-500",
+                              status === "Excused" && "border-amber-400 bg-amber-50 text-amber-600",
+                              !status && "border-muted bg-background text-muted-foreground",
+                            )}
+                          >
+                            {status === "Present"
+                              ? "✓"
+                              : status === "Absent"
+                                ? "✗"
+                                : status === "Excused"
+                                  ? "⏳"
+                                  : ""}
+                          </button>
+                        </td>
+                      );
+                    })}
+                    <td className="text-center">
+                      <span className="rounded-full bg-green-100 px-2 py-0.5 text-xs font-bold text-green-700">
+                        {sum.present} {t("days")}
+                      </span>
+                    </td>
+                    <td className="text-center">
+                      <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-bold text-red-600">
+                        {sum.absent} {t("days")}
+                      </span>
+                    </td>
+                    <td className="text-center font-bold">{sum.pct}%</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </TableWrap>
       )}
     </Card>
   );
