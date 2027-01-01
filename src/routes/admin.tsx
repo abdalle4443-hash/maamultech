@@ -55,6 +55,9 @@ function AdminPage() {
   const [newSchoolEmail, setNewSchoolEmail] = useState("");
   const [newSchoolLink, setNewSchoolLink] = useState("");
   const [newSchoolMessage, setNewSchoolMessage] = useState("");
+  // Phase 27: school awaiting delete confirmation + the typed name.
+  const [deleteTarget, setDeleteTarget] = useState<PlatformSchoolRow | null>(null);
+  const [deleteConfirmText, setDeleteConfirmText] = useState("");
 
   const isAdmin = session?.platformRole === "super_admin";
 
@@ -143,25 +146,24 @@ function AdminPage() {
     }
   }
 
-  /** Phase 27: permanently delete a school. Typing the exact name is the
-   *  confirmation; the server checks it again before deleting anything. */
-  async function deleteSchool(school: PlatformSchoolRow) {
-    const typed = window.prompt(
-      `Delete "${school.name}" permanently?\n\n` +
-        `This deletes the school and ALL its data (${school.student_count} students, ` +
-        `invoices, payments, attendance, exams, staff). It cannot be undone.\n\n` +
-        `Type the school name exactly to confirm:`,
-      "",
-    );
-    if (typed === null) return;
-    if (typed.trim() !== school.name) {
-      toast.error("The name did not match. Nothing was deleted.");
-      return;
-    }
+  /** Phase 27: permanently delete a school. Typing the exact name in the
+   *  confirmation dialog is the confirmation; the server checks it again
+   *  before deleting anything. (In-page dialog, not window.prompt, so it
+   *  works the same on phones and in automated browsers.) */
+  function deleteSchool(school: PlatformSchoolRow) {
+    setDeleteTarget(school);
+    setDeleteConfirmText("");
+  }
+
+  async function confirmDeleteSchool() {
+    const school = deleteTarget;
+    if (!school || deleteConfirmText.trim() !== school.name) return;
     setBusy(school.id);
     try {
-      const result = await deletePlatformSchool(school.id, typed.trim());
+      const result = await deletePlatformSchool(school.id, deleteConfirmText.trim());
       toast.success(`"${result.deletedName}" deleted`);
+      setDeleteTarget(null);
+      setDeleteConfirmText("");
       if (inviteSchoolId === school.id) setInviteSchoolId(null);
       await load();
     } catch (e) {
@@ -818,6 +820,53 @@ function AdminPage() {
           )}
         </Card>
       </main>
+      {deleteTarget && (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Delete ${deleteTarget.name}`}
+        >
+          <div className="w-full max-w-md rounded-xl bg-background p-5 shadow-xl">
+            <div className="text-base font-extrabold">Delete “{deleteTarget.name}” permanently?</div>
+            <p className="mt-2 text-sm text-muted-foreground">
+              This deletes the school and ALL its data ({deleteTarget.student_count} students,
+              invoices, payments, attendance, exams, staff). It cannot be undone.
+            </p>
+            <label className="mt-4 block space-y-1 text-sm">
+              Type the school name exactly to confirm:
+              <input
+                className="h-10 w-full rounded-md border bg-background px-3"
+                placeholder={deleteTarget.name}
+                value={deleteConfirmText}
+                onChange={(e) => setDeleteConfirmText(e.target.value)}
+                autoFocus
+              />
+            </label>
+            <div className="mt-4 flex justify-end gap-2">
+              <Button
+                variant="outline"
+                disabled={busy === deleteTarget.id}
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setDeleteConfirmText("");
+                }}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="destructive"
+                disabled={
+                  busy === deleteTarget.id || deleteConfirmText.trim() !== deleteTarget.name
+                }
+                onClick={() => void confirmDeleteSchool()}
+              >
+                {busy === deleteTarget.id ? "Deleting…" : "Delete permanently"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
