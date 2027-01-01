@@ -694,9 +694,10 @@ export interface AppState {
   messageSenderName: string;
   /** Phase 13: how automatic messages leave the school — "manual" keeps
    *  the existing wa.me queue (nothing sends by itself); "textbee" sends
-   *  SMS through the textbee gateway phone; "whatsapp" sends only the
-   *  approved absence template via the WhatsApp Cloud API (exam/invoice
-   *  stay manual). Default "manual" — an admin must opt in per school. */
+   *  SMS through the textbee gateway phone; "whatsapp" sends the four
+   *  approved templates (absence/invoice/exam/homework) via the
+   *  WhatsApp Cloud API, each gated by its trigger below. Default
+   *  "manual" — an admin must opt in per school. */
   smsProvider: "manual" | "textbee" | "whatsapp";
   /** Phase 13: textbee device id to send from (empty = the account's
    *  default device). */
@@ -709,7 +710,12 @@ export interface AppState {
   /** Phase 13.1: which automatic messages may queue. Free 300/month
    *  cannot carry all three — absence is on by default, the others off
    *  until the admin turns them on (or upgrades to Pro). */
-  smsTriggers: { absence: boolean; exam_result: boolean; invoice_reminder: boolean };
+  smsTriggers: {
+    absence: boolean;
+    exam_result: boolean;
+    invoice_reminder: boolean;
+    homework: boolean;
+  };
   sponsorPromises: SponsorPromise[];
   sponsorPayments: SponsorPayment[];
   sponsorDeposits: SponsorDeposit[];

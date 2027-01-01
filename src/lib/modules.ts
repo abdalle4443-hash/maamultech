@@ -21,7 +21,6 @@ import {
   Users,
   CalendarDays,
   Megaphone,
-  Award,
   ScrollText,
   Wallet,
 } from "lucide-react";
@@ -228,16 +227,6 @@ export const MODULES = [
     to: "/announcements",
     icon: Megaphone,
     tone: "bg-tile-6/12 text-tile-6",
-    status: "ready",
-  },
-  {
-    key: "certificates",
-    title: "Certificates",
-    arabic: "الشهادات",
-    somali: "Shahaadooyinka",
-    to: "/certificates",
-    icon: Award,
-    tone: "bg-tile-3/12 text-tile-3",
     status: "ready",
   },
   {

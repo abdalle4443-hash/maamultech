@@ -48,6 +48,7 @@ import {
   postgresQueueAbsenceSms,
   postgresQueueExamSms,
   postgresQueueInvoiceReminders,
+  postgresQueueHomeworkMessages,
   postgresRestoreBackup,
   postgresRestoreBackupFile,
   postgresSmsQueueStats,
@@ -56,10 +57,6 @@ import {
   postgresListAnnouncements,
   postgresCreateAnnouncement,
   postgresDeleteAnnouncement,
-  postgresListCertificates,
-  postgresIssueCertificate,
-  postgresRevokeCertificate,
-  postgresVerifyCertificate,
   postgresImportMobileMoneySms,
   postgresListMobileMoney,
   postgresConfirmMobileMoney,
@@ -398,20 +395,27 @@ export async function queueAbsenceSms(input: {
   return postgresQueueAbsenceSms({ data: input });
 }
 
-/** Queue exam-result SMS for the rows already composed (textbee only; manual = no-op). */
+/** Queue exam-result messages (textbee SMS or WhatsApp template; manual = no-op).
+ *  `detail` is the marks summary used as the template's {{3}}. */
 export async function queueExamSms(input: {
   examKey: string;
-  items: { studentId: string; body: string }[];
+  items: { studentId: string; body: string; detail?: string }[];
 }) {
   return postgresQueueExamSms({ data: input });
 }
 
-/** Queue this month's invoice reminders (textbee only; idempotent per month). */
+/** Queue this month's invoice reminders (textbee SMS or WhatsApp template;
+ *  idempotent per month). `detail` is the balance used as {{3}}. */
 export async function queueInvoiceReminders(input: {
   month: string;
-  items?: { studentId: string; body: string }[];
+  items?: { studentId: string; body: string; detail?: string }[];
 }) {
   return postgresQueueInvoiceReminders({ data: input });
+}
+
+/** Queue homework notices for students marked not-submitted (manual = no-op). */
+export async function queueHomeworkMessages(input: { assignmentId: string; studentIds: string[] }) {
+  return postgresQueueHomeworkMessages({ data: input });
 }
 
 /** SMS queue status for Settings (admin only). */
@@ -456,14 +460,9 @@ export async function restoreBackupFile(file: string) {
   return postgresRestoreBackupFile({ data: { file } });
 }
 
-/* ------------- Phase 19: activity log, announcements, certificates ------------- */
+/* ------------------- Phase 19: activity log, announcements ------------------- */
 
-export type {
-  ActivityLogRow,
-  AnnouncementRow,
-  CertificateRow,
-  CertificateVerification,
-} from "./backend.server";
+export type { ActivityLogRow, AnnouncementRow } from "./backend.server";
 
 /** Activity log — who did what (school admin only). */
 export async function listActivityLog(search = "") {
@@ -489,28 +488,6 @@ export async function createAnnouncement(input: {
 
 export async function deleteAnnouncement(id: string) {
   return postgresDeleteAnnouncement({ data: { id } });
-}
-
-export async function listCertificates() {
-  return postgresListCertificates();
-}
-
-/** Issue a certificate; the returned verifyCode goes in the printed QR link. */
-export async function issueCertificate(input: {
-  studentId: string;
-  title: string;
-  achievement?: string;
-}) {
-  return postgresIssueCertificate({ data: input });
-}
-
-export async function revokeCertificate(id: string) {
-  return postgresRevokeCertificate({ data: { id } });
-}
-
-/** Public QR verification (no login): number + code from the QR link. */
-export async function verifyCertificate(number: string, code: string) {
-  return postgresVerifyCertificate({ data: { number, code } });
 }
 
 /* ------------- Phase 20: mobile-money SMS reconciliation ------------- */

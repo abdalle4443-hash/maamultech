@@ -196,7 +196,7 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
   "Remembered numbers": { so: "Number-rada la xusuustay", ar: "الأرقام المتذكرة" },
   Forget: { so: "Illow", ar: "نسيان" },
   "Classified.": { so: "Waa la kala soocay.", ar: "تم التصنيف." },
-  // ---- Phase 19: announcements, certificates, activity log ----
+  // ---- Phase 19: announcements, activity log ----
   Announcements: { so: "Ogeysiisyada", ar: "الإعلانات" },
   "New announcement": { so: "Ogeysiis cusub", ar: "إعلان جديد" },
   "Who receives it": { so: "Cidda gaadhaysa", ar: "من يستلمه" },
@@ -212,34 +212,13 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
   "No announcements yet.": { so: "Ogeysiis weli ma jiro.", ar: "لا توجد إعلانات بعد." },
   "Announcement published": { so: "Ogeysiisku waa baxay", ar: "تم نشر الإعلان" },
   "Delete this announcement?": { so: "Ma tirtirtaa ogeysiiskan?", ar: "هل تحذف هذا الإعلان؟" },
-  Certificates: { so: "Shahaadooyinka", ar: "الشهادات" },
-  "Issue certificate": { so: "Bixi shahaado", ar: "إصدار شهادة" },
-  "Certificate title": { so: "Cinwaanka shahaadada", ar: "عنوان الشهادة" },
-  "Achievement (optional)": { so: "Guusha (ikhtiyaari)", ar: "الإنجاز (اختياري)" },
   Revoke: { so: "Ka noqo (revoke)", ar: "إلغاء" },
   Revoked: { so: "La joojiyay", ar: "ملغاة" },
-  "Print certificate": { so: "Daabac shahaadada", ar: "طباعة الشهادة" },
-  "Scan the QR code to verify this certificate.": {
-    so: "QR-ka saar si aad u xaqiijiso shahaadadan.",
-    ar: "امسح رمز QR للتحقق من هذه الشهادة.",
-  },
-  "No certificates issued yet.": {
-    so: "Shahaado weli lama bixin.",
-    ar: "لم يتم إصدار شهادات بعد.",
-  },
-  "Revoke this certificate? Its QR code will show Revoked.": {
-    so: "Ma joojinaysaa shahaadadan? QR-keedu wuxuu tusi doonaa La joojiyay.",
-    ar: "هل تلغي هذه الشهادة؟ سيظهر رمز QR أنها ملغاة.",
-  },
   "Activity Log": { so: "Diiwaanka Dhaqdhaqaaqa", ar: "سجل النشاط" },
   "Who did what, and when.": { so: "Cidda wax samaysay iyo goorta.", ar: "من فعل ماذا ومتى." },
   "Only the school administrator can view the activity log.": {
     so: "Maamulaha dugsiga oo keliya ayaa arki kara diiwaanka.",
     ar: "يمكن لمسؤول المدرسة فقط عرض سجل النشاط.",
-  },
-  "Only the school administrator can issue certificates.": {
-    so: "Maamulaha dugsiga oo keliya ayaa bixin kara shahaado.",
-    ar: "يمكن لمسؤول المدرسة فقط إصدار الشهادات.",
   },
   "Search activity…": { so: "Raadi dhaqdhaqaaq…", ar: "ابحث في النشاط…" },
   "No activity recorded yet.": {
@@ -1954,9 +1933,9 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
   "SMS provider": { so: "Bixiyaha SMS", ar: "مزود الرسائل النصية" },
   "Manual (WhatsApp)": { so: "Gacanta (WhatsApp)", ar: "يدوي (واتساب)" },
   "Automatic (textbee)": { so: "Otomaatig ah (textbee)", ar: "تلقائي (textbee)" },
-  "Automatic WhatsApp (absence only)": {
-    so: "WhatsApp otomaatig ah (maqnaansho oo keliya)",
-    ar: "واتساب تلقائي (الغياب فقط)",
+  "Automatic WhatsApp": {
+    so: "WhatsApp otomaatig ah",
+    ar: "واتساب تلقائي",
   },
   "WhatsApp server: configured ✓": {
     so: "Server-ka WhatsApp: waa la dejiyay ✓",
@@ -1967,11 +1946,32 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
       so: "Server-ka WhatsApp: lama dejin — WHATSAPP_ACCESS_TOKEN iyo WHATSAPP_PHONE_NUMBER_ID waa in server-ka lagu dejiyaa.",
       ar: "خادم واتساب: غير معدّ — يجب تعيين WHATSAPP_ACCESS_TOKEN وWHATSAPP_PHONE_NUMBER_ID على الخادم.",
     },
-  "Only absence messages send by themselves, using the approved WhatsApp template. Exam and invoice messages stay manual. Each message is billed by Meta.":
+  "Absence, invoice, exam and homework messages send by themselves on WhatsApp, using the approved templates. Turn on only the ones this school wants. Each message is billed by Meta ($0.004).":
     {
-      so: "Fariimaha maqnaanshaha oo keliya ayaa iskood u dira, iyagoo adeegsanaya template-ka WhatsApp ee la oggolaaday. Fariimaha imtixaanka iyo qaansheegtu gacanta ayay ahaanayaan. Fariin kasta Meta ayaa lacag ka qaadata.",
-      ar: "رسائل الغياب فقط تُرسل تلقائيًا باستخدام قالب واتساب المعتمد. رسائل الامتحانات والفواتير تبقى يدوية. كل رسالة تُحاسب عليها Meta.",
+      so: "Fariimaha maqnaanshaha, qaansheegta, imtixaanka iyo hawl-gurigu WhatsApp ayay iskood ugu diraan, iyagoo adeegsanaya template-yada la oggolaaday. Kuwa dugsigu rabo oo keliya shid. Fariin kasta Meta ayaa $0.004 ka qaadata.",
+      ar: "رسائل الغياب والفواتير والامتحانات والواجبات تُرسل تلقائيًا عبر واتساب باستخدام القوالب المعتمدة. فعّل فقط ما تريده المدرسة. كل رسالة تُحاسب عليها Meta ($0.004).",
     },
+  "Homework messages": { so: "Fariimaha hawl-guriga", ar: "رسائل الواجبات المنزلية" },
+  "Homework message queued for the guardian.": {
+    so: "Fariinta hawl-guriga waa loo safay waalidka.",
+    ar: "تمت إضافة رسالة الواجب إلى قائمة الإرسال لولي الأمر.",
+  },
+  "Could not queue homework message.": {
+    so: "Fariinta hawl-guriga lama safi karin.",
+    ar: "تعذّرت إضافة رسالة الواجب إلى القائمة.",
+  },
+  "{count} invoice reminder messages queued.": {
+    so: "{count} fariin oo xasuusin qaansheeg ah ayaa safka la geliyay.",
+    ar: "تمت إضافة {count} رسالة تذكير بالفواتير إلى القائمة.",
+  },
+  "{count} exam result messages queued.": {
+    so: "{count} fariin oo natiijada imtixaanka ah ayaa safka la geliyay.",
+    ar: "تمت إضافة {count} رسالة نتائج امتحانات إلى القائمة.",
+  },
+  "These exam result messages are already queued.": {
+    so: "Fariimaha natiijada imtixaanka horay ayaa safka loo geliyay.",
+    ar: "رسائل نتائج الامتحانات هذه موجودة في القائمة بالفعل.",
+  },
   "{count} absence WhatsApp messages queued.": {
     so: "{count} fariin WhatsApp oo maqnaansho ah ayaa safka la geliyay.",
     ar: "تمت إضافة {count} رسالة واتساب للغياب إلى القائمة.",
