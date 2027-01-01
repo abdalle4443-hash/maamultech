@@ -29,6 +29,7 @@ import { PrintLogo } from "@/components/school/PrintLogo";
 import {
   clearLocalSchoolData,
   discardUnsavedChanges,
+  refreshSession,
   signOut,
   startSyncLoop,
   syncNow,
@@ -53,6 +54,25 @@ function SchoolLayout() {
   const state = useAppState();
 
   const signedIn = !!session;
+  // Phase 29: do not render modules, run the route guard, or start sync
+  // until the server has confirmed who the cookie session belongs to and
+  // with which role. The localStorage copy can be a previous admin's.
+  const [sessionVerified, setSessionVerified] = useState(false);
+  useEffect(() => {
+    if (!hydrated) return;
+    let live = true;
+    void refreshSession()
+      .catch(() => {
+        // Network hiccup: keep the local session; the server still
+        // enforces every role check on its side.
+      })
+      .finally(() => {
+        if (live) setSessionVerified(true);
+      });
+    return () => {
+      live = false;
+    };
+  }, [hydrated]);
   // Phase 7 (item 7a): a super admin viewing a school has the school's id +
   // name in localStorage ("saafi-admin-viewing-school"). While that key is
   // set they stay inside the school layout instead of being sent to /admin.
@@ -73,12 +93,13 @@ function SchoolLayout() {
     session?.platformRole === "super_admin" && !session.schoolId && !viewingSchool;
 
   useEffect(() => {
-    if (hydrated && !signedIn) navigate({ to: "/" });
-    if (hydrated && isPlatformOnly) navigate({ to: "/admin" });
-  }, [hydrated, signedIn, isPlatformOnly, navigate]);
+    if (!hydrated || !sessionVerified) return;
+    if (!signedIn) navigate({ to: "/" });
+    if (isPlatformOnly) navigate({ to: "/admin" });
+  }, [hydrated, sessionVerified, signedIn, isPlatformOnly, navigate]);
 
   useEffect(() => {
-    if (!hydrated || !session || isPlatformOnly) return;
+    if (!hydrated || !sessionVerified || !session || isPlatformOnly) return;
     const role = session.role;
     const allowed: Record<string, string[]> = {
       student: ["/dashboard", "/announcements"],
@@ -108,13 +129,13 @@ function SchoolLayout() {
     };
     const paths = allowed[role ?? ""];
     if (paths && !paths.includes(pathname)) navigate({ to: "/dashboard" });
-  }, [hydrated, session, isPlatformOnly, pathname, navigate]);
+  }, [hydrated, sessionVerified, session, isPlatformOnly, pathname, navigate]);
 
   // Keep the school's data in step with the database while the app is open.
   useEffect(() => {
-    if (!hydrated || !signedIn || isPlatformOnly) return;
+    if (!hydrated || !sessionVerified || !signedIn || isPlatformOnly) return;
     return startSyncLoop();
-  }, [hydrated, signedIn, isPlatformOnly]);
+  }, [hydrated, sessionVerified, signedIn, isPlatformOnly]);
 
   async function handleSignOut() {
     const result = await signOut();
@@ -130,7 +151,7 @@ function SchoolLayout() {
     navigate({ to: "/" });
   }
 
-  const ready = hydrated && !!session;
+  const ready = hydrated && sessionVerified && !!session;
 
   async function handleExitViewing() {
     try {
