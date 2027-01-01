@@ -96,7 +96,6 @@ function InvitationManagement() {
   const t = useT();
   const session = useSession();
   const schoolState = useAppState();
-  const [email, setEmail] = useState("");
   const [role, setRole] = useState<"teacher" | "cashier" | "parent" | "student" | "school_admin">(
     "teacher",
   );
@@ -125,10 +124,6 @@ function InvitationManagement() {
   async function submit(e: FormEvent) {
     e.preventDefault();
     setMessage("");
-    if (!email.trim()) {
-      setMessage(t("Enter the person's email address."));
-      return;
-    }
     if (role === "parent" && studentIds.length === 0) {
       setMessage(t("Select at least one child for this parent."));
       return;
@@ -143,14 +138,13 @@ function InvitationManagement() {
     }
     setBusy(true);
     try {
-      const result = await createInvitation(email, role, studentIds, classIds);
+      const result = await createInvitation(role, studentIds, classIds);
       setMessage(
-        result.emailSent
-          ? t("Invitation email sent. It expires in 7 days.")
-          : (result.emailMessage ?? t("Invitation created, but email delivery failed.")),
+        t(
+          "Invitation link created. Copy the link and share it — it works once and expires in 7 days.",
+        ),
       );
       setShareLink(result.invitationUrl);
-      setEmail("");
       setStudentIds([]);
       setClassIds([]);
       await load();
@@ -166,9 +160,9 @@ function InvitationManagement() {
     try {
       const result = await resendInvitation(row.id);
       setMessage(
-        result.emailSent
-          ? t("Invitation re-sent. It expires in 7 days.")
-          : (result.emailMessage ?? t("Invitation renewed, but email delivery failed.")),
+        t(
+          "Invitation link created. Copy the link and share it — it works once and expires in 7 days.",
+        ),
       );
       setShareLink(result.invitationUrl);
       await load();
@@ -179,7 +173,7 @@ function InvitationManagement() {
     }
   }
   async function cancel(row: InvitationRow) {
-    if (!window.confirm(t("Cancel the invitation for {email}?", { email: row.email }))) return;
+    if (!window.confirm(t("Cancel this invitation?"))) return;
     setRowBusy(row.id);
     setMessage("");
     try {
@@ -197,17 +191,10 @@ function InvitationManagement() {
       <CardTitle>{t("Staff & student account invitations")}</CardTitle>
       <p className="mb-3 text-sm text-muted-foreground">
         {t(
-          "Invite a teacher, cashier, parent, student or school admin by email. Student accounts are linked to exactly one student record and receive read-only access. Each invitation is school-specific and expires after 7 days.",
+          "Invite a teacher, cashier, parent, student or school admin with a link — no email is needed. Copy the link and share it; they choose their own username and password. Student accounts are linked to exactly one student record and receive read-only access. Each invitation is school-specific, works once and expires after 7 days.",
         )}
       </p>
-      <form onSubmit={submit} className="grid gap-2 sm:grid-cols-[1fr_150px_auto]">
-        <Input
-          type="email"
-          className="h-10"
-          placeholder={t("Invitee's email")}
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-        />
+      <form onSubmit={submit} className="grid gap-2 sm:grid-cols-[1fr_auto]">
         <select
           className="h-10 rounded-md border bg-background px-3 text-sm"
           value={role}
@@ -222,7 +209,7 @@ function InvitationManagement() {
           <option value="school_admin">{t("School Admin")}</option>
         </select>
         <Button type="submit" disabled={busy} className="h-10">
-          {busy ? t("Sending…") : t("Send invitation")}
+          {busy ? t("Please wait…") : t("Create invitation link")}
         </Button>
       </form>
       {(role === "parent" || role === "student") && (
@@ -311,7 +298,7 @@ function InvitationManagement() {
                   className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"
                 >
                   <span>
-                    <strong>{row.email}</strong>
+                    <strong>{row.email || t("Invitation link")}</strong>
                     <span className="ml-2 text-muted-foreground">
                       {row.role === "school_admin" ? t("School Admin") : row.role}
                     </span>
@@ -326,7 +313,7 @@ function InvitationManagement() {
                         disabled={rowBusy === row.id}
                         onClick={() => void resend(row)}
                       >
-                        {t("Resend")}
+                        {t("Renew link")}
                       </Button>
                     )}
                     {(status === "Pending" || status === "Expired") && (
@@ -677,8 +664,8 @@ function ChangePassword() {
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (next.length < 8) {
-      toast.error(t("New password must contain at least 8 characters."));
+    if (next.length < 4) {
+      toast.error(t("New password must contain at least 4 characters."));
       return;
     }
     if (next !== again) {
@@ -711,7 +698,7 @@ function ChangePassword() {
             onChange={(e) => setCurrent(e.target.value)}
           />
         </Field>
-        <Field label={t("New password")} required hint={t("At least 8 characters.")}>
+        <Field label={t("New password")} required hint={t("At least 4 characters.")}>
           <PasswordInput
             className="h-10"
             autoComplete="new-password"
