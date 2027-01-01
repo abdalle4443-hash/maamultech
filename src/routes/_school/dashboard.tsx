@@ -7,7 +7,7 @@ import { assignmentsDueForStudent } from "@/lib/assignments";
 import { schoolTop10 } from "@/lib/report-card";
 import { newestExamSetName } from "@/lib/visual-reports";
 import { AiReportSection } from "@/components/school/ai-report";
-import { Card, CardTitle, EmptyState, SampleNotice } from "@/components/school/ui";
+import { Card, CardTitle, EmptyState } from "@/components/school/ui";
 import { Button } from "@/components/ui/button";
 import { formatDate, money, todayISO } from "@/lib/format";
 import { pageHead } from "@/lib/head";
@@ -251,7 +251,6 @@ function Dashboard() {
 
   return (
     <div className="space-y-5">
-      <SampleNotice />
 
       <div className="no-print flex justify-end">
         <Button variant="outline" onClick={() => window.print()}>

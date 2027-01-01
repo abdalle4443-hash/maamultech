@@ -10,7 +10,6 @@ import {
   Field,
   NativeSelect,
   PageShell,
-  SampleNotice,
   TableWrap,
 } from "@/components/school/ui";
 import { ExportButtons } from "@/components/school/ExportButtons";
@@ -339,7 +338,6 @@ function BatchInvoicesPage() {
         </Button>
       }
     >
-      <SampleNotice />
       <div className="grid gap-4 lg:grid-cols-[1fr_1.3fr]">
         <Card>
           <CardTitle>New batch</CardTitle>

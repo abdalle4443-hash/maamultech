@@ -10,7 +10,6 @@ import {
   Field,
   NativeSelect,
   PageShell,
-  SampleNotice,
   TableWrap,
 } from "@/components/school/ui";
 import { Button } from "@/components/ui/button";
@@ -121,7 +120,6 @@ function LibraryPage() {
         </Button>
       }
     >
-      <SampleNotice />
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
           <CardTitle>Add book</CardTitle>

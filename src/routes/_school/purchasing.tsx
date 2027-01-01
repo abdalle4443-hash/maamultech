@@ -10,7 +10,6 @@ import {
   Field,
   NativeSelect,
   PageShell,
-  SampleNotice,
   TableWrap,
 } from "@/components/school/ui";
 import { Button } from "@/components/ui/button";
@@ -67,7 +66,6 @@ function PurchasingPage() {
         </Button>
       }
     >
-      <SampleNotice />
       <div className="grid gap-4 lg:grid-cols-[1fr_1.5fr]">
         <Card>
           <CardTitle>New supplier</CardTitle>

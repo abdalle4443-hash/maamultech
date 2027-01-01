@@ -11,7 +11,6 @@ import {
   NativeSelect,
   Notice,
   PageShell,
-  SampleNotice,
   TableWrap,
 } from "@/components/school/ui";
 import { Button } from "@/components/ui/button";
@@ -79,7 +78,6 @@ function AccountingPage() {
         </Button>
       }
     >
-      <SampleNotice />
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         {stats.map(([label, v]) => (
           <Card key={label} className="p-3 sm:p-4">

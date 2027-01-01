@@ -10,7 +10,6 @@ import {
   Field,
   NativeSelect,
   PageShell,
-  SampleNotice,
   SegmentTabs,
   TableWrap,
 } from "@/components/school/ui";
@@ -50,7 +49,6 @@ function RegistrationPage() {
   const [tab, setTab] = useState<Tab>("students");
   return (
     <PageShell module="registration" description="Students, sponsors and classes.">
-      <SampleNotice />
       <SegmentTabs
         value={tab}
         onChange={setTab}

@@ -11,7 +11,6 @@ import {
   NativeSelect,
   Notice,
   PageShell,
-  SampleNotice,
   TableWrap,
 } from "@/components/school/ui";
 import { Button } from "@/components/ui/button";
@@ -158,7 +157,6 @@ function UsersPage() {
         </Button>
       }
     >
-      <SampleNotice />
       <InviteStaffCard />
       <UsersTable />
     </PageShell>

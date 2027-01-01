@@ -13,7 +13,6 @@ import {
   NativeSelect,
   PageShell,
   RecordsOnlyNotice,
-  SampleNotice,
   TableWrap,
 } from "@/components/school/ui";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -92,7 +91,6 @@ function PaymentsPage() {
       }
     >
       <RecordsOnlyNotice />
-      <SampleNotice />
       <div className="grid gap-4 lg:grid-cols-[1fr_1.3fr]">
         <Card>
           <CardTitle>Record payment</CardTitle>

@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { KeyRound, Plus, Printer, RotateCcw, Trash2 } from "lucide-react";
+import { KeyRound, Plus, Printer, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 
@@ -11,7 +11,6 @@ import {
   NativeSelect,
   Notice,
   PageShell,
-  SampleNotice,
 } from "@/components/school/ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -40,15 +39,19 @@ import {
 import { backupReasonLabel, formatBackupSize } from "@/lib/backup";
 import { clearSchoolLogoCache, getSchoolLogoDataUrl } from "@/lib/school-logo";
 import { DEFAULT_SMS_TRIGGERS, type SmsTriggerKind } from "@/lib/sms";
-import { clearAllData, discardUnsavedChanges, resetToSampleData, syncNow, update, useAppState, useSession } from "@/lib/store";
+import {
+  clearAllData,
+  discardUnsavedChanges,
+  syncNow,
+  update,
+  useAppState,
+  useSession,
+} from "@/lib/store";
 import { useT } from "@/lib/i18n";
 
 export const Route = createFileRoute("/_school/settings")({
   head: () =>
-    pageHead(
-      "Settings",
-      "School details, classes, subjects and demo data for MaamulTech School Management.",
-    ),
+    pageHead("Settings", "School details, classes and subjects for MaamulTech School Management."),
   component: SettingsPage,
 });
 
@@ -67,17 +70,16 @@ function SettingsPage() {
   return (
     <PageShell
       module="settings"
-      description={t("School details, classes, subjects and demo data.")}
+      description={t("School details, classes and subjects.")}
       actions={
         <Button variant="outline" onClick={() => window.print()}>
           <Printer /> {t("Print")}
         </Button>
       }
     >
-      <SampleNotice />
       <div className="grid gap-4 lg:grid-cols-2">
         <SchoolDetails />
-        <DemoData />
+        <ClearData />
         <NamedList kind="classes" title={t("Classes")} placeholder="e.g. Grade 10" />
         <NamedList kind="subjects" title={t("Subjects")} placeholder="e.g. History" />
         <AttendanceSettingsCard />
@@ -466,9 +468,7 @@ function SchoolDetails() {
       {userCount !== null && (
         <p className="mb-3 text-sm text-muted-foreground">
           {t("Users")}: {userCount.active}
-          {userCount.total > userCount.active
-            ? ` (${userCount.total} ${t("total")})`
-            : ""}
+          {userCount.total > userCount.active ? ` (${userCount.total} ${t("total")})` : ""}
         </p>
       )}
       <form onSubmit={save} className="grid gap-3 sm:grid-cols-2">
@@ -532,62 +532,45 @@ function SchoolDetails() {
   );
 }
 
-function DemoData() {
+function ClearData() {
   const t = useT();
-  const s = useAppState();
   const session = useSession();
   if (session?.role !== "school_admin") {
     return (
       <Card>
-        <CardTitle>{t("Demo data")}</CardTitle>
+        <CardTitle>{t("Clear all data")}</CardTitle>
         <p className="text-sm text-muted-foreground">
-          {t("Only the school administrator can clear or replace the school's records.")}
+          {t("Only the school administrator can clear the school's records.")}
         </p>
       </Card>
     );
   }
   return (
     <Card>
-      <CardTitle>{t("Demo data")}</CardTitle>
+      <CardTitle>{t("Clear all data")}</CardTitle>
       <Notice tone="warning" className="mb-3">
         {t(
-          "Demo records are stored in this school workspace. They are fictional and should be cleared before entering real school records.",
+          "This permanently deletes every record in this school workspace (students, invoices, payments, attendance…). Use it only if you are completely sure.",
         )}
       </Notice>
-      <div className="flex flex-col gap-2 sm:flex-row">
-        <Button
-          variant="destructive"
-          className="h-10"
-          onClick={() => {
-            if (
-              !window.confirm(
-                t(
-                  "Remove ALL records (students, invoices, payments, attendance…)? This cannot be undone.",
-                ),
-              )
+      <Button
+        variant="destructive"
+        className="h-10"
+        onClick={() => {
+          if (
+            !window.confirm(
+              t(
+                "Remove ALL records (students, invoices, payments, attendance…)? This cannot be undone.",
+              ),
             )
-              return;
-            clearAllData();
-            toast.success(t("All data cleared — you can now enter real school data"));
-          }}
-        >
-          <Trash2 /> {t("Clear all data")}
-        </Button>
-        <Button
-          variant="outline"
-          className="h-10"
-          onClick={() => {
-            if (!window.confirm(t("Replace everything with the sample data?"))) return;
-            resetToSampleData();
-            toast.success(t("Sample data loaded"));
-          }}
-        >
-          <RotateCcw /> {t("Load sample data")}
-        </Button>
-      </div>
-      <p className="mt-2 text-xs text-muted-foreground">
-        {s.sampleData ? t("Sample data is currently loaded.") : t("Sample data is not loaded.")}
-      </p>
+          )
+            return;
+          clearAllData();
+          toast.success(t("All data cleared — you can now enter real school data"));
+        }}
+      >
+        <Trash2 /> {t("Clear all data")}
+      </Button>
     </Card>
   );
 }
@@ -793,8 +776,7 @@ function AttendanceSettingsCard() {
       toast.error(t("Keep at least one attendance status enabled."));
       return;
     }
-    const windowMinutes =
-      editWindow === "custom" ? Number(editWindowCustom) : Number(editWindow);
+    const windowMinutes = editWindow === "custom" ? Number(editWindowCustom) : Number(editWindow);
     if (!Number.isFinite(windowMinutes) || windowMinutes < 1 || windowMinutes > 480) {
       toast.error(t("Edit window must be between 1 and 480 minutes."));
       return;
@@ -925,9 +907,7 @@ function SmsSettings() {
       setStats(await smsQueueStats());
       setStatsError("");
     } catch (error) {
-      setStatsError(
-        error instanceof Error ? error.message : "Could not load SMS status.",
-      );
+      setStatsError(error instanceof Error ? error.message : "Could not load SMS status.");
     }
   }, []);
 
@@ -979,9 +959,7 @@ function SmsSettings() {
       await sendTestSms({ phone: testPhone.trim(), message: testMessage.trim() });
       toast.success(t("Test SMS sent. Check the phone."));
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : t("The test SMS could not be sent."),
-      );
+      toast.error(error instanceof Error ? error.message : t("The test SMS could not be sent."));
     } finally {
       setBusy(false);
     }

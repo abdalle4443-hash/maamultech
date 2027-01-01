@@ -21,7 +21,6 @@ import {
   NativeSelect,
   Notice,
   PageShell,
-  SampleNotice,
   TableWrap,
 } from "@/components/school/ui";
 import { Button } from "@/components/ui/button";
@@ -127,7 +126,6 @@ function FilesPage() {
           "The register below describes paper files and where they are kept. Real files can be uploaded in the “Uploaded files” section below.",
         )}
       </Notice>
-      <SampleNotice />
       <div className="grid gap-4 lg:grid-cols-[1fr_1.5fr]">
         <Card>
           <CardTitle>Add document record</CardTitle>
