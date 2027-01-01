@@ -40,14 +40,14 @@ describe("invitations without a session", () => {
   it("creating a school invite needs a signed-in super-admin", async () => {
     await expect(
       postgresCreateInvite({
-        data: { email: "a@test.com", role: "school_admin", schoolName: "S" },
+        data: { role: "school_admin", schoolName: "S" },
       }),
     ).rejects.toThrow(/sign in again/);
   });
   it("creating a staff invite needs a signed-in school admin", async () => {
-    await expect(
-      postgresCreateInvite({ data: { email: "a@test.com", role: "teacher" } }),
-    ).rejects.toThrow(/sign in again/);
+    await expect(postgresCreateInvite({ data: { role: "teacher" } })).rejects.toThrow(
+      /sign in again/,
+    );
   });
   it("listing invites needs a session", async () => {
     await expect(postgresListInvites()).rejects.toThrow(/sign in again/);
@@ -63,23 +63,18 @@ describe("invitation input validation without a database", () => {
   });
   it("accept rejects a missing token before any database call", async () => {
     await expect(
-      postgresAcceptInvite({ data: { token: "", fullName: "A", password: "password1" } }),
+      postgresAcceptInvite({ data: { token: "", fullName: "A", password: "1234" } }),
     ).rejects.toThrow(/Invalid invitation link/);
-  });
-  it("create rejects a bad email before checking the session", async () => {
-    await expect(
-      postgresCreateInvite({ data: { email: "not-an-email", role: "teacher" } }),
-    ).rejects.toThrow(/valid email/);
   });
   it("create rejects an invalid role before checking the session", async () => {
     await expect(
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      postgresCreateInvite({ data: { email: "a@test.com", role: "parent" as any } }),
+      postgresCreateInvite({ data: { role: "parent" as any } }),
     ).rejects.toThrow(/Invalid invitation role/);
   });
   it("create rejects a school invite without a school name", async () => {
-    await expect(
-      postgresCreateInvite({ data: { email: "a@test.com", role: "school_admin" } }),
-    ).rejects.toThrow(/school's name/);
+    await expect(postgresCreateInvite({ data: { role: "school_admin" } })).rejects.toThrow(
+      /school's name/,
+    );
   });
 });
