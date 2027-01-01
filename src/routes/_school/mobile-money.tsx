@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { CheckCircle2, ClipboardPaste, EyeOff, Wallet } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { Bell, CheckCircle2, EyeOff, Wallet } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
 import {
@@ -22,8 +22,12 @@ import {
   listSmsDevices,
   revokeSmsDevice,
   ignoreMobileMoney,
-  importMobileMoneySms,
   listMobileMoney,
+  classifyMobileMoney,
+  updateMoneyNotification,
+  saveMobileMoneyPayee,
+  deleteMobileMoneyPayee,
+  deleteScopeRule,
   setMobileMoneyThreshold,
   type MobileMoneyOverview,
   type MobileMoneyRow,
@@ -36,8 +40,12 @@ import {
   EXPENSE_CATEGORIES,
   EXPENSE_CATEGORY_LABEL,
   PROVIDER_LABEL,
+  groupUndecidedByPhone,
+  moneyReportCsv,
   type ExpenseCategory,
+  type ReportPeriod,
 } from "@/lib/mobile-money";
+import { canUseFinance } from "@/lib/permissions";
 import { summarizeInvoice } from "@/lib/school";
 import { useAppState, useSession } from "@/lib/store";
 
@@ -45,7 +53,7 @@ export const Route = createFileRoute("/_school/mobile-money")({
   head: () =>
     pageHead(
       "Mobile Money",
-      "Paste Zaad, eDahab or EVC Plus SMS and match fee payments to student invoices.",
+      "Zaad, eDahab and EVC Plus payments from the school phone, matched to student invoices.",
     ),
   component: MobileMoneyPage,
 });
@@ -64,8 +72,17 @@ function MobileMoneyPage() {
   const state = useAppState();
   const [overview, setOverview] = useState<MobileMoneyOverview | null>(null);
   const [loading, setLoading] = useState(true);
-  const [paste, setPaste] = useState("");
-  const [importing, setImporting] = useState(false);
+  const [remember, setRemember] = useState<Record<string, boolean>>({});
+  const [period, setPeriod] = useState<ReportPeriod>("monthly");
+  const [showPersonal, setShowPersonal] = useState(false);
+  const [payeeForm, setPayeeForm] = useState({
+    id: "",
+    name: "",
+    phone: "",
+    category: "rent" as ExpenseCategory,
+    expectedAmount: "",
+    dayOfMonth: "",
+  });
   const [choice, setChoice] = useState<Record<string, string>>({});
   const [usdAmount, setUsdAmount] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState("");
@@ -76,7 +93,7 @@ function MobileMoneyPage() {
   const [deviceName, setDeviceName] = useState("");
   const [newToken, setNewToken] = useState("");
 
-  const canUse = session?.role === "school_admin" || session?.role === "cashier";
+  const canUse = canUseFinance(session?.role);
 
   const openInvoices = useMemo(
     () =>
@@ -134,28 +151,6 @@ function MobileMoneyPage() {
       setDevices(await listSmsDevices().catch(() => devices));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not revoke the phone.");
-    }
-  }
-
-  async function importSms(event: FormEvent) {
-    event.preventDefault();
-    setImporting(true);
-    try {
-      const r = await importMobileMoneySms(paste);
-      toast.success(
-        t("{imported} SMS imported: {matched} matched, {pending} to confirm, {dup} duplicates.", {
-          imported: r.imported,
-          matched: r.autoMatched,
-          pending: r.needsConfirm,
-          dup: r.duplicates,
-        }),
-      );
-      setPaste("");
-      await load();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not import those SMS.");
-    } finally {
-      setImporting(false);
     }
   }
 
@@ -217,6 +212,79 @@ function MobileMoneyPage() {
     }
   }
 
+  async function classify(
+    input: { id?: string; phone?: string },
+    scope: "school" | "personal",
+    key: string,
+  ) {
+    setBusyId(key);
+    try {
+      await classifyMobileMoney({ ...input, scope, remember: !!remember[key] });
+      toast.success(t("Classified."));
+      await load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not classify.");
+    } finally {
+      setBusyId("");
+    }
+  }
+
+  async function dismissNotification(id: string) {
+    try {
+      await updateMoneyNotification(id, "dismissed");
+      await load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not dismiss.");
+    }
+  }
+
+  async function savePayee() {
+    try {
+      await saveMobileMoneyPayee({
+        id: payeeForm.id || undefined,
+        name: payeeForm.name,
+        phone: payeeForm.phone,
+        category: payeeForm.category,
+        expectedAmount: payeeForm.expectedAmount ? Number(payeeForm.expectedAmount) : null,
+        dayOfMonth: payeeForm.dayOfMonth ? Number(payeeForm.dayOfMonth) : null,
+      });
+      toast.success(t("Payee saved."));
+      setPayeeForm({
+        id: "",
+        name: "",
+        phone: "",
+        category: "rent",
+        expectedAmount: "",
+        dayOfMonth: "",
+      });
+      await load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not save the payee.");
+    }
+  }
+
+  async function removePayee(id: string) {
+    try {
+      await deleteMobileMoneyPayee(id);
+      toast.success(t("Payee removed. Past transactions are kept."));
+      await load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not remove the payee.");
+    }
+  }
+
+  function downloadReportCsv() {
+    if (!overview) return;
+    const report = overview.reports[period];
+    const blob = new Blob([moneyReportCsv(report)], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `maamultech-money-${period}-${report.from}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
   const summary = overview?.summary;
   const pending = (overview?.rows ?? []).filter((r) => r.status === "needs_confirm");
   const rest = (overview?.rows ?? []).filter((r) => r.status !== "needs_confirm");
@@ -274,6 +342,102 @@ function MobileMoneyPage() {
       )}
 
       <Card>
+        <CardTitle>
+          <Bell className="mr-1 inline size-5" /> {t("Money notifications")}
+          {(overview?.notificationCount ?? 0) > 0 && (
+            <span className="ml-2 rounded-full bg-red-600 px-2 py-0.5 text-xs font-bold text-white">
+              {overview!.notificationCount}
+            </span>
+          )}
+        </CardTitle>
+        {!overview || overview.notifications.length === 0 ? (
+          <EmptyState>{t("No new money notifications.")}</EmptyState>
+        ) : (
+          <div className="grid gap-3">
+            {groupUndecidedByPhone(overview.notifications.map((n) => n.txn)).map((group) => {
+              const notifs = overview.notifications.filter((n) =>
+                group.rows.some((r) => r.id === n.txnId),
+              );
+              const first = notifs[0]!;
+              const bulk = group.count > 1;
+              const key = bulk ? `phone-${group.phone}` : first.txnId;
+              return (
+                <div key={key} className="rounded-xl border p-3">
+                  <p className="font-semibold">
+                    {bulk
+                      ? `${first.personName || group.phone} · ${t("{count} transaction(s) from this number", { count: group.count })} · ${money(group.totalUsd)}${group.totalSlsh ? ` + ${group.totalSlsh.toLocaleString()} SLSH` : ""}`
+                      : `${amountLabel(first.txn)} · ${first.personName || first.txn.counterpartyName || first.phone || ""}${first.phone ? ` · ${first.phone}` : ""}`}
+                  </p>
+                  {first.registered && (
+                    <p className="text-xs text-muted-foreground">{t("Registered in the system")}</p>
+                  )}
+                  {!bulk && (
+                    <p className="mt-1 break-words text-xs text-muted-foreground">
+                      {first.txn.raw}
+                    </p>
+                  )}
+                  <p className="mt-2 text-sm font-medium">
+                    {t("Is this money yours (personal) or the school's?")}
+                  </p>
+                  <label className="mt-2 flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={!!remember[key]}
+                      onChange={(e) => setRemember((r) => ({ ...r, [key]: e.target.checked }))}
+                    />
+                    {t("Remember this number")}
+                  </label>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      disabled={busyId === key}
+                      onClick={() =>
+                        void classify(
+                          bulk ? { phone: group.phone } : { id: first.txnId },
+                          "school",
+                          key,
+                        )
+                      }
+                    >
+                      {t("School money")}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={busyId === key}
+                      onClick={() =>
+                        void classify(
+                          bulk ? { phone: group.phone } : { id: first.txnId },
+                          "personal",
+                          key,
+                        )
+                      }
+                    >
+                      {t("Personal money")}
+                    </Button>
+                    {!bulk && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        onClick={() => void dismissNotification(first.id)}
+                      >
+                        {t("Dismiss")}
+                      </Button>
+                    )}
+                  </div>
+                  {bulk && (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {t("Classify all from this number")}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Card>
+
+      <Card>
         <CardTitle>{t("Expense report (this month)")}</CardTitle>
         {overview && overview.expenseReport.rows.length > 0 ? (
           <TableWrap>
@@ -318,6 +482,203 @@ function MobileMoneyPage() {
             </Button>
           </div>
         </div>
+      </Card>
+
+      <Card>
+        <CardTitle>
+          {t("Money reports")} · {t("School money only")}
+        </CardTitle>
+        <div className="mb-3 flex flex-wrap gap-2">
+          {(["daily", "weekly", "monthly"] as ReportPeriod[]).map((p) => (
+            <Button
+              key={p}
+              type="button"
+              variant={period === p ? "default" : "outline"}
+              size="sm"
+              onClick={() => setPeriod(p)}
+            >
+              {t(p === "daily" ? "Daily" : p === "weekly" ? "Weekly" : "Monthly")}
+            </Button>
+          ))}
+          <Button type="button" variant="outline" size="sm" onClick={downloadReportCsv}>
+            {t("Download CSV")}
+          </Button>
+          <Button type="button" variant="outline" size="sm" onClick={() => window.print()}>
+            {t("Print")}
+          </Button>
+        </div>
+        {overview && (
+          <>
+            <p className="mb-2 text-sm text-muted-foreground">
+              {overview.reports[period].from} — {overview.reports[period].to} · {t("Transactions")}:{" "}
+              {overview.reports[period].count}
+            </p>
+            <TableWrap>
+              <table className="w-full text-sm">
+                <tbody>
+                  <tr className="border-b">
+                    <td className="py-2 pr-2">{t("Received (USD)")}</td>
+                    <td className="py-2 font-semibold">
+                      {money(overview.reports[period].receivedUsd)}
+                    </td>
+                    <td className="py-2">
+                      {overview.reports[period].receivedSlsh.toLocaleString()} SLSH
+                    </td>
+                  </tr>
+                  <tr className="border-b">
+                    <td className="py-2 pr-2">{t("Fees received")}</td>
+                    <td className="py-2 font-semibold">
+                      {money(overview.reports[period].feesUsd)}
+                    </td>
+                    <td className="py-2">
+                      {overview.reports[period].feesSlsh.toLocaleString()} SLSH
+                    </td>
+                  </tr>
+                  <tr className="border-b">
+                    <td className="py-2 pr-2">{t("Sent (USD)")}</td>
+                    <td className="py-2 font-semibold">
+                      {money(overview.reports[period].sentUsd)}
+                    </td>
+                    <td className="py-2">
+                      {overview.reports[period].sentSlsh.toLocaleString()} SLSH
+                    </td>
+                  </tr>
+                  <tr className="border-b">
+                    <td className="py-2 pr-2 font-bold">{t("Net")}</td>
+                    <td className="py-2 font-bold">{money(overview.reports[period].netUsd)}</td>
+                    <td className="py-2 font-bold">
+                      {overview.reports[period].netSlsh.toLocaleString()} SLSH
+                    </td>
+                  </tr>
+                  {overview.reports[period].byCategory.map((r) => (
+                    <tr key={r.category} className="border-b last:border-0">
+                      <td className="py-2 pr-2">
+                        {r.category === "uncategorized"
+                          ? t("Uncategorized")
+                          : t(EXPENSE_CATEGORY_LABEL[r.category])}{" "}
+                        ({r.count})
+                      </td>
+                      <td className="py-2">{money(r.totalUsd)}</td>
+                      <td className="py-2">{r.totalSlsh.toLocaleString()} SLSH</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </TableWrap>
+          </>
+        )}
+      </Card>
+
+      <Card>
+        <CardTitle>{t("Registered payees")}</CardTitle>
+        <p className="mb-3 text-sm text-muted-foreground">
+          {t(
+            "Register rent, electricity, water and other regular payments. Money sent to them is school money automatically, in their category — no notification.",
+          )}
+        </p>
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          <Field label={t("Name")}>
+            <Input
+              value={payeeForm.name}
+              onChange={(e) => setPayeeForm((f) => ({ ...f, name: e.target.value }))}
+              placeholder="Mulkiilaha guriga"
+            />
+          </Field>
+          <Field label={t("Phone number")}>
+            <Input
+              value={payeeForm.phone}
+              onChange={(e) => setPayeeForm((f) => ({ ...f, phone: e.target.value }))}
+              placeholder="063…"
+            />
+          </Field>
+          <Field label={t("Category")}>
+            <NativeSelect
+              value={payeeForm.category}
+              onChange={(e) =>
+                setPayeeForm((f) => ({ ...f, category: e.target.value as ExpenseCategory }))
+              }
+            >
+              {EXPENSE_CATEGORIES.map((c) => (
+                <option key={c} value={c}>
+                  {t(EXPENSE_CATEGORY_LABEL[c])}
+                </option>
+              ))}
+            </NativeSelect>
+          </Field>
+          <Field label={t("Expected amount (USD)")}>
+            <Input
+              type="number"
+              min="0"
+              step="0.01"
+              value={payeeForm.expectedAmount}
+              onChange={(e) => setPayeeForm((f) => ({ ...f, expectedAmount: e.target.value }))}
+            />
+          </Field>
+          <Field label={t("Day of month")}>
+            <Input
+              type="number"
+              min="1"
+              max="31"
+              value={payeeForm.dayOfMonth}
+              onChange={(e) => setPayeeForm((f) => ({ ...f, dayOfMonth: e.target.value }))}
+            />
+          </Field>
+          <div className="flex items-end">
+            <Button type="button" onClick={() => void savePayee()}>
+              {t("Add payee")}
+            </Button>
+          </div>
+        </div>
+        {(overview?.payees.length ?? 0) === 0 ? (
+          <EmptyState>{t("No payees registered yet.")}</EmptyState>
+        ) : (
+          <ul className="mt-3 grid gap-2 text-sm">
+            {(overview?.payees ?? []).map((payee) => (
+              <li
+                key={payee.id}
+                className="flex flex-wrap items-center gap-x-3 rounded-xl border p-3"
+              >
+                <span className="font-semibold">{payee.name}</span>
+                <span>{payee.phone}</span>
+                <span>{t(EXPENSE_CATEGORY_LABEL[payee.category])}</span>
+                {payee.expectedAmount !== null && <span>{money(payee.expectedAmount)}</span>}
+                {payee.dayOfMonth !== null && <span>· {payee.dayOfMonth}</span>}
+                <span className="text-muted-foreground">
+                  {t("Last payment")}:{" "}
+                  {payee.lastPaymentAt
+                    ? `${payee.lastPaymentAt} · ${money(payee.lastPaymentAmount ?? 0)}`
+                    : "—"}{" "}
+                  · {t("This month")}: {money(payee.totalThisMonthUsd)} ({payee.paymentsThisMonth})
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() =>
+                    setPayeeForm({
+                      id: payee.id,
+                      name: payee.name,
+                      phone: payee.phone,
+                      category: payee.category,
+                      expectedAmount: payee.expectedAmount?.toString() ?? "",
+                      dayOfMonth: payee.dayOfMonth?.toString() ?? "",
+                    })
+                  }
+                >
+                  {t("Edit")}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => void removePayee(payee.id)}
+                >
+                  {t("Delete")}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
       </Card>
 
       <Card>
@@ -381,8 +742,12 @@ function MobileMoneyPage() {
         </div>
         {newToken && (
           <Notice tone="warning">
-            <span className="font-semibold">{t("Copy this code now — it is shown only once.")}</span>
-            <code className="mt-1 block break-all rounded bg-background p-2 text-xs">{newToken}</code>
+            <span className="font-semibold">
+              {t("Copy this code now — it is shown only once.")}
+            </span>
+            <code className="mt-1 block break-all rounded bg-background p-2 text-xs">
+              {newToken}
+            </code>
           </Notice>
         )}
         {devices.length > 0 && (
@@ -393,11 +758,18 @@ function MobileMoneyPage() {
                 <span>
                   {d.simLabel ? `${d.simLabel} · ` : ""}
                   {t("Last seen")}:{" "}
-                  {d.lastSeenAt ? new Date(d.lastSeenAt).toLocaleString() : t("Never connected yet")}
+                  {d.lastSeenAt
+                    ? new Date(d.lastSeenAt).toLocaleString()
+                    : t("Never connected yet")}
                   {d.revoked ? ` · ${t("Revoked")}` : ""}
                 </span>
                 {!d.revoked && (
-                  <Button type="button" variant="outline" size="sm" onClick={() => void removeDevice(d.id)}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void removeDevice(d.id)}
+                  >
                     {t("Revoke")}
                   </Button>
                 )}
@@ -405,32 +777,6 @@ function MobileMoneyPage() {
             ))}
           </ul>
         )}
-      </Card>
-
-      <Card>
-        <CardTitle>
-          <ClipboardPaste className="mr-1 inline size-5" /> {t("Paste payment SMS")}
-        </CardTitle>
-        <p className="mb-3 text-sm text-muted-foreground">
-          {t(
-            "Copy the Zaad, eDahab or EVC Plus SMS from the school phone and paste them here. An exact match marks the invoice paid by itself; anything unclear waits for you below.",
-          )}
-        </p>
-        <form onSubmit={importSms} className="grid gap-3">
-          <textarea
-            value={paste}
-            onChange={(e) => setPaste(e.target.value)}
-            rows={5}
-            required
-            placeholder="[Zaad Service] Waxaad $15 ka heshay 063…"
-            className="w-full rounded-md border bg-background px-3 py-2 text-sm"
-          />
-          <div>
-            <Button type="submit" disabled={importing || !paste.trim()}>
-              {importing ? t("Loading…") : t("Import and match")}
-            </Button>
-          </div>
-        </form>
       </Card>
 
       {loading ? (
@@ -454,7 +800,9 @@ function MobileMoneyPage() {
                         <Field label={t("Category")}>
                           <NativeSelect
                             value={catChoice[row.id] || row.category || "other"}
-                            onChange={(e) => setCatChoice((c) => ({ ...c, [row.id]: e.target.value }))}
+                            onChange={(e) =>
+                              setCatChoice((c) => ({ ...c, [row.id]: e.target.value }))
+                            }
                           >
                             {EXPENSE_CATEGORIES.map((c) => (
                               <option key={c} value={c}>
@@ -467,7 +815,9 @@ function MobileMoneyPage() {
                           <Field label={t("Staff member")}>
                             <NativeSelect
                               value={empChoice[row.id] || row.employeeId || ""}
-                              onChange={(e) => setEmpChoice((c) => ({ ...c, [row.id]: e.target.value }))}
+                              onChange={(e) =>
+                                setEmpChoice((c) => ({ ...c, [row.id]: e.target.value }))
+                              }
                             >
                               <option value="">—</option>
                               {state.employees.map((e) => (
@@ -479,60 +829,69 @@ function MobileMoneyPage() {
                           </Field>
                         )}
                         <div className="flex items-end gap-2">
-                          <Button type="button" disabled={busyId === row.id} onClick={() => void categorize(row)}>
+                          <Button
+                            type="button"
+                            disabled={busyId === row.id}
+                            onClick={() => void categorize(row)}
+                          >
                             <CheckCircle2 className="mr-1 size-4" /> {t("Save")}
                           </Button>
-                          <Button type="button" variant="outline" disabled={busyId === row.id} onClick={() => void ignore(row)}>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            disabled={busyId === row.id}
+                            onClick={() => void ignore(row)}
+                          >
                             <EyeOff className="mr-1 size-4" /> {t("Not a fee")}
                           </Button>
                         </div>
                       </div>
                     ) : (
-                    <div className="mt-3 grid gap-2 sm:grid-cols-[1fr_auto_auto]">
-                      <Field label={t("Invoice")}>
-                        <NativeSelect
-                          value={choice[row.id] || row.candidates[0]?.invoiceId || ""}
-                          onChange={(e) => setChoice((c) => ({ ...c, [row.id]: e.target.value }))}
-                        >
-                          <option value="">—</option>
-                          {openInvoices.map((o) => (
-                            <option key={o.inv.id} value={o.inv.id}>
-                              {o.student?.fullName ?? "?"} · {o.inv.number} · {money(o.balance)}
-                            </option>
-                          ))}
-                        </NativeSelect>
-                      </Field>
-                      {row.currency === "SLSH" && (
-                        <Field label={t("Amount in USD")}>
-                          <Input
-                            type="number"
-                            min="0"
-                            step="0.01"
-                            value={usdAmount[row.id] ?? ""}
-                            onChange={(e) =>
-                              setUsdAmount((c) => ({ ...c, [row.id]: e.target.value }))
-                            }
-                          />
+                      <div className="mt-3 grid gap-2 sm:grid-cols-[1fr_auto_auto]">
+                        <Field label={t("Invoice")}>
+                          <NativeSelect
+                            value={choice[row.id] || row.candidates[0]?.invoiceId || ""}
+                            onChange={(e) => setChoice((c) => ({ ...c, [row.id]: e.target.value }))}
+                          >
+                            <option value="">—</option>
+                            {openInvoices.map((o) => (
+                              <option key={o.inv.id} value={o.inv.id}>
+                                {o.student?.fullName ?? "?"} · {o.inv.number} · {money(o.balance)}
+                              </option>
+                            ))}
+                          </NativeSelect>
                         </Field>
-                      )}
-                      <div className="flex items-end gap-2">
-                        <Button
-                          type="button"
-                          disabled={busyId === row.id}
-                          onClick={() => void confirm(row)}
-                        >
-                          <CheckCircle2 className="mr-1 size-4" /> {t("Confirm payment")}
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          disabled={busyId === row.id}
-                          onClick={() => void ignore(row)}
-                        >
-                          <EyeOff className="mr-1 size-4" /> {t("Not a fee")}
-                        </Button>
+                        {row.currency === "SLSH" && (
+                          <Field label={t("Amount in USD")}>
+                            <Input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              value={usdAmount[row.id] ?? ""}
+                              onChange={(e) =>
+                                setUsdAmount((c) => ({ ...c, [row.id]: e.target.value }))
+                              }
+                            />
+                          </Field>
+                        )}
+                        <div className="flex items-end gap-2">
+                          <Button
+                            type="button"
+                            disabled={busyId === row.id}
+                            onClick={() => void confirm(row)}
+                          >
+                            <CheckCircle2 className="mr-1 size-4" /> {t("Confirm payment")}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            disabled={busyId === row.id}
+                            onClick={() => void ignore(row)}
+                          >
+                            <EyeOff className="mr-1 size-4" /> {t("Not a fee")}
+                          </Button>
+                        </div>
                       </div>
-                    </div>
                     )}
                   </div>
                 ))}
@@ -540,8 +899,78 @@ function MobileMoneyPage() {
             </Card>
           )}
 
+          {session?.role === "school_admin" && (
+            <Card>
+              <CardTitle>{t("Personal (hidden)")}</CardTitle>
+              <p className="mb-3 text-sm text-muted-foreground">
+                {t("Personal money is not in history, totals or reports.")}
+              </p>
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={showPersonal}
+                  onChange={(e) => setShowPersonal(e.target.checked)}
+                />
+                {t("Show personal transactions")} ({overview?.personalRows.length ?? 0})
+              </label>
+              {showPersonal && (
+                <ul className="mt-3 grid gap-2 text-sm">
+                  {(overview?.personalRows ?? []).map((row) => (
+                    <li
+                      key={row.id}
+                      className="flex flex-wrap items-center gap-x-3 rounded-xl border p-3"
+                    >
+                      <span>{row.date ?? row.createdAt.slice(0, 10)}</span>
+                      <span className="font-semibold">{amountLabel(row)}</span>
+                      <span>{row.counterpartyName || row.counterpartyPhone || "—"}</span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={busyId === row.id}
+                        onClick={() => void classify({ id: row.id }, "school", row.id)}
+                      >
+                        {t("Move to school money")}
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {(overview?.scopeRules.length ?? 0) > 0 && (
+                <>
+                  <p className="mt-4 font-semibold">{t("Remembered numbers")}</p>
+                  <ul className="mt-1 grid gap-1 text-sm">
+                    {(overview?.scopeRules ?? []).map((rule) => (
+                      <li key={rule.phone} className="flex flex-wrap items-center gap-x-2">
+                        <span className="font-semibold">{rule.phone}</span>
+                        <span>
+                          {rule.personName ? `${rule.personName} · ` : ""}
+                          {t(rule.scope === "school" ? "School money" : "Personal money")}
+                        </span>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() =>
+                            void deleteScopeRule(rule.phone)
+                              .then(load)
+                              .catch(() => undefined)
+                          }
+                        >
+                          {t("Forget")}
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </Card>
+          )}
+
           <Card>
-            <CardTitle>{t("Mobile-money history")}</CardTitle>
+            <CardTitle>
+              {t("Mobile-money history")} · {t("School money only")}
+            </CardTitle>
             {rest.length === 0 ? (
               <EmptyState>{t("No mobile-money SMS imported yet.")}</EmptyState>
             ) : (
@@ -578,36 +1007,48 @@ function MobileMoneyPage() {
                           {row.direction === "out" && row.category
                             ? ` · ${t(EXPENSE_CATEGORY_LABEL[row.category])}`
                             : ""}
-                          {row.direction === "out" && row.status !== "matched" && row.status !== "ignored" && (
-                            <>
-                              <NativeSelect
-                                value={catChoice[row.id] || row.category || "other"}
-                                onChange={(e) => setCatChoice((c) => ({ ...c, [row.id]: e.target.value }))}
-                              >
-                                {EXPENSE_CATEGORIES.map((c) => (
-                                  <option key={c} value={c}>
-                                    {t(EXPENSE_CATEGORY_LABEL[c])}
-                                  </option>
-                                ))}
-                              </NativeSelect>
-                              {(catChoice[row.id] || row.category) === "salary" && (
+                          {row.direction === "out" &&
+                            row.status !== "matched" &&
+                            row.status !== "ignored" && (
+                              <>
                                 <NativeSelect
-                                  value={empChoice[row.id] || row.employeeId || ""}
-                                  onChange={(e) => setEmpChoice((c) => ({ ...c, [row.id]: e.target.value }))}
+                                  value={catChoice[row.id] || row.category || "other"}
+                                  onChange={(e) =>
+                                    setCatChoice((c) => ({ ...c, [row.id]: e.target.value }))
+                                  }
                                 >
-                                  <option value="">—</option>
-                                  {state.employees.map((e) => (
-                                    <option key={e.id} value={e.id}>
-                                      {e.fullName} · {money(e.salary)}
+                                  {EXPENSE_CATEGORIES.map((c) => (
+                                    <option key={c} value={c}>
+                                      {t(EXPENSE_CATEGORY_LABEL[c])}
                                     </option>
                                   ))}
                                 </NativeSelect>
-                              )}
-                              <Button type="button" variant="ghost" size="sm" disabled={busyId === row.id} onClick={() => void categorize(row)}>
-                                {t("Save")}
-                              </Button>
-                            </>
-                          )}
+                                {(catChoice[row.id] || row.category) === "salary" && (
+                                  <NativeSelect
+                                    value={empChoice[row.id] || row.employeeId || ""}
+                                    onChange={(e) =>
+                                      setEmpChoice((c) => ({ ...c, [row.id]: e.target.value }))
+                                    }
+                                  >
+                                    <option value="">—</option>
+                                    {state.employees.map((e) => (
+                                      <option key={e.id} value={e.id}>
+                                        {e.fullName} · {money(e.salary)}
+                                      </option>
+                                    ))}
+                                  </NativeSelect>
+                                )}
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled={busyId === row.id}
+                                  onClick={() => void categorize(row)}
+                                >
+                                  {t("Save")}
+                                </Button>
+                              </>
+                            )}
                           {row.status === "unmatched" && (
                             <Button
                               type="button"

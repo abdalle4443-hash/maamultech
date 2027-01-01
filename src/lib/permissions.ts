@@ -13,7 +13,15 @@ const ALL_KEYS = [...LIST_KEYS, ...VALUE_KEYS, "counters"];
 export const WRITABLE_KEYS: Record<SchoolRole, readonly string[]> = {
   school_admin: ALL_KEYS,
   cashier: ["invoices", "payments", "bankAccounts", "bankTxns", "messages", "counters"],
-  teacher: ["attendance", "exams", "messages", "counters", "assignments", "assignmentSubmissions", "staffAttendance"],
+  teacher: [
+    "attendance",
+    "exams",
+    "messages",
+    "counters",
+    "assignments",
+    "assignmentSubmissions",
+    "staffAttendance",
+  ],
   parent: [],
   student: [],
 };
@@ -79,11 +87,7 @@ export function assertSchoolAdmin(caller: CallerRole, action: string): void {
 
 /** Throws unless the caller's school role is one of `roles` (super admin
  *  viewing a school has role school_admin, so list it where intended). */
-export function assertRoleIn(
-  caller: CallerRole,
-  roles: readonly string[],
-  action: string,
-): void {
+export function assertRoleIn(caller: CallerRole, roles: readonly string[], action: string): void {
   if (!caller.role || !roles.includes(caller.role)) {
     throw new Error(`You do not have permission ${action}.`);
   }
@@ -120,4 +124,10 @@ export function validateRemoveUser(input: RemoveUserGuardInput): string | null {
     return "This is the school's last administrator and cannot be removed.";
   }
   return null;
+}
+
+/** Phase 30: mobile-money notifications, payees and reports are finance —
+ *  school_admin + cashier only. Teachers never see them. */
+export function canUseFinance(role: string | null | undefined): boolean {
+  return role === "school_admin" || role === "cashier";
 }

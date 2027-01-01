@@ -403,10 +403,14 @@ export function matchMobileMoneySms(
   const byPhone = scored.filter((o) => o.reasons.includes("phone"));
   const byLearned = scored.filter((o) => o.reasons.includes("learned-guardian"));
   const rank = (o: (typeof scored)[number]) =>
-    o.reasons.includes("reference") ? 0 : o.reasons.includes("learned-guardian") ? 1 : o.reasons.includes("phone") ? 2 : 3;
-  const relevant = scored
-    .filter((o) => o.reasons.length > 0)
-    .sort((a, b) => rank(a) - rank(b));
+    o.reasons.includes("reference")
+      ? 0
+      : o.reasons.includes("learned-guardian")
+        ? 1
+        : o.reasons.includes("phone")
+          ? 2
+          : 3;
+  const relevant = scored.filter((o) => o.reasons.length > 0).sort((a, b) => rank(a) - rank(b));
   const candidates = relevant.map(toCandidate);
 
   if (txn.currency !== "USD") {
@@ -506,6 +510,7 @@ export function summarizeMobileMoney(
     balanceAfter: number | null;
     status: string;
     createdAt: string;
+    scope?: MoneyScope;
   }[],
 ): MobileMoneySummary {
   const sum: MobileMoneySummary = {
@@ -518,6 +523,9 @@ export function summarizeMobileMoney(
     unmatchedCount: 0,
     latestBalance: {},
   };
+  // Phase 30: totals count school money only. Rows from before Phase 30
+  // carry no scope in unit fixtures; server rows always do.
+  rows = rows.filter((r) => (r.scope ?? "school") === "school");
   const newestFirst = [...rows].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   for (const row of newestFirst) {
     if (row.balanceAfter !== null && sum.latestBalance[row.provider] === undefined)
@@ -541,11 +549,14 @@ export function summarizeMobileMoney(
 
 /* ---------------- Phase 21: outgoing money, salary tick, reports -------- */
 
-export type ExpenseCategory = "salary" | "rent" | "electricity" | "transport" | "other";
+export type ExpenseCategory =
+  "salary" | "rent" | "electricity" | "water" | "internet" | "transport" | "other";
 export const EXPENSE_CATEGORIES: ExpenseCategory[] = [
   "salary",
   "rent",
   "electricity",
+  "water",
+  "internet",
   "transport",
   "other",
 ];
@@ -553,6 +564,8 @@ export const EXPENSE_CATEGORY_LABEL: Record<ExpenseCategory, string> = {
   salary: "Salary",
   rent: "Rent",
   electricity: "Electricity",
+  water: "Water",
+  internet: "Internet",
   transport: "Transport",
   other: "Other expense",
 };
@@ -561,6 +574,8 @@ const CATEGORY_KEYWORDS: [ExpenseCategory, RegExp][] = [
   ["salary", /\bmushahar\w*|\bsalary\b|\bpayroll\b/i],
   ["rent", /\bkiro\b|\bkirada\b|\brent\b/i],
   ["electricity", /\bkoron\w*|\belectric\w*|\bnal\b/i],
+  ["water", /\bbiyo\b|\bbiyaha\b|\bwater\b/i],
+  ["internet", /\binternet\b|\bwifi\b|\bdata\b/i],
   ["transport", /\bgaadiid\w*|\bbas\b|\bbus\b|\btransport\w*|\bshidaal\b|\bfuel\b/i],
 ];
 
@@ -583,7 +598,10 @@ export interface SalaryMatch {
  * monthly salary AND no payroll record exists for that month yet.
  */
 export function matchSalarySms(
-  txn: Pick<ParsedMobileMoneySms, "direction" | "amount" | "currency" | "counterpartyPhone" | "date">,
+  txn: Pick<
+    ParsedMobileMoneySms,
+    "direction" | "amount" | "currency" | "counterpartyPhone" | "date"
+  >,
   employees: { id: string; fullName: string; phone: string; salary: number }[],
   payrollRecords: { employeeId: string; month: string }[],
   month: string,
@@ -639,17 +657,23 @@ export function expenseReport(
     status: string;
     date: string | null;
     createdAt: string;
+    scope?: MoneyScope;
   }[],
   month: string,
 ): { rows: ExpenseReportRow[]; totalUsd: number; totalSlsh: number } {
   const byCat = new Map<string, ExpenseReportRow>();
   for (const row of rows) {
     if (row.direction !== "out" || row.status === "ignored") continue;
+    if ((row.scope ?? "school") !== "school") continue;
     const when = row.date ?? row.createdAt.slice(0, 10);
     if (!when.startsWith(month)) continue;
     const key = row.category ?? "uncategorized";
-    const entry =
-      byCat.get(key) ?? { category: key as ExpenseReportRow["category"], count: 0, totalUsd: 0, totalSlsh: 0 };
+    const entry = byCat.get(key) ?? {
+      category: key as ExpenseReportRow["category"],
+      count: 0,
+      totalUsd: 0,
+      totalSlsh: 0,
+    };
     entry.count++;
     if (row.currency === "USD") entry.totalUsd = round2(entry.totalUsd + (row.amount ?? 0));
     else entry.totalSlsh = round2(entry.totalSlsh + (row.amount ?? 0));
@@ -686,11 +710,15 @@ export function dailySummary(
     status: string;
     date: string | null;
     createdAt: string;
+    scope?: MoneyScope;
   }[],
   date: string,
 ): DailySummary {
   const day = rows.filter(
-    (r) => r.status !== "ignored" && (r.date ?? r.createdAt.slice(0, 10)) === date,
+    (r) =>
+      r.status !== "ignored" &&
+      (r.scope ?? "school") === "school" &&
+      (r.date ?? r.createdAt.slice(0, 10)) === date,
   );
   const sum = summarizeMobileMoney(day);
   return {
@@ -718,11 +746,9 @@ export function lowBalanceAlerts(
 }
 
 /** Incoming money still unmatched/needs-confirm older than `days` — warn. */
-export function unmatchedWarnings<T extends { direction: MobileMoneyDirection; status: string; createdAt: string }>(
-  rows: T[],
-  nowIso: string,
-  days = 2,
-): T[] {
+export function unmatchedWarnings<
+  T extends { direction: MobileMoneyDirection; status: string; createdAt: string },
+>(rows: T[], nowIso: string, days = 2): T[] {
   const cutoff = new Date(nowIso).getTime() - days * 86_400_000;
   return rows.filter(
     (r) =>
@@ -748,4 +774,302 @@ export function resolveExpenseCategory(
     ) ?? null;
   if (learned) return { category: learned.category, learned };
   return { category: suggestExpenseCategory(raw), learned: null };
+}
+
+/* ------------- Phase 30: school vs personal, payees, reports ------------- */
+
+/** Whose money is this? Only "school" counts in history/totals/reports. */
+export type MoneyScope = "school" | "personal" | "undecided";
+export const MONEY_SCOPES: MoneyScope[] = ["school", "personal", "undecided"];
+
+/** A registered payee: rent landlord, electricity, water, internet… */
+export interface RegisteredPayee {
+  id: string;
+  name: string;
+  phone: string;
+  category: ExpenseCategory;
+  expectedAmount: number | null;
+  dayOfMonth: number | null;
+}
+
+/** "Remember this number": future money from/to it auto-classifies. */
+export interface ScopeRule {
+  phone: string;
+  scope: Exclude<MoneyScope, "undecided">;
+  personName?: string;
+}
+
+export interface Classification {
+  scope: MoneyScope;
+  /** Category forced by a payee / learned recipient, when any. */
+  category: ExpenseCategory | null;
+  /** A notification must ask the manager: school or personal? */
+  notify: boolean;
+  /** Counterparty is already registered (guardian/teacher/payee/learned). */
+  registered: boolean;
+  personName: string;
+  reason:
+    | "auto-matched-payment"
+    | "auto-salary"
+    | "registered-payee"
+    | "remembered-number"
+    | "learned-recipient"
+    | "registered-person"
+    | "undecided";
+}
+
+/**
+ * Decide school/personal for one transaction. Order matters:
+ * a remembered "personal" number blocks auto-matching upstream (the caller
+ * checks scopeRuleFor first); an exact auto-matched fee/salary is school by
+ * definition; a registered payee is school + their category with no
+ * notification; a remembered number keeps its scope; a learned outgoing
+ * recipient was categorised by the admin before, so it is school.
+ * Everything else is undecided and notifies — the manager answers
+ * "Mid dugsi" or "Mid shaqsi" and it moves into (or out of) history.
+ */
+export function classifyTransaction(input: {
+  direction: MobileMoneyDirection;
+  counterpartyPhone: string | null;
+  counterpartyName?: string;
+  autoMatchedPayment?: boolean;
+  autoSalary?: boolean;
+  payees?: RegisteredPayee[];
+  scopeRules?: ScopeRule[];
+  learnedGuardians?: LearnedGuardian[];
+  learnedRecipients?: LearnedRecipient[];
+  /** Phones of people in the system: guardians, teachers/staff. */
+  registeredPhones?: { phone: string; name: string }[];
+}): Classification {
+  const phone = input.counterpartyPhone ? normalizePhone(input.counterpartyPhone) : null;
+  const same = (other: string | null | undefined) => !!phone && normalizePhone(other) === phone;
+  const payee =
+    input.direction === "out" ? (input.payees ?? []).find((p) => same(p.phone)) : undefined;
+  const rule = (input.scopeRules ?? []).find((r) => same(r.phone));
+  const guardian = (input.learnedGuardians ?? []).find((g) => same(g.phone));
+  const recipient =
+    input.direction === "out"
+      ? (input.learnedRecipients ?? []).find((r) => same(r.phone))
+      : undefined;
+  const registeredPerson = (input.registeredPhones ?? []).find((r) => same(r.phone));
+  const personName =
+    payee?.name ||
+    rule?.personName ||
+    guardian?.guardianName ||
+    registeredPerson?.name ||
+    input.counterpartyName ||
+    "";
+  const registered = !!(payee || rule || guardian || recipient || registeredPerson);
+
+  if (input.autoMatchedPayment)
+    return {
+      scope: "school",
+      category: null,
+      notify: false,
+      registered: true,
+      personName,
+      reason: "auto-matched-payment",
+    };
+  if (input.autoSalary)
+    return {
+      scope: "school",
+      category: "salary",
+      notify: false,
+      registered: true,
+      personName,
+      reason: "auto-salary",
+    };
+  if (payee)
+    return {
+      scope: "school",
+      category: payee.category,
+      notify: false,
+      registered: true,
+      personName,
+      reason: "registered-payee",
+    };
+  if (rule)
+    return {
+      scope: rule.scope,
+      category: recipient?.category ?? null,
+      notify: false,
+      registered: true,
+      personName,
+      reason: "remembered-number",
+    };
+  if (recipient)
+    return {
+      scope: "school",
+      category: recipient.category,
+      notify: false,
+      registered: true,
+      personName,
+      reason: "learned-recipient",
+    };
+  return {
+    scope: "undecided",
+    category: null,
+    notify: true,
+    registered,
+    personName,
+    reason: registered ? "registered-person" : "undecided",
+  };
+}
+
+/** The remembered scope for a number, if the manager chose "remember". */
+export function scopeRuleFor(phone: string | null, rules: ScopeRule[] = []): ScopeRule | null {
+  const normalized = phone ? normalizePhone(phone) : null;
+  if (!normalized) return null;
+  return rules.find((r) => normalizePhone(r.phone) === normalized) ?? null;
+}
+
+export type ReportPeriod = "daily" | "weekly" | "monthly";
+
+export interface MoneyReport {
+  period: ReportPeriod;
+  /** Inclusive yyyy-mm-dd range. */
+  from: string;
+  to: string;
+  receivedUsd: number;
+  sentUsd: number;
+  netUsd: number;
+  receivedSlsh: number;
+  sentSlsh: number;
+  netSlsh: number;
+  count: number;
+  /** Incoming fee money (school scope). */
+  feesUsd: number;
+  feesSlsh: number;
+  /** Outgoing by category, plus "uncategorized". */
+  byCategory: ExpenseReportRow[];
+}
+
+function isoDay(d: Date): string {
+  return d.toISOString().slice(0, 10);
+}
+
+/** Daily = anchor day; weekly = Mon–Sun week containing anchor; monthly = its month. */
+export function reportRange(period: ReportPeriod, anchorIso: string): { from: string; to: string } {
+  const anchor = new Date(`${anchorIso.slice(0, 10)}T00:00:00Z`);
+  if (period === "daily") return { from: isoDay(anchor), to: isoDay(anchor) };
+  if (period === "monthly") {
+    const from = new Date(Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth(), 1));
+    const to = new Date(Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth() + 1, 0));
+    return { from: isoDay(from), to: isoDay(to) };
+  }
+  const dow = (anchor.getUTCDay() + 6) % 7; // Monday = 0
+  const from = new Date(anchor.getTime() - dow * 86_400_000);
+  const to = new Date(from.getTime() + 6 * 86_400_000);
+  return { from: isoDay(from), to: isoDay(to) };
+}
+
+export interface ReportableRow {
+  direction: MobileMoneyDirection;
+  amount: number | null;
+  currency: MobileMoneyCurrency;
+  category: ExpenseCategory | null;
+  status: string;
+  date: string | null;
+  createdAt: string;
+  scope?: MoneyScope;
+}
+
+/** School-only report for a day / week / month. Personal+undecided excluded. */
+export function moneyReport(
+  rows: ReportableRow[],
+  period: ReportPeriod,
+  anchorIso: string,
+): MoneyReport {
+  const { from, to } = reportRange(period, anchorIso);
+  const inRange = rows.filter((r) => {
+    if (r.status === "ignored" || (r.scope ?? "school") !== "school") return false;
+    const when = r.date ?? r.createdAt.slice(0, 10);
+    return when >= from && when <= to;
+  });
+  const report: MoneyReport = {
+    period,
+    from,
+    to,
+    receivedUsd: 0,
+    sentUsd: 0,
+    netUsd: 0,
+    receivedSlsh: 0,
+    sentSlsh: 0,
+    netSlsh: 0,
+    count: inRange.length,
+    feesUsd: 0,
+    feesSlsh: 0,
+    byCategory: [],
+  };
+  const byCat = new Map<string, ExpenseReportRow>();
+  for (const row of inRange) {
+    const amount = row.amount ?? 0;
+    if (row.direction === "in") {
+      if (row.currency === "USD") {
+        report.receivedUsd = round2(report.receivedUsd + amount);
+        report.feesUsd = round2(report.feesUsd + amount);
+      } else {
+        report.receivedSlsh = round2(report.receivedSlsh + amount);
+        report.feesSlsh = round2(report.feesSlsh + amount);
+      }
+    } else if (row.direction === "out") {
+      if (row.currency === "USD") report.sentUsd = round2(report.sentUsd + amount);
+      else report.sentSlsh = round2(report.sentSlsh + amount);
+      const key = row.category ?? "uncategorized";
+      const entry =
+        byCat.get(key) ??
+        ({ category: key, count: 0, totalUsd: 0, totalSlsh: 0 } as ExpenseReportRow);
+      entry.count++;
+      if (row.currency === "USD") entry.totalUsd = round2(entry.totalUsd + amount);
+      else entry.totalSlsh = round2(entry.totalSlsh + amount);
+      byCat.set(key, entry);
+    }
+  }
+  report.netUsd = round2(report.receivedUsd - report.sentUsd);
+  report.netSlsh = round2(report.receivedSlsh - report.sentSlsh);
+  const order: (ExpenseCategory | "uncategorized")[] = [...EXPENSE_CATEGORIES, "uncategorized"];
+  report.byCategory = order.filter((c) => byCat.has(c)).map((c) => byCat.get(c)!);
+  return report;
+}
+
+/** CSV of one report (summary + category breakdown). */
+export function moneyReportCsv(report: MoneyReport): string {
+  const lines = [
+    `MaamulTech mobile-money report,${report.period},${report.from},${report.to}`,
+    "item,USD,SLSH,count",
+    `received,${report.receivedUsd},${report.receivedSlsh},`,
+    `sent,${report.sentUsd},${report.sentSlsh},`,
+    `net,${report.netUsd},${report.netSlsh},${report.count}`,
+    `fees received,${report.feesUsd},${report.feesSlsh},`,
+    ...report.byCategory.map((r) => `${r.category},${r.totalUsd},${r.totalSlsh},${r.count}`),
+  ];
+  return lines.join("\n") + "\n";
+}
+
+/** Group undecided transactions by number for bulk classification. */
+export function groupUndecidedByPhone<
+  T extends {
+    counterpartyPhone: string | null;
+    amount: number | null;
+    currency: MobileMoneyCurrency;
+  },
+>(rows: T[]): { phone: string; count: number; totalUsd: number; totalSlsh: number; rows: T[] }[] {
+  const groups = new Map<string, T[]>();
+  for (const row of rows) {
+    const phone = normalizePhone(row.counterpartyPhone) ?? "unknown";
+    groups.set(phone, [...(groups.get(phone) ?? []), row]);
+  }
+  return [...groups.entries()]
+    .map(([phone, group]) => ({
+      phone,
+      count: group.length,
+      totalUsd: round2(
+        group.filter((r) => r.currency === "USD").reduce((a, r) => a + (r.amount ?? 0), 0),
+      ),
+      totalSlsh: round2(
+        group.filter((r) => r.currency === "SLSH").reduce((a, r) => a + (r.amount ?? 0), 0),
+      ),
+      rows: group,
+    }))
+    .sort((a, b) => b.count - a.count);
 }
