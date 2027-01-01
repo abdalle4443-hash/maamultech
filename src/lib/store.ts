@@ -26,7 +26,7 @@ import {
   type AuthSession,
 } from "./backend";
 import { isAuthError, isForbiddenError } from "./errors";
-import { createEmptyState, createSampleState } from "./seed";
+import { createEmptyState } from "./seed";
 import { mergeStates } from "./sync";
 import type { AppState } from "./types";
 
@@ -301,7 +301,7 @@ async function initialSync(): Promise<void> {
   } else if (remote) {
     adoptRemote(remote, r.version);
   } else {
-    // A brand-new school: create its row from the local (empty or sample) data.
+    // A brand-new school: create its row from the local data.
     base = { state: createEmptyState(), version: 0 };
     dirty = true;
     persistBase();
@@ -487,12 +487,8 @@ export function update(fn: (s: AppState) => AppState) {
   emit();
 }
 
-export function resetToSampleData() {
-  update(() => createSampleState());
-}
-
 export function clearAllData(keep?: Partial<AppState>) {
-  update(() => ({ ...createEmptyState(), ...keep, sampleData: false }));
+  update(() => ({ ...createEmptyState(), ...keep }));
 }
 
 export function useAppState(): AppState {

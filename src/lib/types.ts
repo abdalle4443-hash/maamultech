@@ -650,8 +650,6 @@ export interface UploadedFile {
 
 export interface AppState {
   version: 1;
-  /** True while the browser still holds the bundled sample data. */
-  sampleData: boolean;
   school: SchoolInfo;
   academicYear: string;
   classes: ClassRoom[];
