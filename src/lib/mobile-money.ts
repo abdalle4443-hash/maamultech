@@ -333,6 +333,23 @@ function openInvoices(
  * received. Partial payments, siblings sharing a phone, SLSH amounts and
  * amount-only guesses all wait for the admin.
  */
+/** Phase 22: a payer phone the system has learned belongs to a student
+ *  (their guardian). Learned from a matched/confirmed payment; one phone
+ *  can be learned for several siblings. */
+export interface LearnedGuardian {
+  phone: string;
+  studentId: string;
+  guardianName?: string;
+}
+
+/** Phase 22: an outgoing recipient number the admin has categorized once
+ *  (e.g. this number is the rent / electricity / a teacher's salary). */
+export interface LearnedRecipient {
+  phone: string;
+  category: ExpenseCategory;
+  employeeId?: string | null;
+}
+
 export function matchMobileMoneySms(
   txn: Pick<
     ParsedMobileMoneySms,
@@ -341,6 +358,7 @@ export function matchMobileMoneySms(
   students: Student[],
   invoices: Invoice[],
   payments: Payment[],
+  learnedGuardians: LearnedGuardian[] = [],
 ): MatchResult {
   if (txn.direction !== "in" || !txn.amount)
     return { status: "unmatched", invoiceId: null, candidates: [], reason: "not-incoming" };
@@ -350,10 +368,16 @@ export function matchMobileMoneySms(
   const phone = txn.counterpartyPhone;
   const refText = `${txn.invoiceRef} ${txn.reference} ${txn.raw}`.toLowerCase();
 
+  const learnedStudentIds = new Set(
+    learnedGuardians
+      .filter((g) => phone && normalizePhone(g.phone) === phone)
+      .map((g) => g.studentId),
+  );
   const scored = open.map((o) => {
     const reasons: string[] = [];
     const studentPhone = normalizePhone(o.student?.phone);
     if (phone && studentPhone === phone) reasons.push("phone");
+    if (learnedStudentIds.has(o.invoice.studentId)) reasons.push("learned-guardian");
     const number = (o.invoice.number ?? "").toLowerCase();
     const admission = (o.student?.admissionNo ?? "").toLowerCase();
     if (
@@ -377,8 +401,13 @@ export function matchMobileMoneySms(
 
   const byReference = scored.filter((o) => o.reasons.includes("reference"));
   const byPhone = scored.filter((o) => o.reasons.includes("phone"));
-  const relevant = scored.filter((o) => o.reasons.length > 0);
-  const candidates = (relevant.length ? relevant : []).map(toCandidate);
+  const byLearned = scored.filter((o) => o.reasons.includes("learned-guardian"));
+  const rank = (o: (typeof scored)[number]) =>
+    o.reasons.includes("reference") ? 0 : o.reasons.includes("learned-guardian") ? 1 : o.reasons.includes("phone") ? 2 : 3;
+  const relevant = scored
+    .filter((o) => o.reasons.length > 0)
+    .sort((a, b) => rank(a) - rank(b));
+  const candidates = relevant.map(toCandidate);
 
   if (txn.currency !== "USD") {
     // Invoices are in USD; never guess an exchange rate.
@@ -399,6 +428,29 @@ export function matchMobileMoneySms(
     };
   }
 
+  // Learned guardian: the payer number is known to belong to this
+  // student/these siblings. Auto-pay when it cannot land on the wrong
+  // child: one open invoice among the learned students (partial counts —
+  // the money is theirs), or exactly one learned invoice for exactly
+  // this amount. Two siblings both owing $15 stays for the admin.
+  if (byLearned.length === 1 && amount <= round2(byLearned[0]!.balance)) {
+    return {
+      status: "auto",
+      invoiceId: byLearned[0]!.invoice.id,
+      candidates,
+      reason: "learned-guardian",
+    };
+  }
+  const learnedExact = byLearned.filter((o) => round2(o.balance) === amount);
+  if (byLearned.length > 1 && learnedExact.length === 1) {
+    return {
+      status: "auto",
+      invoiceId: learnedExact[0]!.invoice.id,
+      candidates,
+      reason: "learned-guardian",
+    };
+  }
+
   if (byPhone.length === 1 && round2(byPhone[0]!.balance) === amount) {
     return {
       status: "auto",
@@ -408,11 +460,12 @@ export function matchMobileMoneySms(
     };
   }
 
-  if (byPhone.length > 0 || byReference.length > 0) {
+  if (byPhone.length > 0 || byReference.length > 0 || byLearned.length > 0) {
+    const first = byLearned[0] ?? byPhone[0] ?? byReference[0];
     const reason =
-      byPhone.length > 1
+      byLearned.length > 1 || byPhone.length > 1
         ? "several-open-invoices"
-        : amount > round2((byPhone[0] ?? byReference[0])!.balance)
+        : amount > round2(first!.balance)
           ? "overpayment"
           : "partial-payment";
     return { status: "needs_confirm", invoiceId: null, candidates, reason };
@@ -534,19 +587,24 @@ export function matchSalarySms(
   employees: { id: string; fullName: string; phone: string; salary: number }[],
   payrollRecords: { employeeId: string; month: string }[],
   month: string,
+  learnedEmployeeId?: string | null,
 ): SalaryMatch {
   if (txn.direction !== "out" || !txn.amount)
     return { status: "unmatched", employeeId: null, candidates: [], reason: "not-outgoing" };
   const amount = round2(txn.amount);
+  // Phase 22: a number learned as this teacher's salary number counts
+  // even when it is not the phone on their staff record.
   const byPhone = employees.filter(
-    (e) => txn.counterpartyPhone && normalizePhone(e.phone) === txn.counterpartyPhone,
+    (e) =>
+      (txn.counterpartyPhone && normalizePhone(e.phone) === txn.counterpartyPhone) ||
+      (learnedEmployeeId && e.id === learnedEmployeeId),
   );
   const candidates = byPhone.map((e) => ({
     employeeId: e.id,
     fullName: e.fullName,
     salary: e.salary,
     reasons: [
-      "phone",
+      learnedEmployeeId && e.id === learnedEmployeeId ? "learned-recipient" : "phone",
       ...(txn.currency === "USD" && round2(e.salary) === amount ? ["amount"] : []),
     ],
   }));
@@ -672,4 +730,22 @@ export function unmatchedWarnings<T extends { direction: MobileMoneyDirection; s
       (r.status === "unmatched" || r.status === "needs_confirm") &&
       new Date(r.createdAt).getTime() < cutoff,
   );
+}
+
+/**
+ * Phase 22: category for an outgoing SMS. A recipient number the admin
+ * has categorized before wins over keyword guessing — the landlord's
+ * number is rent every month, whatever words the SMS carries.
+ */
+export function resolveExpenseCategory(
+  raw: string,
+  counterpartyPhone: string | null,
+  learnedRecipients: LearnedRecipient[] = [],
+): { category: ExpenseCategory | null; learned: LearnedRecipient | null } {
+  const learned =
+    learnedRecipients.find(
+      (r) => counterpartyPhone && normalizePhone(r.phone) === counterpartyPhone,
+    ) ?? null;
+  if (learned) return { category: learned.category, learned };
+  return { category: suggestExpenseCategory(raw), learned: null };
 }
