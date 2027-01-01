@@ -1,10 +1,9 @@
 import { Link } from "@tanstack/react-router";
-import { AlertTriangle, ArrowLeft, Clock, Database, Info, ShieldCheck } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Clock, Info, ShieldCheck } from "lucide-react";
 import { forwardRef, type ComponentProps, type ReactNode } from "react";
 
 import { getModule, type ModuleKey } from "@/lib/modules";
 import { moduleTitle, useLanguage, useT } from "@/lib/i18n";
-import { useAppState } from "@/lib/store";
 import type { InvoiceStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -95,7 +94,7 @@ export function CardTitle({ children, right }: { children: ReactNode; right?: Re
   );
 }
 
-type Tone = "info" | "warning" | "sample" | "records";
+type Tone = "info" | "warning" | "records";
 
 export function Notice({
   tone = "info",
@@ -109,38 +108,14 @@ export function Notice({
   const styles: Record<Tone, string> = {
     info: "border-primary/25 bg-primary/5 text-foreground",
     warning: "border-warning/50 bg-warning/10 text-foreground",
-    sample: "border-warning/50 bg-warning/10 text-foreground",
     records: "border-success/40 bg-success/10 text-foreground",
   };
-  const Icon =
-    tone === "records"
-      ? ShieldCheck
-      : tone === "sample"
-        ? Database
-        : tone === "warning"
-          ? AlertTriangle
-          : Info;
+  const Icon = tone === "records" ? ShieldCheck : tone === "warning" ? AlertTriangle : Info;
   return (
     <div className={cn("flex gap-2 rounded-lg border px-3 py-2 text-sm", styles[tone], className)}>
       <Icon className="mt-0.5 size-4 shrink-0" />
       <div>{children}</div>
     </div>
-  );
-}
-
-export function SampleNotice() {
-  const t = useT();
-  const { sampleData } = useAppState();
-  if (!sampleData) return null;
-  return (
-    <Notice tone="sample" className="no-print">
-      <strong>{t("Sample data — for demo only, replace with real school data.")}</strong>{" "}
-      {t("You can clear it in")}{" "}
-      <Link to="/settings" className="font-semibold text-primary underline">
-        {t("Settings")}
-      </Link>
-      .
-    </Notice>
   );
 }
 

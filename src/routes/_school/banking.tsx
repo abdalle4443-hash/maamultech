@@ -11,7 +11,6 @@ import {
   NativeSelect,
   Notice,
   PageShell,
-  SampleNotice,
   TableWrap,
 } from "@/components/school/ui";
 import { Button } from "@/components/ui/button";
@@ -147,7 +146,6 @@ function BankingPage() {
         <strong>Records only.</strong> Nothing here connects to a real bank — it is a notebook of
         what happened.
       </Notice>
-      <SampleNotice />
       <Card>
         <CardTitle>Accounts · total {money(total)}</CardTitle>
         {s.bankAccounts.length === 0 ? (

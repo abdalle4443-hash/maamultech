@@ -7,7 +7,6 @@ import {
   EmptyState,
   NativeSelect,
   PageShell,
-  SampleNotice,
   SegmentTabs,
   StatusBadge,
   TableWrap,
@@ -114,7 +113,6 @@ function InvoicesPage() {
         </>
       }
     >
-      <SampleNotice />
       <SegmentTabs<View>
         value={view}
         onChange={(v) =>

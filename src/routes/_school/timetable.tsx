@@ -21,7 +21,6 @@ import {
   Field,
   NativeSelect,
   PageShell,
-  SampleNotice,
 } from "@/components/school/ui";
 import { Button } from "@/components/ui/button";
 import {
@@ -251,7 +250,6 @@ function TimetablePage() {
       module="timetable"
       description="Plan each class's week: pick the class, year and term, then add or drag lessons."
     >
-      <SampleNotice />
 
       <section className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Timetable summary">
         <StatCard icon={<School />} label="Total Classes" value={stats.totalClasses} />

@@ -21,7 +21,6 @@ import {
   NativeSelect,
   Notice,
   PageShell,
-  SampleNotice,
   SegmentTabs,
 } from "@/components/school/ui";
 import { Button } from "@/components/ui/button";
@@ -79,7 +78,6 @@ function MessagesPage() {
           "The app does not send SMS by itself. “Open in WhatsApp” opens WhatsApp on this phone with the message ready — you press send.",
         )}
       </Notice>
-      <SampleNotice />
       {isFirstOfMonth && (
         <div className="no-print">
           <Button className="h-10" onClick={() => setTab("invoices")}>

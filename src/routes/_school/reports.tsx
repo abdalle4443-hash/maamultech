@@ -9,7 +9,6 @@ import {
   Field,
   NativeSelect,
   PageShell,
-  SampleNotice,
   SegmentTabs,
   TableWrap,
 } from "@/components/school/ui";
@@ -44,7 +43,6 @@ function ReportsPage() {
         </Button>
       }
     >
-      <SampleNotice />
       <SegmentTabs
         value={tab}
         onChange={setTab}

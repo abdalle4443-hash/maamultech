@@ -9,7 +9,6 @@ import {
   EmptyState,
   Field,
   PageShell,
-  SampleNotice,
   TableWrap,
 } from "@/components/school/ui";
 import { Button } from "@/components/ui/button";
@@ -71,7 +70,6 @@ function BusesPage() {
         </Button>
       }
     >
-      <SampleNotice />
       <Card>
         <CardTitle
           right={

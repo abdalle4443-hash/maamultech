@@ -72,16 +72,37 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
   Transport: { so: "Gaadiid", ar: "النقل" },
   "Other expense": { so: "Kharash kale", ar: "مصروفات أخرى" },
   Uncategorized: { so: "Aan la kala soocin", ar: "غير مصنفة" },
-  "Expense report (this month)": { so: "Warbixinta kharashka (bishan)", ar: "تقرير المصروفات (هذا الشهر)" },
-  "Today: received {received}, sent {sent}": { so: "Maanta: soo gashay {received}, baxday {sent}", ar: "اليوم: المستلم {received}، المرسل {sent}" },
-  "Low balance: {provider} is {balance} (alert below {threshold})": { so: "Hadhaagu waa hooseeyaa: {provider} waa {balance} (digniintu waa {threshold} ka hooseeya)", ar: "الرصيد منخفض: {provider} هو {balance} (التنبيه دون {threshold})" },
-  "Warn me when the balance falls below (USD)": { so: "Iiga dig marka hadhaagu ka hooseeyo (USD)", ar: "نبهني عندما ينخفض الرصيد دون (USD)" },
-  "{count} incoming payment(s) still unmatched after 2 days — check them below.": { so: "{count} lacag oo soo gashay weli lama helin 2 maalmood ka dib — hoos ka eeg.", ar: "{count} دفعة واردة ما زالت غير متطابقة بعد يومين — تحقق منها بالأسفل." },
-  "Salary ticked in payroll.": { so: "Mushaharkii payroll-ka waa ku tick-garaysan yahay.", ar: "تم تعليم الراتب في كشف الرواتب." },
+  "Expense report (this month)": {
+    so: "Warbixinta kharashka (bishan)",
+    ar: "تقرير المصروفات (هذا الشهر)",
+  },
+  "Today: received {received}, sent {sent}": {
+    so: "Maanta: soo gashay {received}, baxday {sent}",
+    ar: "اليوم: المستلم {received}، المرسل {sent}",
+  },
+  "Low balance: {provider} is {balance} (alert below {threshold})": {
+    so: "Hadhaagu waa hooseeyaa: {provider} waa {balance} (digniintu waa {threshold} ka hooseeya)",
+    ar: "الرصيد منخفض: {provider} هو {balance} (التنبيه دون {threshold})",
+  },
+  "Warn me when the balance falls below (USD)": {
+    so: "Iiga dig marka hadhaagu ka hooseeyo (USD)",
+    ar: "نبهني عندما ينخفض الرصيد دون (USD)",
+  },
+  "{count} incoming payment(s) still unmatched after 2 days — check them below.": {
+    so: "{count} lacag oo soo gashay weli lama helin 2 maalmood ka dib — hoos ka eeg.",
+    ar: "{count} دفعة واردة ما زالت غير متطابقة بعد يومين — تحقق منها بالأسفل.",
+  },
+  "Salary ticked in payroll.": {
+    so: "Mushaharkii payroll-ka waa ku tick-garaysan yahay.",
+    ar: "تم تعليم الراتب في كشف الرواتب.",
+  },
   "Category saved.": { so: "Noocii kharashka waa kaydsan yahay.", ar: "تم حفظ نوع المصروف." },
   // ---- Phase 22: guardian + recipient learning ----
   // ---- Phase 23: Android app SMS auto-forwarding ----
-  "Phone app (automatic SMS)": { so: "App-ka taleefanka (SMS automatic ah)", ar: "تطبيق الهاتف (رسائل تلقائية)" },
+  "Phone app (automatic SMS)": {
+    so: "App-ka taleefanka (SMS automatic ah)",
+    ar: "تطبيق الهاتف (رسائل تلقائية)",
+  },
   "Install the MaamulTech app on the school phone, choose the SIM to watch, and paste this code into the app. Zaad/eDahab/EVC SMS then arrive here by themselves — no copying.":
     {
       so: "App-ka MaamulTech ku rakib taleefanka dugsiga, dooro SIM-ka la soconayo, code-kan app-ka geli. SMS-ka Zaad/eDahab/EVC markaas iskood ayay halkan u soo gelayaan — copy ma jiro.",
@@ -247,11 +268,6 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
       ar: "تعذّر حفظ بعض التغييرات في قاعدة البيانات بعد. إذا سجّلت الخروج الآن ستفقدها. هل تريد تسجيل الخروج على أي حال؟",
     },
   "Unknown student": { so: "Arday aan la aqoon", ar: "طالب غير معروف" },
-  "Sample data — for demo only, replace with real school data.": {
-    so: "Xog tusaale ah — tijaabo kaliya, ku beddel xogta dhabta ah ee dugsiga.",
-    ar: "بيانات تجريبية — للعرض فقط، استبدلها ببيانات المدرسة الحقيقية.",
-  },
-  "You can clear it in": { so: "Waxaad ka tirtiri kartaa", ar: "يمكنك مسحها من" },
   "Records only.": { so: "Diiwaangelin kaliya.", ar: "سجلات فقط." },
   "Recording a payment here does not move any money. No E-Dahab, Zaad, bank or other payment gateway is connected in this build.":
     {
@@ -402,9 +418,9 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
     so: "Kaliya maamulaha dugsiga ayaa geli kara dejinta dugsiga iyo casuumaadda shaqaalaha.",
     ar: "يمكن لمدير المدرسة فقط الوصول إلى إعدادات المدرسة ودعوات الموظفين.",
   },
-  "School details, classes, subjects and demo data.": {
-    so: "Faahfaahinta dugsiga, fasallada, maadooyinka iyo xogta tusaalaha.",
-    ar: "تفاصيل المدرسة والفصول والمواد والبيانات التجريبية.",
+  "School details, classes and subjects.": {
+    so: "Faahfaahinta dugsiga, fasallada iyo maadooyinka.",
+    ar: "تفاصيل المدرسة والفصول والمواد.",
   },
   "Staff & student account invitations": {
     so: "Casuumaadaha account-yada shaqaalaha iyo ardayda",
@@ -523,15 +539,14 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
   Phone: { so: "Telefoon", ar: "الهاتف" },
   Email: { so: "Email", ar: "البريد الإلكتروني" },
   "Save details": { so: "Kaydi faahfaahinta", ar: "حفظ التفاصيل" },
-  "Demo data": { so: "Xog tusaale ah", ar: "بيانات تجريبية" },
-  "Only the school administrator can clear or replace the school's records.": {
-    so: "Kaliya maamulaha dugsiga ayaa tirtiri kara ama beddeli kara diiwaannada dugsiga.",
-    ar: "يمكن لمدير المدرسة فقط مسح سجلات المدرسة أو استبدالها.",
+  "Only the school administrator can clear the school's records.": {
+    so: "Kaliya maamulaha dugsiga ayaa tirtiri kara diiwaannada dugsiga.",
+    ar: "يمكن لمدير المدرسة فقط مسح سجلات المدرسة.",
   },
-  "Demo records are stored in this school workspace. They are fictional and should be cleared before entering real school records.":
+  "This permanently deletes every record in this school workspace (students, invoices, payments, attendance…). Use it only if you are completely sure.":
     {
-      so: "Diiwaannada tusaalaha ah waxay ku kaydsan yihiin goobta shaqada ee dugsigan. Waa kuwo been abuur ah waana in la tirtiro ka hor inta aan la gelin diiwaannada dhabta ah ee dugsiga.",
-      ar: "يتم تخزين السجلات التجريبية في مساحة عمل هذه المدرسة. وهي وهمية ويجب مسحها قبل إدخال سجلات المدرسة الحقيقية.",
+      so: "Tani waxay si joogto ah u tirtireysaa diiwaan kasta oo ku jira goobta shaqada ee dugsigan (ardayda, qaansheegta, lacag-bixinnada, xaadiriska…). Isticmaal kaliya haddii aad si buuxda u hubto.",
+      ar: "يحذف هذا نهائياً كل سجل في مساحة عمل هذه المدرسة (الطلاب والفواتير والمدفوعات والحضور…). استخدمه فقط إذا كنت متأكداً تماماً.",
     },
   "Remove ALL records (students, invoices, payments, attendance…)? This cannot be undone.": {
     so: "Ma tirtireysaa DHAMMAAN diiwaannada (ardayda, qaansheegta, lacag-bixinnada, xaadiriska…)? Tan dib looma celin karo.",
@@ -541,23 +556,6 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
   "All data cleared — you can now enter real school data": {
     so: "Dhammaan xogta waa la tirtiray — hadda waxaad geli kartaa xogta dhabta ah ee dugsiga",
     ar: "تم مسح جميع البيانات — يمكنك الآن إدخال بيانات المدرسة الحقيقية",
-  },
-  "Replace everything with the sample data?": {
-    so: "Ma ku beddelaysaa wax walba xogta tusaalaha ah?",
-    ar: "هل تريد استبدال كل شيء بالبيانات التجريبية؟",
-  },
-  "Load sample data": { so: "Soo shub xog tusaale ah", ar: "تحميل بيانات تجريبية" },
-  "Sample data loaded": {
-    so: "Xog tusaale ah waa la soo shubay",
-    ar: "تم تحميل البيانات التجريبية",
-  },
-  "Sample data is currently loaded.": {
-    so: "Xog tusaale ah ayaa hadda la soo shubay.",
-    ar: "البيانات التجريبية محملة حالياً.",
-  },
-  "Sample data is not loaded.": {
-    so: "Xog tusaale ah lama soo shubin.",
-    ar: "البيانات التجريبية غير محملة.",
   },
   Subjects: { so: "Maadooyinka", ar: "المواد" },
   "{name} already exists.": { so: "{name} horay ayuu u jiray.", ar: "{name} موجود بالفعل." },

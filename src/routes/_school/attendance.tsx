@@ -20,7 +20,6 @@ import {
   Field,
   NativeSelect,
   PageShell,
-  SampleNotice,
   SegmentTabs,
   TableWrap,
 } from "@/components/school/ui";
@@ -91,7 +90,6 @@ function AttendancePage() {
       module="attendance"
       description={t("Mark each student Present, Absent, Late or Excused.")}
     >
-      <SampleNotice />
       <SegmentTabs
         value={tab}
         onChange={setTab}

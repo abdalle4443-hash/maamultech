@@ -7,7 +7,6 @@ import {
   CardTitle,
   Field,
   PageShell,
-  SampleNotice,
 } from "@/components/school/ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -45,7 +44,6 @@ function InvoicingDashboardPage() {
         </Button>
       }
     >
-      <SampleNotice />
       <Card>
         <Field label={t("Month")}>
           <Input
