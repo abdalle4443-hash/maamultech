@@ -6,7 +6,7 @@ import {
   scrypt as scryptCallback,
   timingSafeEqual,
 } from "node:crypto";
-import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { Pool, PoolClient } from "pg";
@@ -2806,6 +2806,68 @@ export const postgresAdminSetSchoolLock = createServerFn({ method: "POST" })
       );
     });
     return { success: true };
+  });
+
+/** Phase 27: permanently delete a school (super admin only).
+ *  The caller must type the school's exact name; the server re-checks it
+ *  against the stored name inside the transaction, so a stale directory
+ *  row can never delete a different school than the one named. Deleting
+ *  the schools row cascades to memberships, workspace data, applications,
+ *  subscriptions, invitations, announcements, certificates, mobile-money
+ *  rows and SMS devices (all `on delete cascade`); the audit row survives
+ *  with school_id set null and the deleted name in its details. User
+ *  accounts themselves are kept — only their membership of this school
+ *  goes. Uploaded-file bytes for the school are removed from disk after
+ *  the transaction commits. This cannot be undone. */
+export const postgresAdminDeleteSchool = createServerFn({ method: "POST" })
+  .inputValidator((data: { schoolId: string; confirmName: string }) => data)
+  .handler(async ({ data }) => {
+    const admin = await requireSuperAdmin();
+    const schoolId = (data.schoolId ?? "").trim();
+    const confirmName = (data.confirmName ?? "").trim();
+    if (!schoolId) throw new Error("School not found.");
+    const deleted = await withSchool(schoolId, async (client) => {
+      const found = await client.query(
+        "select id, name, email from schools where id = $1 for update",
+        [schoolId],
+      );
+      const school = found.rows[0] as { id: string; name: string; email: string } | undefined;
+      if (!school) throw new Error("School not found.");
+      if (confirmName !== school.name)
+        throw new Error("Type the school name exactly to delete it. Nothing was deleted.");
+      const count = await client.query(
+        `select coalesce(case when jsonb_typeof(app_state->'students') = 'array'
+           then jsonb_array_length(app_state->'students') else 0 end, 0)::int as n
+         from school_workspace_data where school_id = $1`,
+        [school.id],
+      );
+      const studentCount = (count.rows[0] as { n: number } | undefined)?.n ?? 0;
+      await client.query(
+        `insert into school_audit_log (school_id, actor_user_id, action, entity_type, entity_id, details)
+         values ($1, $2, 'school.deleted', 'school', $3, $4::jsonb)`,
+        [
+          school.id,
+          admin.id,
+          school.id,
+          JSON.stringify({ name: school.name, email: school.email, studentCount }),
+        ],
+      );
+      const removed = await client.query("delete from schools where id = $1 returning id", [
+        school.id,
+      ]);
+      if (!removed.rowCount) throw new Error("School not found.");
+      return { id: school.id, name: school.name, studentCount };
+    });
+    // Uploaded bytes live under UPLOADS_DIR/<schoolId>/ (see postgresUploadFile).
+    // The id came from the database row just deleted, never from the caller.
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(deleted.id)) {
+      await rm(path.join(uploadsDir(), deleted.id), { recursive: true, force: true }).catch(
+        () => undefined,
+      );
+    }
+    if (getCookie(ADMIN_SCHOOL_COOKIE) === deleted.id)
+      deleteCookie(ADMIN_SCHOOL_COOKIE, { path: "/" });
+    return { success: true, deletedName: deleted.name, studentCount: deleted.studentCount };
   });
 
 /** Phase 7 (item 9): super admin enters a school — later requests run inside

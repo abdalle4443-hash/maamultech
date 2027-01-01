@@ -1,5 +1,6 @@
 import type { AppState } from "./types";
 import {
+  postgresAdminDeleteSchool,
   postgresAdminListApplications,
   postgresAdminListSchools,
   postgresAdminSetSchoolStatus,
@@ -255,6 +256,11 @@ export async function listPlatformSchools(): Promise<PlatformSchoolRow[]> {
 }
 export async function setPlatformSchoolStatus(schoolId: string, status: "active" | "suspended") {
   return postgresAdminSetSchoolStatus({ data: { schoolId, status } });
+}
+/** Phase 27: permanently delete a school (super admin only). The exact
+ *  school name must be typed as confirmation; the server re-checks it. */
+export async function deletePlatformSchool(schoolId: string, confirmName: string) {
+  return postgresAdminDeleteSchool({ data: { schoolId, confirmName } });
 }
 export type SubscriptionUpdate = {
   schoolId: string;

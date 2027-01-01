@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import {
   createInvite,
   createSchoolAdminInvitation,
+  deletePlatformSchool,
   enterSchool,
   listApplications,
   listInvites,
@@ -137,6 +138,34 @@ function AdminPage() {
       await load();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : t("Could not update the school lock."));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  /** Phase 27: permanently delete a school. Typing the exact name is the
+   *  confirmation; the server checks it again before deleting anything. */
+  async function deleteSchool(school: PlatformSchoolRow) {
+    const typed = window.prompt(
+      `Delete "${school.name}" permanently?\n\n` +
+        `This deletes the school and ALL its data (${school.student_count} students, ` +
+        `invoices, payments, attendance, exams, staff). It cannot be undone.\n\n` +
+        `Type the school name exactly to confirm:`,
+      "",
+    );
+    if (typed === null) return;
+    if (typed.trim() !== school.name) {
+      toast.error("The name did not match. Nothing was deleted.");
+      return;
+    }
+    setBusy(school.id);
+    try {
+      const result = await deletePlatformSchool(school.id, typed.trim());
+      toast.success(`"${result.deletedName}" deleted`);
+      if (inviteSchoolId === school.id) setInviteSchoolId(null);
+      await load();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not delete the school.");
     } finally {
       setBusy(null);
     }
@@ -522,6 +551,15 @@ function AdminPage() {
                         Invite admin
                       </Button>
                     )}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="text-destructive"
+                      disabled={busy === school.id}
+                      onClick={() => void deleteSchool(school)}
+                    >
+                      Delete
+                    </Button>
                   </div>
                 </li>
               ))}
