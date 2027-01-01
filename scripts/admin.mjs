@@ -145,7 +145,7 @@ try {
   } else if (command === "reset-password") {
     if (!arg1) usage();
     const password = arg2 ?? randomBytes(9).toString("base64url");
-    if (password.length < 8) throw new Error("Password must contain at least 8 characters.");
+    if (password.length < 4) throw new Error("Password must contain at least 4 characters.");
     const email = arg1.trim().toLowerCase();
     const r = await pool.query(
       "update app_users set password_hash = $1 where email = $2 returning id",
@@ -183,7 +183,7 @@ try {
       schoolName.length > 160
     )
       usage();
-    if (password.length < 8) throw new Error("Password must contain at least 8 characters.");
+    if (password.length < 4) throw new Error("Password must contain at least 4 characters.");
     const username = await findFreeUsername(usernameFromEmail(email));
     const client = await pool.connect();
     try {
@@ -202,10 +202,10 @@ try {
         "insert into school_memberships (school_id, user_id, role, status, is_primary) values ($1, $2, 'school_admin', 'active', true)",
         [schoolId, userId],
       );
-      await client.query("insert into school_applications (school_id, requested_by) values ($1, $2)", [
-        schoolId,
-        userId,
-      ]);
+      await client.query(
+        "insert into school_applications (school_id, requested_by) values ($1, $2)",
+        [schoolId, userId],
+      );
       await client.query(
         "insert into school_subscriptions (school_id, plan, billing_cycle, status) values ($1, 'trial', 'free', 'trial')",
         [schoolId],

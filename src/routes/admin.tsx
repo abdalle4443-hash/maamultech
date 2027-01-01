@@ -45,14 +45,12 @@ function AdminPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [subscriptionDraft, setSubscriptionDraft] = useState<SubscriptionUpdate | null>(null);
   const [inviteSchoolId, setInviteSchoolId] = useState<string | null>(null);
-  const [inviteEmail, setInviteEmail] = useState("");
   const [inviteLink, setInviteLink] = useState("");
   const [inviteMessage, setInviteMessage] = useState("");
   // Phase 18: invite a NEW school (the school is created when the invite
   // is accepted). The link is shown once — only its hash is stored.
   const [pendingInvites, setPendingInvites] = useState<InviteRow[]>([]);
   const [newSchoolName, setNewSchoolName] = useState("");
-  const [newSchoolEmail, setNewSchoolEmail] = useState("");
   const [newSchoolLink, setNewSchoolLink] = useState("");
   const [newSchoolMessage, setNewSchoolMessage] = useState("");
   // Phase 27: school awaiting delete confirmation + the typed name.
@@ -192,22 +190,15 @@ function AdminPage() {
   }
 
   async function inviteAdmin(school: PlatformSchoolRow) {
-    if (!inviteEmail.trim()) {
-      setInviteMessage("Enter the school admin's email address.");
-      return;
-    }
     setBusy(school.id);
     setInviteMessage("");
     setInviteLink("");
     try {
-      const result = await createSchoolAdminInvitation(school.id, inviteEmail.trim());
+      const result = await createSchoolAdminInvitation(school.id);
       setInviteMessage(
-        result.emailSent
-          ? "School admin invitation sent. It expires in 7 days."
-          : (result.emailMessage ?? "Invitation created, but email delivery failed."),
+        "Invitation link created. Copy the link and share it — it works once and expires in 7 days. The admin chooses their own username and password.",
       );
       setInviteLink(result.invitationUrl);
-      setInviteEmail("");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not invite school admin.");
     } finally {
@@ -223,25 +214,16 @@ function AdminPage() {
       setNewSchoolMessage("Enter the new school's name.");
       return;
     }
-    if (!newSchoolEmail.trim()) {
-      setNewSchoolMessage("Enter the school admin's email address.");
-      return;
-    }
     setBusy("new-school");
     setNewSchoolMessage("");
     setNewSchoolLink("");
     try {
-      const result = await createInvite(
-        newSchoolEmail.trim(),
-        "school_admin",
-        newSchoolName.trim(),
-      );
+      const result = await createInvite("school_admin", newSchoolName.trim());
       setNewSchoolMessage(
         "Invitation created. Copy the link now — it is shown only once. It works once and expires in 7 days.",
       );
       setNewSchoolLink(result.invitationUrl);
       setNewSchoolName("");
-      setNewSchoolEmail("");
       await load();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not invite school.");
@@ -253,7 +235,7 @@ function AdminPage() {
   /** Phase 18: cancel a pending new-school invitation so a fresh link can
    *  be created (the old link cannot be shown again — only its hash is stored). */
   async function cancelInvite(invite: InviteRow) {
-    if (!window.confirm(`Cancel the invitation for ${invite.email}?`)) return;
+    if (!window.confirm(`Cancel the invitation for ${invite.schoolName ?? "this school"}?`)) return;
     setBusy(invite.id);
     try {
       await revokeInvite(invite.id);
@@ -353,7 +335,8 @@ function AdminPage() {
                   <div className="min-w-0">
                     <div className="font-bold">{r.school_name}</div>
                     <div className="text-xs text-muted-foreground">
-                      {r.applicant_name} · {r.applicant_email} · applied{" "}
+                      {r.applicant_name}
+                      {r.applicant_email ? ` · ${r.applicant_email}` : ""} · applied{" "}
                       {formatDate(r.created_at.slice(0, 10))}
                     </div>
                   </div>
@@ -399,9 +382,9 @@ function AdminPage() {
         <Card>
           <CardTitle>Invite a new school</CardTitle>
           <p className="mb-3 text-sm text-muted-foreground">
-            Public signup is closed — a new school joins only through an invitation link you
-            share (for example on WhatsApp). The school is created when the invited admin
-            accepts the link. The link works once and expires in 7 days.
+            Public signup is closed — a new school joins only through an invitation link you share
+            (for example on WhatsApp). The school is created when the invited admin accepts the
+            link. The link works once and expires in 7 days.
           </p>
           <form
             className="flex flex-wrap gap-2"
@@ -415,14 +398,6 @@ function AdminPage() {
               placeholder="School name"
               value={newSchoolName}
               onChange={(e) => setNewSchoolName(e.target.value)}
-            />
-            <input
-              type="email"
-              required
-              className="h-10 min-w-0 flex-1 rounded-md border bg-background px-3"
-              placeholder="admin@school.example"
-              value={newSchoolEmail}
-              onChange={(e) => setNewSchoolEmail(e.target.value)}
             />
             <Button type="submit" disabled={busy === "new-school"}>
               {busy === "new-school" ? "Creating…" : "Create invitation link"}
@@ -456,8 +431,7 @@ function AdminPage() {
                   <div className="min-w-0">
                     <div className="font-semibold">{invite.schoolName}</div>
                     <div className="text-xs text-muted-foreground">
-                      {invite.email} · expires{" "}
-                      {new Date(invite.expires_at).toLocaleDateString()}
+                      Invitation link · expires {new Date(invite.expires_at).toLocaleDateString()}
                     </div>
                   </div>
                   <Button
@@ -490,8 +464,9 @@ function AdminPage() {
                   <div className="min-w-0">
                     <div className="font-bold">{school.name}</div>
                     <div className="text-xs text-muted-foreground">
-                      {school.email} · {t("{count} users", { count: school.user_count })} ·{" "}
-                      {school.member_count} active members · {school.student_count} students
+                      {school.email ? `${school.email} · ` : ""}
+                      {t("{count} users", { count: school.user_count })} · {school.member_count}{" "}
+                      active members · {school.student_count} students
                     </div>
                     <div className="mt-1 text-xs text-muted-foreground">
                       Plan: <strong className="capitalize">{school.plan}</strong> ·{" "}
@@ -545,7 +520,6 @@ function AdminPage() {
                         variant="outline"
                         onClick={() => {
                           setInviteSchoolId(school.id);
-                          setInviteEmail("");
                           setInviteLink("");
                           setInviteMessage("");
                         }}
@@ -586,23 +560,18 @@ function AdminPage() {
                 if (school) void inviteAdmin(school);
               }}
             >
-              <input
-                type="email"
-                required
-                className="h-10 min-w-0 flex-1 rounded-md border bg-background px-3"
-                placeholder="admin@school.example"
-                value={inviteEmail}
-                onChange={(e) => setInviteEmail(e.target.value)}
-              />
+              <p className="min-w-0 flex-1 text-sm text-muted-foreground">
+                No email needed — create the link, copy it and share it. The admin chooses their own
+                username and password.
+              </p>
               <Button type="submit" disabled={busy === inviteSchoolId}>
-                {busy === inviteSchoolId ? "Sending…" : "Send invitation"}
+                {busy === inviteSchoolId ? "Creating…" : "Create invitation link"}
               </Button>
               <Button
                 type="button"
                 variant="outline"
                 onClick={() => {
                   setInviteSchoolId(null);
-                  setInviteEmail("");
                   setInviteLink("");
                   setInviteMessage("");
                 }}
@@ -828,7 +797,9 @@ function AdminPage() {
           aria-label={`Delete ${deleteTarget.name}`}
         >
           <div className="w-full max-w-md rounded-xl bg-background p-5 shadow-xl">
-            <div className="text-base font-extrabold">Delete “{deleteTarget.name}” permanently?</div>
+            <div className="text-base font-extrabold">
+              Delete “{deleteTarget.name}” permanently?
+            </div>
             <p className="mt-2 text-sm text-muted-foreground">
               This deletes the school and ALL its data ({deleteTarget.student_count} students,
               invoices, payments, attendance, exams, staff). It cannot be undone.

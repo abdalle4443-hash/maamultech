@@ -165,8 +165,12 @@ function LoginPage() {
         setError(t("Enter your school name."));
         return;
       }
-      if (password.length < 8) {
-        setError(t("Password must contain at least 8 characters."));
+      if (!username.trim()) {
+        setError(t("Enter your username."));
+        return;
+      }
+      if (password.length < 4) {
+        setError(t("Password must contain at least 4 characters."));
         return;
       }
       if (password !== confirmPassword) {
@@ -180,15 +184,15 @@ function LoginPage() {
         return;
       }
     } else if (mode === "signup") {
-      if (!email.trim() || !password) {
-        setError(t("Enter your email and password."));
+      if (!username.trim() || !password) {
+        setError(t("Enter your username and password."));
         return;
       }
     }
     setBusy(true);
     try {
       if (mode === "signup") {
-        const result = await signUp(email.trim(), password, fullName.trim(), schoolName.trim());
+        const result = await signUp(username.trim(), password, fullName.trim(), schoolName.trim());
         if (pendingLogo) {
           try {
             window.localStorage.setItem("maamultech-pending-logo", JSON.stringify(pendingLogo));
@@ -282,9 +286,11 @@ function LoginPage() {
             </div>
           </label>
         )}
-        {mode === "login" && (
+        {mode !== "forgot" && (
           <label className="block space-y-1">
-            <span className="text-sm font-semibold">{t("Username")}</span>
+            <span className="text-sm font-semibold">
+              {mode === "signup" ? t("Choose your username") : t("Username")}
+            </span>
             <div className="relative">
               <User className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -295,9 +301,16 @@ function LoginPage() {
                 placeholder={t("Your username")}
               />
             </div>
+            {mode === "signup" && (
+              <span className="text-xs text-muted-foreground">
+                {t(
+                  "Choose a username (3–30 characters: letters, numbers, dot, underscore or hyphen).",
+                )}
+              </span>
+            )}
           </label>
         )}
-        {mode !== "login" && (
+        {mode === "forgot" && (
           <label className="block space-y-1">
             <span className="text-sm font-semibold">{t("Email address")}</span>
             <div className="relative">
@@ -313,6 +326,13 @@ function LoginPage() {
             </div>
           </label>
         )}
+        {mode === "forgot" && (
+          <p className="text-xs text-muted-foreground">
+            {t(
+              "If your account has no email, ask your school administrator to reset your password.",
+            )}
+          </p>
+        )}
         {mode !== "forgot" && (
           <label className="block space-y-1">
             <span className="text-sm font-semibold">{t("Password")}</span>
@@ -323,7 +343,7 @@ function LoginPage() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 autoComplete={mode === "login" ? "current-password" : "new-password"}
-                placeholder={mode === "signup" ? t("At least 8 characters") : t("Your password")}
+                placeholder={mode === "signup" ? t("At least 4 characters") : t("Your password")}
               />
             </div>
           </label>

@@ -33,6 +33,7 @@ function InvitePage() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [fullName, setFullName] = useState("");
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
 
   useEffect(() => {
@@ -58,8 +59,13 @@ function InvitePage() {
     };
   }, [token]);
 
+  // Phase 28 link-only invitations have no invited email: any signed-in
+  // account may accept. Legacy email invitations still require a match.
   const wrongAccount =
-    !!session && !!preview && session.email.toLowerCase() !== preview.email.toLowerCase();
+    !!session &&
+    !!preview &&
+    !!preview.email &&
+    session.email.toLowerCase() !== preview.email.toLowerCase();
   const matchingSession = !!session && !!preview && !wrongAccount;
 
   async function accept(e?: FormEvent) {
@@ -75,12 +81,10 @@ function InvitePage() {
             "Your current school changes are still syncing. Wait for the sync to finish, then accept the invitation again.",
           );
       }
-      const result = await acceptInvite(token, fullName, password);
+      const result = await acceptInvite(token, fullName, password, username);
       // The account is created; sign in on the login page with the new
       // username (pre-filled from the link).
-      window.location.assign(
-        `/?invite=accepted&username=${encodeURIComponent(result.username)}`,
-      );
+      window.location.assign(`/?invite=accepted&username=${encodeURIComponent(result.username)}`);
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "Could not accept invitation.");
     } finally {
@@ -131,8 +135,12 @@ function InvitePage() {
                 </p>
               )}
               <p className="text-muted-foreground">
-                Invited email: <strong>{preview.email}</strong>
-                <br />
+                {preview.email && (
+                  <>
+                    Invited email: <strong>{preview.email}</strong>
+                    <br />
+                  </>
+                )}
                 Expires: {new Date(preview.expiresAt).toLocaleDateString()}
               </p>
             </div>
@@ -140,7 +148,7 @@ function InvitePage() {
             {wrongAccount ? (
               <>
                 <p className="rounded-lg bg-warning/15 p-3 text-sm text-warning-foreground">
-                  You are signed in as <strong>{session?.email}</strong>, but this invitation is
+                  You are signed in as <strong>{session?.username}</strong>, but this invitation is
                   for <strong>{preview.email}</strong>.
                 </p>
                 <Button className="w-full" onClick={() => void switchAccount()} disabled={busy}>
@@ -153,7 +161,7 @@ function InvitePage() {
             ) : matchingSession ? (
               <>
                 <p className="text-sm text-muted-foreground">
-                  You are signed in as <strong>{session?.email}</strong>.
+                  You are signed in as <strong>{session?.username}</strong>.
                 </p>
                 <Button className="w-full" onClick={() => void accept()} disabled={busy}>
                   {busy ? "Accepting…" : "Accept invitation"}
@@ -161,15 +169,23 @@ function InvitePage() {
               </>
             ) : (
               <form onSubmit={accept} className="space-y-3 text-left">
-                <label className="block space-y-1 text-sm font-semibold">
-                  Email address
-                  <input
-                    className="h-10 w-full rounded-md border bg-muted px-3"
-                    value={preview.email}
-                    disabled
-                    autoComplete="email"
-                  />
-                </label>
+                {!preview.email && (
+                  <label className="block space-y-1 text-sm font-semibold">
+                    Choose your username
+                    <input
+                      className="h-10 w-full rounded-md border bg-background px-3"
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      autoComplete="username"
+                      placeholder="e.g. cali.ciise"
+                      required
+                    />
+                    <span className="block text-xs font-normal text-muted-foreground">
+                      3–30 characters: lowercase letters, numbers, dot, underscore or hyphen. You
+                      will sign in with this username.
+                    </span>
+                  </label>
+                )}
                 <label className="block space-y-1 text-sm font-semibold">
                   Your full name{" "}
                   <span className="font-normal text-muted-foreground">(new accounts only)</span>
@@ -181,10 +197,10 @@ function InvitePage() {
                   />
                 </label>
                 <label className="block space-y-1 text-sm font-semibold">
-                  Current password or new password
+                  {preview.email ? "Current password or new password" : "Choose a password"}
                   <PasswordInput
                     className="h-10"
-                    minLength={8}
+                    minLength={4}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     autoComplete="current-password"
@@ -192,9 +208,9 @@ function InvitePage() {
                   />
                 </label>
                 <p className="text-xs text-muted-foreground">
-                  If you already have a MaamulTech account, enter its current password. Otherwise,
-                  create a password with at least 8 characters — your account is created from this
-                  link, and you sign in on the next page.
+                  Choose a password with at least 4 characters — your account is created from this
+                  link, and you sign in on the next page with your username. Already have an
+                  account? Sign in first, then reopen this link.
                 </p>
                 <Button type="submit" className="w-full" disabled={busy}>
                   {busy ? "Creating account…" : "Create account & accept"}

@@ -8,13 +8,13 @@ describe("validateResetPasswordInput", () => {
     expect(validateResetPasswordInput("   ", "newpassword1")).not.toBeNull();
   });
 
-  it("rejects a password shorter than 8 characters", () => {
-    expect(validateResetPasswordInput("user-1", "short")).not.toBeNull();
-    expect(validateResetPasswordInput("user-1", "1234567")).not.toBeNull();
+  it("rejects a password shorter than 4 characters (Phase 28)", () => {
+    expect(validateResetPasswordInput("user-1", "123")).not.toBeNull();
     expect(validateResetPasswordInput("user-1", "")).not.toBeNull();
   });
 
-  it("accepts a user id with a password of 8 or more characters", () => {
+  it("accepts a user id with a password of 4 or more characters", () => {
+    expect(validateResetPasswordInput("user-1", "1234")).toBeNull();
     expect(validateResetPasswordInput("user-1", "12345678")).toBeNull();
     expect(validateResetPasswordInput("user-1", "newpassword1")).toBeNull();
   });
@@ -44,6 +44,22 @@ describe("toSchoolUserRow", () => {
       schoolName: "Al-Nuur School",
       createdAt: "2026-11-01T10:00:00.000Z",
     });
+  });
+
+  it("hides a synthetic username-only email (Phase 28)", () => {
+    const row = toSchoolUserRow({
+      id: "u-3",
+      username: "cali.ciise",
+      full_name: "Cali Ciise",
+      email: "cali.ciise@users.maamultech.local",
+      role: "teacher",
+      status: "active",
+      school_id: "s-1",
+      school_name: "Al-Nuur School",
+      created_at: "2026-11-03T09:30:00.000Z",
+    });
+    expect(row.username).toBe("cali.ciise");
+    expect(row.email).toBe("");
   });
 
   it("defaults a missing username and school name to empty strings", () => {

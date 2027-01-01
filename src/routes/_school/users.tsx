@@ -34,10 +34,7 @@ import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_school/users")({
   head: () =>
-    pageHead(
-      "Users",
-      "All users of the school: username, role, status, and admin password reset.",
-    ),
+    pageHead("Users", "All users of the school: username, role, status, and admin password reset."),
   component: UsersPage,
 });
 
@@ -150,7 +147,9 @@ function UsersPage() {
   return (
     <PageShell
       module="users"
-      description={t("All users of the school, their role and status. Passwords are never shown — an admin can only set a new temporary password.")}
+      description={t(
+        "All users of the school, their role and status. Passwords are never shown — an admin can only set a new temporary password.",
+      )}
       actions={
         <Button variant="outline" onClick={() => window.print()}>
           <Printer /> {t("Print")}
@@ -167,7 +166,6 @@ function UsersPage() {
  *  its hash is stored — so copy it and share it with the new staff member. */
 function InviteStaffCard() {
   const t = useT();
-  const [email, setEmail] = useState("");
   const [role, setRole] = useState<"teacher" | "cashier">("teacher");
   const [link, setLink] = useState("");
   const [message, setMessage] = useState("");
@@ -187,18 +185,17 @@ function InviteStaffCard() {
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!email.trim()) {
-      setMessage(t("Enter an email address."));
-      return;
-    }
     setBusy(true);
     setMessage("");
     setLink("");
     try {
-      const result = await createInvite(email.trim(), role);
-      setMessage(t("Invitation created. Copy the link now — it is shown only once."));
+      const result = await createInvite(role);
+      setMessage(
+        t(
+          "Invitation link created. Copy the link and share it — it works once and expires in 7 days.",
+        ),
+      );
       setLink(result.invitationUrl);
-      setEmail("");
       await loadPending();
     } catch (err) {
       setMessage(err instanceof Error ? err.message : t("Could not create the invitation."));
@@ -208,12 +205,7 @@ function InviteStaffCard() {
   }
 
   async function cancel(invite: InviteRow) {
-    if (
-      !window.confirm(
-        t("Cancel the invitation for {{email}}?").replace("{{email}}", invite.email),
-      )
-    )
-      return;
+    if (!window.confirm(t("Cancel this invitation?"))) return;
     setBusy(true);
     try {
       await revokeInvite(invite.id);
@@ -231,18 +223,10 @@ function InviteStaffCard() {
       <CardTitle>{t("Invite staff")}</CardTitle>
       <p className="mb-3 text-sm text-muted-foreground">
         {t(
-          "Invite a teacher or cashier. They create their account from the link — it works once and expires in 7 days.",
+          "Invite a teacher or cashier. No email is needed — create the link, copy it and share it. They choose their own username and password from the link; it works once and expires in 7 days.",
         )}
       </p>
       <form className="flex flex-wrap gap-2" onSubmit={submit}>
-        <Input
-          type="email"
-          required
-          className="h-10 min-w-0 flex-1"
-          placeholder="name@example.com"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-        />
         <NativeSelect
           className="h-10 w-auto"
           value={role}
@@ -284,10 +268,9 @@ function InviteStaffCard() {
                 className="flex flex-wrap items-center justify-between gap-3 py-2"
               >
                 <div className="min-w-0">
-                  <div className="font-semibold">{invite.email}</div>
+                  <div className="font-semibold">{roleLabel(invite.role, t)}</div>
                   <div className="text-xs text-muted-foreground">
-                    {roleLabel(invite.role, t)} · {t("Expires")}{" "}
-                    {new Date(invite.expires_at).toLocaleDateString()}
+                    {t("Expires")} {new Date(invite.expires_at).toLocaleDateString()}
                   </div>
                 </div>
                 <Button
@@ -353,10 +336,7 @@ function UsersTable() {
     return map;
   }, [state.employees]);
 
-  const roles = useMemo(
-    () => Array.from(new Set(rows.map((row) => row.role))).sort(),
-    [rows],
-  );
+  const roles = useMemo(() => Array.from(new Set(rows.map((row) => row.role))).sort(), [rows]);
 
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -452,7 +432,7 @@ function UsersTable() {
                       <span className="font-semibold">{row.fullName}</span>
                     </div>
                   </td>
-                  <td>{row.email}</td>
+                  <td>{row.email || "—"}</td>
                   <td>{employee?.phone || "—"}</td>
                   <td>{roleLabel(row.role, t)}</td>
                   <td>
@@ -502,9 +482,7 @@ function UsersTable() {
           onClose={() => setViewing(null)}
         />
       )}
-      {resetting && (
-        <ResetPasswordDialog user={resetting} onClose={() => setResetting(null)} />
-      )}
+      {resetting && <ResetPasswordDialog user={resetting} onClose={() => setResetting(null)} />}
     </Card>
   );
 }
@@ -548,7 +526,7 @@ function UserDetailsDialog({
             </div>
             <div>
               <dt className="font-semibold text-muted-foreground">{t("Email")}</dt>
-              <dd className="break-all">{user.email}</dd>
+              <dd className="break-all">{user.email || "—"}</dd>
             </div>
             <div>
               <dt className="font-semibold text-muted-foreground">{t("Phone")}</dt>
@@ -607,8 +585,8 @@ function ResetPasswordDialog({ user, onClose }: { user: SchoolUserRow; onClose: 
   async function submit(e: FormEvent) {
     e.preventDefault();
     setMessage("");
-    if (newPassword.length < 8) {
-      setMessage(t("New password must contain at least 8 characters."));
+    if (newPassword.length < 4) {
+      setMessage(t("New password must contain at least 4 characters."));
       return;
     }
     if (newPassword !== confirm) {
@@ -650,9 +628,11 @@ function ResetPasswordDialog({ user, onClose }: { user: SchoolUserRow; onClose: 
         {shownOnce === null ? (
           <form onSubmit={submit} className="space-y-3">
             <p className="text-sm text-muted-foreground">
-              {t("The user will be signed out everywhere. Give them the new temporary password and tell them to change it after signing in.")}
+              {t(
+                "The user will be signed out everywhere. Give them the new temporary password and tell them to change it after signing in.",
+              )}
             </p>
-            <Field label={t("New password")} required hint={t("At least 8 characters.")}>
+            <Field label={t("New password")} required hint={t("At least 4 characters.")}>
               <PasswordInput
                 className="h-10"
                 autoComplete="new-password"
@@ -692,7 +672,9 @@ function ResetPasswordDialog({ user, onClose }: { user: SchoolUserRow; onClose: 
               </Button>
             </div>
             <p className="text-sm text-muted-foreground">
-              {t("Tell the user to change this password after signing in. This password is shown only once.")}
+              {t(
+                "Tell the user to change this password after signing in. This password is shown only once.",
+              )}
             </p>
             <div className="flex justify-end">
               <Button onClick={close}>{t("Done")}</Button>

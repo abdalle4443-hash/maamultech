@@ -301,7 +301,7 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
   "Email address": { so: "Cinwaanka email-ka", ar: "عنوان البريد الإلكتروني" },
   Password: { so: "Password", ar: "كلمة المرور" },
   "Your password": { so: "Password-kaaga", ar: "كلمة المرور الخاصة بك" },
-  "At least 8 characters": { so: "Ugu yaraan 8 xaraf", ar: "8 أحرف على الأقل" },
+  "At least 4 characters": { so: "Ugu yaraan 4 xaraf", ar: "4 أحرف على الأقل" },
   "Confirm password": { so: "Xaqiiji password-ka", ar: "تأكيد كلمة المرور" },
   "Re-enter your password": { so: "Dib u qor password-kaaga", ar: "أعد إدخال كلمة المرور" },
   "Enter your email and password.": {
@@ -314,9 +314,9 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
   },
   "Enter your full name.": { so: "Geli magacaaga oo buuxa.", ar: "أدخل اسمك الكامل." },
   "Enter your school name.": { so: "Geli magaca dugsigaaga.", ar: "أدخل اسم مدرستك." },
-  "Password must contain at least 8 characters.": {
-    so: "Password-ku waa inuu leeyahay ugu yaraan 8 xaraf.",
-    ar: "يجب أن تتكون كلمة المرور من 8 أحرف على الأقل.",
+  "Password must contain at least 4 characters.": {
+    so: "Password-ku waa inuu leeyahay ugu yaraan 4 xaraf.",
+    ar: "يجب أن تتكون كلمة المرور من 4 أحرف على الأقل.",
   },
   "Passwords do not match.": { so: "Password-yadu isma lahan.", ar: "كلمتا المرور غير متطابقتين." },
   "Could not request a password reset.": {
@@ -570,10 +570,10 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
   "Current password": { so: "Password-ka hadda", ar: "كلمة المرور الحالية" },
   "New password": { so: "Password cusub", ar: "كلمة المرور الجديدة" },
   "Repeat new password": { so: "Ku celi password-ka cusub", ar: "كرر كلمة المرور الجديدة" },
-  "At least 8 characters.": { so: "Ugu yaraan 8 xaraf.", ar: "8 أحرف على الأقل." },
-  "New password must contain at least 8 characters.": {
-    so: "Password-ka cusub waa inuu leeyahay ugu yaraan 8 xaraf.",
-    ar: "يجب أن تتكون كلمة المرور الجديدة من 8 أحرف على الأقل.",
+  "At least 4 characters.": { so: "Ugu yaraan 4 xaraf.", ar: "4 أحرف على الأقل." },
+  "New password must contain at least 4 characters.": {
+    so: "Password-ka cusub waa inuu leeyahay ugu yaraan 4 xaraf.",
+    ar: "يجب أن تتكون كلمة المرور الجديدة من 4 أحرف على الأقل.",
   },
   "The new passwords do not match.": {
     so: "Password-yada cusub isma lahan.",
@@ -1558,6 +1558,41 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
   "Could not upload the logo.": { so: "Logo-ga lama soo galin karo.", ar: "تعذّر رفع الشعار." },
   "School logo removed": { so: "Logo-ga dugsiga waa la saaray", ar: "تمت إزالة شعار المدرسة" },
   Username: { so: "Username", ar: "اسم المستخدم" },
+  "Choose your username": { so: "Dooro username-kaaga", ar: "اختر اسم المستخدم" },
+  "Choose a username (3–30 characters: letters, numbers, dot, underscore or hyphen).": {
+    so: "Dooro username (3–30 xaraf: xarfo, lambarro, dhibic, underscore ama hyphen).",
+    ar: "اختر اسم مستخدم (3–30 حرفاً: أحرف وأرقام ونقطة وشرطة سفلية أو واصلة).",
+  },
+  "This username is already taken. Choose another username.": {
+    so: "Username-kan waa la qaatay. Mid kale dooro.",
+    ar: "اسم المستخدم هذا مستخدم بالفعل. اختر اسماً آخر.",
+  },
+  "Enter your username.": { so: "Geli username-kaaga.", ar: "أدخل اسم المستخدم." },
+  "Invitation link created. Copy the link and share it — it works once and expires in 7 days.": {
+    so: "Link-ga casuumaadda waa la sameeyay. Copy-garee oo dir — hal mar ayuu shaqeeyaa, 7 maalmood ayuuna dhacayaa.",
+    ar: "تم إنشاء رابط الدعوة. انسخه وشاركه — يعمل مرة واحدة وينتهي بعد 7 أيام.",
+  },
+  "Copy link": { so: "Copy-garee link-ga", ar: "انسخ الرابط" },
+  "Cancel this invitation?": {
+    so: "Ma joojinaysaa casuumaaddan?",
+    ar: "هل تريد إلغاء هذه الدعوة؟",
+  },
+  "Invitation link": { so: "Link-ga casuumaadda", ar: "رابط الدعوة" },
+  "Renew link": { so: "Cusboonaysii link-ga", ar: "جدّد الرابط" },
+  "Invite a teacher, cashier, parent, student or school admin with a link — no email is needed. Copy the link and share it; they choose their own username and password. Student accounts are linked to exactly one student record and receive read-only access. Each invitation is school-specific, works once and expires after 7 days.":
+    {
+      so: "Ku casuum macallin, cashier, waalid, arday ama maamule dugsi link — email looma baahna. Link-ga copy-garee oo dir; iyagu username iyo password ayay doortaan. Akoonka ardaygu hal arday ayuu ku xiran yahay oo akhris kaliya ayuu leeyahay. Casuumaad kasta dugsi gaar ah ayay u tahay, hal mar ayay shaqaysaa, 7 maalmood ayayna dhacaysaa.",
+      ar: "ادعُ معلماً أو أمين صندوق أو ولي أمر أو طالباً أو مدير مدرسة برابط — لا حاجة لبريد إلكتروني. انسخ الرابط وشاركه؛ وسيختارون اسم المستخدم وكلمة المرور. حساب الطالب مرتبط بسجل طالب واحد وللقراءة فقط. كل دعوة خاصة بمدرسة، تعمل مرة واحدة وتنتهي بعد 7 أيام.",
+    },
+  "Invite a teacher or cashier. No email is needed — create the link, copy it and share it. They choose their own username and password from the link; it works once and expires in 7 days.":
+    {
+      so: "Ku casuum macallin ama cashier. Email looma baahna — link-ga samee, copy-garee oo dir. Iyagu username iyo password ayay link-ga ka doortaan; hal mar ayuu shaqeeyaa, 7 maalmood ayuuna dhacayaa.",
+      ar: "ادعُ معلماً أو أمين صندوق. لا حاجة لبريد إلكتروني — أنشئ الرابط وانسخه وشاركه. سيختارون اسم المستخدم وكلمة المرور من الرابط؛ يعمل مرة واحدة وينتهي بعد 7 أيام.",
+    },
+  "If your account has no email, ask your school administrator to reset your password.": {
+    so: "Haddii akoonkaagu email lahayn, maamulaha dugsigaaga ka codso inuu password-kaaga kuu beddelo.",
+    ar: "إذا لم يكن لحسابك بريد إلكتروني، اطلب من مدير مدرستك إعادة تعيين كلمة المرور.",
+  },
   "Your username": { so: "Username-kaaga", ar: "اسم المستخدم الخاص بك" },
   "Enter your username and password.": {
     so: "Geli username-kaaga iyo password-kaaga.",
