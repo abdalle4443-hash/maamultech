@@ -39,14 +39,7 @@ import {
 import { backupReasonLabel, formatBackupSize } from "@/lib/backup";
 import { clearSchoolLogoCache, getSchoolLogoDataUrl } from "@/lib/school-logo";
 import { DEFAULT_SMS_TRIGGERS, type SmsTriggerKind } from "@/lib/sms";
-import {
-  clearAllData,
-  discardUnsavedChanges,
-  syncNow,
-  update,
-  useAppState,
-  useSession,
-} from "@/lib/store";
+import { discardUnsavedChanges, syncNow, update, useAppState, useSession } from "@/lib/store";
 import { useT } from "@/lib/i18n";
 
 export const Route = createFileRoute("/_school/settings")({
@@ -79,7 +72,6 @@ function SettingsPage() {
     >
       <div className="grid gap-4 lg:grid-cols-2">
         <SchoolDetails />
-        <ClearData />
         <NamedList kind="classes" title={t("Classes")} placeholder="e.g. Grade 10" />
         <NamedList kind="subjects" title={t("Subjects")} placeholder="e.g. History" />
         <AttendanceSettingsCard />
@@ -515,49 +507,6 @@ function SchoolDetails() {
           </Button>
         </div>
       </form>
-    </Card>
-  );
-}
-
-function ClearData() {
-  const t = useT();
-  const session = useSession();
-  if (session?.role !== "school_admin") {
-    return (
-      <Card>
-        <CardTitle>{t("Clear all data")}</CardTitle>
-        <p className="text-sm text-muted-foreground">
-          {t("Only the school administrator can clear the school's records.")}
-        </p>
-      </Card>
-    );
-  }
-  return (
-    <Card>
-      <CardTitle>{t("Clear all data")}</CardTitle>
-      <Notice tone="warning" className="mb-3">
-        {t(
-          "This permanently deletes every record in this school workspace (students, invoices, payments, attendance…). Use it only if you are completely sure.",
-        )}
-      </Notice>
-      <Button
-        variant="destructive"
-        className="h-10"
-        onClick={() => {
-          if (
-            !window.confirm(
-              t(
-                "Remove ALL records (students, invoices, payments, attendance…)? This cannot be undone.",
-              ),
-            )
-          )
-            return;
-          clearAllData();
-          toast.success(t("All data cleared — you can now enter real school data"));
-        }}
-      >
-        <Trash2 /> {t("Clear all data")}
-      </Button>
     </Card>
   );
 }
