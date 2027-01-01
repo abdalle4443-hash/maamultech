@@ -1,4 +1,5 @@
 import { handleWhatsAppWebhook } from "./lib/whatsapp-webhook.server";
+import { handleSmsIngest } from "./lib/sms-ingest.server";
 import { ensureBackupWorkerStarted, initDbPool } from "./lib/backend.server";
 import "./lib/error-capture";
 
@@ -67,6 +68,10 @@ export default {
       // the WHATSAPP_* server env vars (403/401, no sends).
       const whatsappResponse = await handleWhatsAppWebhook(request);
       if (whatsappResponse) return whatsappResponse;
+      // Phase 23: Android app SMS ingest (device-token auth, see
+      // sms-ingest.server.ts). Returns null for every other path.
+      const smsIngestResponse = await handleSmsIngest(request);
+      if (smsIngestResponse) return smsIngestResponse;
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);
       return await normalizeCatastrophicSsrResponse(response);
