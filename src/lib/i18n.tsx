@@ -80,6 +80,21 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
   "Salary ticked in payroll.": { so: "Mushaharkii payroll-ka waa ku tick-garaysan yahay.", ar: "تم تعليم الراتب في كشف الرواتب." },
   "Category saved.": { so: "Noocii kharashka waa kaydsan yahay.", ar: "تم حفظ نوع المصروف." },
   // ---- Phase 22: guardian + recipient learning ----
+  // ---- Phase 23: Android app SMS auto-forwarding ----
+  "Phone app (automatic SMS)": { so: "App-ka taleefanka (SMS automatic ah)", ar: "تطبيق الهاتف (رسائل تلقائية)" },
+  "Install the MaamulTech app on the school phone, choose the SIM to watch, and paste this code into the app. Zaad/eDahab/EVC SMS then arrive here by themselves — no copying.":
+    {
+      so: "App-ka MaamulTech ku rakib taleefanka dugsiga, dooro SIM-ka la soconayo, code-kan app-ka geli. SMS-ka Zaad/eDahab/EVC markaas iskood ayay halkan u soo gelayaan — copy ma jiro.",
+      ar: "ثبّت تطبيق MaamulTech على هاتف المدرسة، اختر الشريحة المراد مراقبتها، والصق هذا الرمز في التطبيق. ستصل رسائل Zaad/eDahab/EVC إلى هنا تلقائياً — دون نسخ.",
+    },
+  "Create phone code": { so: "Samee code taleefan", ar: "إنشاء رمز الهاتف" },
+  "Phone name": { so: "Magaca taleefanka", ar: "اسم الهاتف" },
+  "Copy this code now — it is shown only once.": {
+    so: "Code-kan hadda copy-garee — hal mar oo keliya ayuu muuqdaa.",
+    ar: "انسخ هذا الرمز الآن — يظهر مرة واحدة فقط.",
+  },
+  "Last seen": { so: "Markii ugu dambaysay", ar: "آخر ظهور" },
+  "Never connected yet": { so: "Weli ma soo xidhmin", ar: "لم يتصل بعد" },
   "Learned numbers": { so: "Number-rada la bartay", ar: "الأرقام المتعلمة" },
   "A guardian number matched or confirmed once is remembered: their next payment marks the student paid by itself. An outgoing number categorized once keeps its category (rent, electricity, salary…).":
     {

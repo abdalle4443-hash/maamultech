@@ -4666,7 +4666,7 @@ function applyMobileMoneyPayment(
 async function saveWorkspaceAfterMobileMoney(
   client: PoolClient,
   schoolId: string,
-  userId: string,
+  userId: string | null,
   role: string,
   version: number,
   next: AppState,
@@ -4694,38 +4694,45 @@ export interface MobileMoneyImportResult {
   unparsed: number;
 }
 
-/** Paste SMS (one or many): parse, de-duplicate, match, auto-apply exact. */
-export const postgresImportMobileMoneySms = createServerFn({ method: "POST" })
-  .inputValidator((data: { text: string }) => data)
-  .handler(async ({ data }): Promise<MobileMoneyImportResult> => {
-    const user = await currentUser();
-    requireFinanceRole(user.role);
-    const text = (data.text ?? "").slice(0, 100_000);
+/**
+ * Phase 23 core import, shared by paste-import (logged-in admin/cashier)
+ * and the Android app's SMS ingest endpoint (device token, no session).
+ * Parse, de-duplicate, match, auto-apply exact matches only.
+ */
+export async function importMobileMoneySmsForSchool(
+  schoolId: string,
+  actor: { id: string | null; role: string },
+  rawText: string,
+  options: { throwOnEmpty?: boolean } = {},
+): Promise<MobileMoneyImportResult> {
+    const text = (rawText ?? "").slice(0, 100_000);
     const parsed = parseSmsPaste(text);
-    if (!parsed.length)
-      throw new Error("No mobile-money SMS with an amount was found in that text.");
-    await ensurePhase20Tables();
-
     const result: MobileMoneyImportResult = {
       imported: 0,
       duplicates: 0,
       autoMatched: 0,
       needsConfirm: 0,
       unmatched: 0,
-      unparsed: 0,
+      unparsed: parsed.length ? 0 : 1,
     };
+    if (!parsed.length) {
+      if (options.throwOnEmpty !== false)
+        throw new Error("No mobile-money SMS with an amount was found in that text.");
+      return result;
+    }
+    await ensurePhase20Tables();
 
-    await withSchool(user.school_id, async (client) => {
+    await withSchool(schoolId, async (client) => {
       const ws = await client.query(
         "select app_state, version from school_workspace_data where school_id = $1 for update",
-        [user.school_id],
+        [schoolId],
       );
       const row = ws.rows[0] as { app_state: AppState; version: number } | undefined;
       if (!row) throw new Error("The school workspace is not set up yet.");
       let state = row.app_state;
       let stateChanged = false;
-      const learnedGuardians = await loadLearnedGuardians(client, user.school_id);
-      const learnedRecipients = await loadLearnedRecipients(client, user.school_id);
+      const learnedGuardians = await loadLearnedGuardians(client, schoolId);
+      const learnedRecipients = await loadLearnedRecipients(client, schoolId);
       const autoApplied: { invoiceId: string; amount: number }[] = [];
 
       for (const txn of parsed) {
@@ -4780,7 +4787,7 @@ export const postgresImportMobileMoneySms = createServerFn({ method: "POST" })
            on conflict (school_id, dedupe_key) do nothing
            returning id`,
           [
-            user.school_id,
+            schoolId,
             txn.provider,
             txn.direction,
             txn.amount,
@@ -4798,7 +4805,7 @@ export const postgresImportMobileMoneySms = createServerFn({ method: "POST" })
             JSON.stringify(match.candidates),
             null,
             null,
-            user.id,
+            actor.id,
             category,
             salary?.employeeId ?? salary?.candidates[0]?.employeeId ?? null,
           ],
@@ -4825,12 +4832,12 @@ export const postgresImportMobileMoneySms = createServerFn({ method: "POST" })
                   set status='matched', matched_invoice_id=$2, matched_student_id=$3,
                       payment_id=$4, confirmed_by=$5
                 where id=$1`,
-              [txnId, matchedInvoiceId, matchedStudentId, paymentId, user.id],
+              [txnId, matchedInvoiceId, matchedStudentId, paymentId, actor.id],
             );
             result.autoMatched++;
             await learnGuardian(
               client,
-              user.school_id,
+              schoolId,
               txn.counterpartyPhone,
               matchedStudentId,
               txn.counterpartyName,
@@ -4879,12 +4886,12 @@ export const postgresImportMobileMoneySms = createServerFn({ method: "POST" })
                 set status='matched', category='salary', employee_id=$2,
                     payroll_record_id=$3, confirmed_by=$4, match_reason='phone-salary'
               where id=$1`,
-            [txnId, salary.employeeId, recordId, user.id],
+            [txnId, salary.employeeId, recordId, actor.id],
           );
           result.autoMatched++;
           await learnRecipient(
             client,
-            user.school_id,
+            schoolId,
             txn.counterpartyPhone,
             "salary",
             salary.employeeId,
@@ -4899,9 +4906,9 @@ export const postgresImportMobileMoneySms = createServerFn({ method: "POST" })
       if (stateChanged) {
         await saveWorkspaceAfterMobileMoney(
           client,
-          user.school_id,
-          user.id,
-          user.role,
+          schoolId,
+          actor.id,
+          actor.role,
           row.version,
           state,
           { autoApplied },
@@ -4909,7 +4916,186 @@ export const postgresImportMobileMoneySms = createServerFn({ method: "POST" })
       }
     });
     return result;
+}
+
+/** Paste SMS (one or many) from the web UI. */
+export const postgresImportMobileMoneySms = createServerFn({ method: "POST" })
+  .inputValidator((data: { text: string }) => data)
+  .handler(async ({ data }): Promise<MobileMoneyImportResult> => {
+    const user = await currentUser();
+    requireFinanceRole(user.role);
+    return importMobileMoneySmsForSchool(
+      user.school_id,
+      { id: user.id, role: user.role },
+      data.text ?? "",
+    );
   });
+
+/* ------------- Phase 23: Android app SMS ingest (device tokens) ------------- */
+
+/**
+ * The MaamulTech Android app on the school/manager phone reads Zaad/eDahab/
+ * EVC SMS from the SIM the admin chose and POSTs them to /api/sms-ingest.
+ * Each phone gets its own token, created in the web UI (Lacagta Moobilka),
+ * shown once, stored only as a SHA-256 hash, revocable per device. The
+ * token is scoped to one school and can do nothing except ingest SMS.
+ */
+let phase23Ready: Promise<void> | undefined;
+async function ensurePhase23Tables(): Promise<void> {
+  phase23Ready ??= (async () => {
+    await db().query(`
+      create table if not exists public.school_sms_devices (
+        id uuid primary key default gen_random_uuid(),
+        school_id uuid not null references public.schools(id) on delete cascade,
+        name text not null default 'Taleefanka dugsiga',
+        token_hash text not null unique,
+        sim_label text not null default '',
+        created_by uuid references public.app_users(id) on delete set null,
+        created_at timestamptz not null default now(),
+        last_seen_at timestamptz,
+        revoked_at timestamptz
+      );
+      create index if not exists school_sms_devices_school_idx
+        on public.school_sms_devices(school_id, created_at desc);
+    `);
+    await db()
+      .query(
+        `do $$ begin
+           if exists (select 1 from pg_proc where proname = 'current_school_id') then
+             execute 'alter table public.school_sms_devices enable row level security';
+             execute 'drop policy if exists school_sms_devices_isolation on public.school_sms_devices';
+             execute 'create policy school_sms_devices_isolation on public.school_sms_devices using (school_id = public.current_school_id()) with check (school_id = public.current_school_id())';
+           end if;
+         end $$`,
+      )
+      .catch(() => undefined);
+  })();
+  try {
+    await phase23Ready;
+  } catch (error) {
+    phase23Ready = undefined;
+    throw error;
+  }
+}
+
+export function smsDeviceTokenHash(token: string): string {
+  return nodeCreateHash("sha256").update(token.trim()).digest("hex");
+}
+
+export interface SmsDeviceRow {
+  id: string;
+  name: string;
+  simLabel: string;
+  createdAt: string;
+  lastSeenAt: string | null;
+  revoked: boolean;
+}
+
+export const postgresCreateSmsDevice = createServerFn({ method: "POST" })
+  .inputValidator((data: { name: string }) => data)
+  .handler(async ({ data }): Promise<{ device: SmsDeviceRow; token: string }> => {
+    const user = await currentUser();
+    requireFinanceRole(user.role);
+    await ensurePhase23Tables();
+    const token = `mt_sms_${randomBytes(24).toString("base64url")}`;
+    const name = (data.name ?? "").trim().slice(0, 80) || "Taleefanka dugsiga";
+    const row = await withSchool(user.school_id, async (client) => {
+      const r = await client.query(
+        `insert into school_sms_devices (school_id, name, token_hash, created_by)
+         values ($1,$2,$3,$4)
+         returning id, name, sim_label, created_at, last_seen_at, revoked_at`,
+        [user.school_id, name, smsDeviceTokenHash(token), user.id],
+      );
+      return r.rows[0] as {
+        id: string; name: string; sim_label: string;
+        created_at: string; last_seen_at: string | null; revoked_at: string | null;
+      };
+    });
+    return {
+      token,
+      device: {
+        id: row.id, name: row.name, simLabel: row.sim_label,
+        createdAt: new Date(row.created_at).toISOString(),
+        lastSeenAt: row.last_seen_at ? new Date(row.last_seen_at).toISOString() : null,
+        revoked: Boolean(row.revoked_at),
+      },
+    };
+  });
+
+export const postgresListSmsDevices = createServerFn({ method: "GET" }).handler(
+  async (): Promise<SmsDeviceRow[]> => {
+    const user = await currentUser();
+    requireFinanceRole(user.role);
+    await ensurePhase23Tables();
+    return withSchool(user.school_id, async (client) => {
+      const r = await client.query(
+        `select id, name, sim_label, created_at, last_seen_at, revoked_at
+           from school_sms_devices where school_id=$1 order by created_at desc`,
+        [user.school_id],
+      );
+      return (r.rows as {
+        id: string; name: string; sim_label: string;
+        created_at: string; last_seen_at: string | null; revoked_at: string | null;
+      }[]).map((row) => ({
+        id: row.id, name: row.name, simLabel: row.sim_label,
+        createdAt: new Date(row.created_at).toISOString(),
+        lastSeenAt: row.last_seen_at ? new Date(row.last_seen_at).toISOString() : null,
+        revoked: Boolean(row.revoked_at),
+      }));
+    });
+  },
+);
+
+export const postgresRevokeSmsDevice = createServerFn({ method: "POST" })
+  .inputValidator((data: { id: string }) => data)
+  .handler(async ({ data }): Promise<{ ok: true }> => {
+    const user = await currentUser();
+    requireFinanceRole(user.role);
+    await ensurePhase23Tables();
+    await withSchool(user.school_id, async (client) => {
+      await client.query(
+        "update school_sms_devices set revoked_at=now() where id=$1 and school_id=$2 and revoked_at is null",
+        [data.id, user.school_id],
+      );
+    });
+    return { ok: true };
+  });
+
+/**
+ * Ingest SMS forwarded by the Android app. Returns null for an unknown or
+ * revoked token (endpoint answers 401). Non-money SMS are counted as
+ * unparsed, never an error, so the app can clear its queue.
+ */
+export async function ingestSmsWithDeviceToken(
+  token: string,
+  text: string,
+  simLabel = "",
+): Promise<{ result: MobileMoneyImportResult; deviceName: string } | null> {
+  if (!token || token.length < 20 || token.length > 200) return null;
+  await ensurePhase23Tables();
+  // Device lookup is cross-school by design (token decides the school);
+  // the table's RLS policy only governs logged-in school sessions.
+  const found = await db().query(
+    `select id, school_id, name from school_sms_devices
+      where token_hash=$1 and revoked_at is null`,
+    [smsDeviceTokenHash(token)],
+  );
+  const device = found.rows[0] as { id: string; school_id: string; name: string } | undefined;
+  if (!device) return null;
+  const result = await importMobileMoneySmsForSchool(
+    device.school_id,
+    { id: null, role: "sms_device" },
+    text,
+    { throwOnEmpty: false },
+  );
+  await db()
+    .query(
+      "update school_sms_devices set last_seen_at=now(), sim_label=case when $2<>'' then $2 else sim_label end where id=$1",
+      [device.id, simLabel.slice(0, 120)],
+    )
+    .catch(() => undefined);
+  return { result, deviceName: device.name };
+}
 
 export interface MobileMoneyOverview {
   rows: MobileMoneyRow[];

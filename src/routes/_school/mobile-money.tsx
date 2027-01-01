@@ -18,12 +18,16 @@ import { Input } from "@/components/ui/input";
 import {
   categorizeMobileMoney,
   confirmMobileMoney,
+  createSmsDevice,
+  listSmsDevices,
+  revokeSmsDevice,
   ignoreMobileMoney,
   importMobileMoneySms,
   listMobileMoney,
   setMobileMoneyThreshold,
   type MobileMoneyOverview,
   type MobileMoneyRow,
+  type SmsDeviceRow,
 } from "@/lib/backend";
 import { money } from "@/lib/format";
 import { pageHead } from "@/lib/head";
@@ -68,6 +72,9 @@ function MobileMoneyPage() {
   const [catChoice, setCatChoice] = useState<Record<string, string>>({});
   const [empChoice, setEmpChoice] = useState<Record<string, string>>({});
   const [threshold, setThreshold] = useState("");
+  const [devices, setDevices] = useState<SmsDeviceRow[]>([]);
+  const [deviceName, setDeviceName] = useState("");
+  const [newToken, setNewToken] = useState("");
 
   const canUse = session?.role === "school_admin" || session?.role === "cashier";
 
@@ -87,6 +94,7 @@ function MobileMoneyPage() {
   const load = useCallback(async () => {
     try {
       setOverview(await listMobileMoney());
+      setDevices(await listSmsDevices().catch(() => []));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not load mobile money.");
     } finally {
@@ -107,6 +115,26 @@ function MobileMoneyPage() {
         </Notice>
       </PageShell>
     );
+  }
+
+  async function addDevice() {
+    try {
+      const created = await createSmsDevice(deviceName.trim() || "Taleefanka dugsiga");
+      setNewToken(created.token);
+      setDeviceName("");
+      setDevices(await listSmsDevices().catch(() => devices));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not create the phone code.");
+    }
+  }
+
+  async function removeDevice(id: string) {
+    try {
+      await revokeSmsDevice(id);
+      setDevices(await listSmsDevices().catch(() => devices));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not revoke the phone.");
+    }
   }
 
   async function importSms(event: FormEvent) {
@@ -324,6 +352,55 @@ function MobileMoneyPage() {
                   {t(EXPENSE_CATEGORY_LABEL[r.category])}
                   {r.recipientName ? ` · ${r.recipientName}` : ""} · ×{r.timesSeen}
                 </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+
+      <Card>
+        <CardTitle>{t("Phone app (automatic SMS)")}</CardTitle>
+        <p className="mb-3 text-sm text-muted-foreground">
+          {t(
+            "Install the MaamulTech app on the school phone, choose the SIM to watch, and paste this code into the app. Zaad/eDahab/EVC SMS then arrive here by themselves — no copying.",
+          )}
+        </p>
+        <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
+          <Field label={t("Phone name")}>
+            <Input
+              placeholder="Taleefanka dugsiga"
+              value={deviceName}
+              onChange={(e) => setDeviceName(e.target.value)}
+            />
+          </Field>
+          <div className="flex items-end">
+            <Button type="button" onClick={() => void addDevice()}>
+              {t("Create phone code")}
+            </Button>
+          </div>
+        </div>
+        {newToken && (
+          <Notice tone="warning">
+            <span className="font-semibold">{t("Copy this code now — it is shown only once.")}</span>
+            <code className="mt-1 block break-all rounded bg-background p-2 text-xs">{newToken}</code>
+          </Notice>
+        )}
+        {devices.length > 0 && (
+          <ul className="mt-3 grid gap-1 text-sm">
+            {devices.map((d) => (
+              <li key={d.id} className="flex flex-wrap items-center gap-x-2">
+                <span className="font-semibold">{d.name}</span>
+                <span>
+                  {d.simLabel ? `${d.simLabel} · ` : ""}
+                  {t("Last seen")}:{" "}
+                  {d.lastSeenAt ? new Date(d.lastSeenAt).toLocaleString() : t("Never connected yet")}
+                  {d.revoked ? ` · ${t("Revoked")}` : ""}
+                </span>
+                {!d.revoked && (
+                  <Button type="button" variant="outline" size="sm" onClick={() => void removeDevice(d.id)}>
+                    {t("Revoke")}
+                  </Button>
+                )}
               </li>
             ))}
           </ul>
