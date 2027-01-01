@@ -66,6 +66,11 @@ import {
   postgresCategorizeMobileMoney,
   postgresIgnoreMobileMoney,
   postgresSetMobileMoneyThreshold,
+  postgresClassifyMobileMoney,
+  postgresUpdateMoneyNotification,
+  postgresSaveMobileMoneyPayee,
+  postgresDeleteMobileMoneyPayee,
+  postgresDeleteScopeRule,
   postgresCreateSmsDevice,
   postgresListSmsDevices,
   postgresRevokeSmsDevice,
@@ -516,6 +521,8 @@ export type {
   MobileMoneyOverview,
   MobileMoneyRow,
   MobileMoneyStatus,
+  MoneyNotification,
+  PayeeRow,
 } from "./backend.server";
 
 /** Paste Zaad/eDahab/EVC SMS: exact matches mark invoices paid by themselves. */
@@ -539,7 +546,7 @@ export async function ignoreMobileMoney(id: string) {
 /** Categorize outgoing money; salary + employee ticks payroll. */
 export async function categorizeMobileMoney(
   id: string,
-  category: "salary" | "rent" | "electricity" | "transport" | "other",
+  category: "salary" | "rent" | "electricity" | "water" | "internet" | "transport" | "other",
   employeeId?: string,
 ) {
   return postgresCategorizeMobileMoney({ data: { id, category, employeeId } });
@@ -547,6 +554,39 @@ export async function categorizeMobileMoney(
 
 export async function setMobileMoneyThreshold(thresholdUsd: number | null) {
   return postgresSetMobileMoneyThreshold({ data: { thresholdUsd } });
+}
+
+/* Phase 30: school/personal classification, notifications, payees. */
+export async function classifyMobileMoney(input: {
+  id?: string | undefined;
+  phone?: string | undefined;
+  scope: "school" | "personal";
+  remember?: boolean;
+}) {
+  return postgresClassifyMobileMoney({ data: input });
+}
+
+export async function updateMoneyNotification(id: string, status: "read" | "dismissed") {
+  return postgresUpdateMoneyNotification({ data: { id, status } });
+}
+
+export async function saveMobileMoneyPayee(input: {
+  id?: string | undefined;
+  name: string;
+  phone: string;
+  category: "salary" | "rent" | "electricity" | "water" | "internet" | "transport" | "other";
+  expectedAmount?: number | null;
+  dayOfMonth?: number | null;
+}) {
+  return postgresSaveMobileMoneyPayee({ data: input });
+}
+
+export async function deleteMobileMoneyPayee(id: string) {
+  return postgresDeleteMobileMoneyPayee({ data: { id } });
+}
+
+export async function deleteScopeRule(phone: string) {
+  return postgresDeleteScopeRule({ data: { phone } });
 }
 
 /* Phase 23: Android app device tokens (SMS auto-forwarding). */

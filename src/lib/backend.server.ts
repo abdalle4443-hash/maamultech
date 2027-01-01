@@ -85,8 +85,11 @@ import {
   type AnnouncementPriority,
 } from "./phase19";
 import {
+  classifyTransaction,
   dailySummary,
   expenseReport,
+  moneyReport,
+  scopeRuleFor,
   lowBalanceAlerts,
   matchMobileMoneySms,
   matchSalarySms,
@@ -105,7 +108,12 @@ import {
   type MobileMoneyDirection,
   type MobileMoneyProvider,
   type MobileMoneySummary,
+  type MoneyReport,
+  type MoneyScope,
   type ParsedMobileMoneySms,
+  type RegisteredPayee,
+  type ReportPeriod,
+  type ScopeRule,
 } from "./mobile-money";
 import { OcrError, ocrConfigured, readResultSheet } from "./ocr/providers.server";
 import type { ExtractedResultRow } from "./ocr/parse";
@@ -3246,10 +3254,10 @@ export const postgresRemoveSchoolUser = createServerFn({ method: "POST" })
         "delete from school_student_accounts where school_id = $1 and user_id = $2",
         [schoolId, row.id],
       );
-      await client.query(
-        "delete from school_memberships where school_id = $1 and user_id = $2",
-        [schoolId, row.id],
-      );
+      await client.query("delete from school_memberships where school_id = $1 and user_id = $2", [
+        schoolId,
+        row.id,
+      ]);
       // Force sign-out everywhere: the membership is gone, so the session
       // must not keep working against this school.
       await client.query("delete from app_sessions where user_id = $1", [row.id]);
@@ -4742,6 +4750,67 @@ async function ensurePhase20Tables(): Promise<void> {
         primary key (school_id, phone)
       );
     `);
+    // Phase 30: school vs personal scope, notifications, registered
+    // payees, remembered numbers. Existing matched rows are school money;
+    // everything else starts undecided and notifies for classification.
+    await db().query(`
+      alter table public.school_mobile_money_txns
+        add column if not exists scope text not null default 'undecided'
+          check (scope in ('school','personal','undecided'));
+      update public.school_mobile_money_txns set scope='school'
+        where status='matched' and scope='undecided';
+      alter table public.school_mobile_money_txns
+        drop constraint if exists school_mobile_money_txns_category_check;
+      alter table public.school_mobile_money_txns
+        add constraint school_mobile_money_txns_category_check
+          check (category in ('salary','rent','electricity','water','internet','transport','other'));
+      alter table public.school_mobile_money_recipients
+        drop constraint if exists school_mobile_money_recipients_category_check;
+      alter table public.school_mobile_money_recipients
+        add constraint school_mobile_money_recipients_category_check
+          check (category in ('salary','rent','electricity','water','internet','transport','other'));
+      create table if not exists public.school_mobile_money_payees (
+        id uuid primary key default gen_random_uuid(),
+        school_id uuid not null references public.schools(id) on delete cascade,
+        name text not null,
+        phone text not null,
+        category text not null
+          check (category in ('salary','rent','electricity','water','internet','transport','other')),
+        expected_amount numeric,
+        day_of_month integer check (day_of_month between 1 and 31),
+        created_by uuid references public.app_users(id) on delete set null,
+        created_at timestamptz not null default now(),
+        updated_at timestamptz not null default now(),
+        unique (school_id, phone)
+      );
+      create table if not exists public.school_mobile_money_scope_rules (
+        school_id uuid not null references public.schools(id) on delete cascade,
+        phone text not null,
+        scope text not null check (scope in ('school','personal')),
+        person_name text not null default '',
+        created_by uuid references public.app_users(id) on delete set null,
+        created_at timestamptz not null default now(),
+        updated_at timestamptz not null default now(),
+        primary key (school_id, phone)
+      );
+      create table if not exists public.school_money_notifications (
+        id uuid primary key default gen_random_uuid(),
+        school_id uuid not null references public.schools(id) on delete cascade,
+        txn_id uuid not null references public.school_mobile_money_txns(id) on delete cascade,
+        phone text,
+        person_name text not null default '',
+        registered boolean not null default false,
+        status text not null default 'pending'
+          check (status in ('pending','read','dismissed','resolved')),
+        resolved_scope text check (resolved_scope in ('school','personal')),
+        resolved_by uuid references public.app_users(id) on delete set null,
+        created_at timestamptz not null default now(),
+        resolved_at timestamptz,
+        unique (school_id, txn_id)
+      );
+      create index if not exists school_money_notifications_idx
+        on public.school_money_notifications(school_id, status, created_at desc);
+    `);
     await db()
       .query(
         `do $$ begin
@@ -4755,6 +4824,15 @@ async function ensurePhase20Tables(): Promise<void> {
              execute 'alter table public.school_mobile_money_recipients enable row level security';
              execute 'drop policy if exists school_mobile_money_recipients_isolation on public.school_mobile_money_recipients';
              execute 'create policy school_mobile_money_recipients_isolation on public.school_mobile_money_recipients using (school_id = public.current_school_id()) with check (school_id = public.current_school_id())';
+             execute 'alter table public.school_mobile_money_payees enable row level security';
+             execute 'drop policy if exists school_mobile_money_payees_isolation on public.school_mobile_money_payees';
+             execute 'create policy school_mobile_money_payees_isolation on public.school_mobile_money_payees using (school_id = public.current_school_id()) with check (school_id = public.current_school_id())';
+             execute 'alter table public.school_mobile_money_scope_rules enable row level security';
+             execute 'drop policy if exists school_mobile_money_scope_rules_isolation on public.school_mobile_money_scope_rules';
+             execute 'create policy school_mobile_money_scope_rules_isolation on public.school_mobile_money_scope_rules using (school_id = public.current_school_id()) with check (school_id = public.current_school_id())';
+             execute 'alter table public.school_money_notifications enable row level security';
+             execute 'drop policy if exists school_money_notifications_isolation on public.school_money_notifications';
+             execute 'create policy school_money_notifications_isolation on public.school_money_notifications using (school_id = public.current_school_id()) with check (school_id = public.current_school_id())';
            end if;
          end $$`,
       )
@@ -4792,6 +4870,8 @@ export interface MobileMoneyRow {
   category: ExpenseCategory | null;
   employeeId: string | null;
   payrollRecordId: string | null;
+  /** Phase 30: school | personal | undecided. Only school counts. */
+  scope: MoneyScope;
   createdAt: string;
 }
 
@@ -4817,6 +4897,7 @@ interface MobileMoneyDbRow {
   category: string | null;
   employee_id: string | null;
   payroll_record_id: string | null;
+  scope: string | null;
   created_at: Date;
 }
 
@@ -4848,6 +4929,7 @@ function mobileMoneyRow(row: MobileMoneyDbRow): MobileMoneyRow {
     category: (row.category as ExpenseCategory | null) ?? null,
     employeeId: row.employee_id ?? null,
     payrollRecordId: row.payroll_record_id ?? null,
+    scope: (row.scope as MoneyScope | null) ?? "undecided",
     createdAt: new Date(row.created_at).toISOString(),
   };
 }
@@ -4931,6 +5013,92 @@ async function learnRecipient(
   );
 }
 
+/* Phase 30 loaders: registered payees + remembered-number scope rules. */
+export interface PayeeRow extends RegisteredPayee {
+  lastPaymentAt: string | null;
+  lastPaymentAmount: number | null;
+  totalThisMonthUsd: number;
+  totalThisMonthSlsh: number;
+  paymentsThisMonth: number;
+}
+
+async function loadPayees(client: PoolClient, schoolId: string): Promise<RegisteredPayee[]> {
+  const r = await client.query(
+    `select id, name, phone, category, expected_amount, day_of_month
+       from school_mobile_money_payees where school_id=$1 order by name`,
+    [schoolId],
+  );
+  return (
+    r.rows as {
+      id: string;
+      name: string;
+      phone: string;
+      category: ExpenseCategory;
+      expected_amount: string | number | null;
+      day_of_month: number | null;
+    }[]
+  ).map((row) => ({
+    id: row.id,
+    name: row.name,
+    phone: row.phone,
+    category: row.category,
+    expectedAmount: row.expected_amount === null ? null : Number(row.expected_amount),
+    dayOfMonth: row.day_of_month,
+  }));
+}
+
+async function loadScopeRules(client: PoolClient, schoolId: string): Promise<ScopeRule[]> {
+  const r = await client.query(
+    "select phone, scope, person_name from school_mobile_money_scope_rules where school_id=$1",
+    [schoolId],
+  );
+  return (r.rows as { phone: string; scope: "school" | "personal"; person_name: string }[]).map(
+    (row) => ({ phone: row.phone, scope: row.scope, personName: row.person_name }),
+  );
+}
+
+/** People already in the system, by phone: guardians + staff. */
+function registeredPhones(state: AppState): { phone: string; name: string }[] {
+  const people: { phone: string; name: string }[] = [];
+  for (const st of state.students ?? []) {
+    const phone = normalizePhone(st.phone);
+    if (phone) people.push({ phone, name: st.guardianName || st.fullName });
+  }
+  for (const emp of state.employees ?? []) {
+    const phone = normalizePhone(emp.phone);
+    if (phone) people.push({ phone, name: emp.fullName });
+  }
+  return people;
+}
+
+async function createMoneyNotification(
+  client: PoolClient,
+  schoolId: string,
+  txnId: string,
+  phone: string | null,
+  personName: string,
+  registered: boolean,
+): Promise<void> {
+  await client.query(
+    `insert into school_money_notifications (school_id, txn_id, phone, person_name, registered)
+     values ($1,$2,$3,$4,$5)
+     on conflict (school_id, txn_id) do nothing`,
+    [schoolId, txnId, phone, personName ?? "", registered],
+  );
+}
+
+/** Backlog: every undecided transaction gets a notification (idempotent). */
+async function ensureBacklogNotifications(client: PoolClient, schoolId: string): Promise<void> {
+  await client.query(
+    `insert into school_money_notifications (school_id, txn_id, phone, person_name, registered)
+     select t.school_id, t.id, t.counterparty_phone, t.counterparty_name, false
+       from school_mobile_money_txns t
+      where t.school_id=$1 and t.scope='undecided' and t.status <> 'ignored'
+     on conflict (school_id, txn_id) do nothing`,
+    [schoolId],
+  );
+}
+
 /**
  * Append a workspace Payment for a matched SMS. Caller holds the workspace
  * row lock (select ... for update) inside withSchool; returns the payment id
@@ -5004,6 +5172,10 @@ export interface MobileMoneyImportResult {
   needsConfirm: number;
   unmatched: number;
   unparsed: number;
+  /** Phase 30: undecided transactions that raised a notification. */
+  notified: number;
+  /** Phase 30: auto-classified as personal (remembered number). */
+  personal: number;
 }
 
 /**
@@ -5026,6 +5198,8 @@ export async function importMobileMoneySmsForSchool(
     needsConfirm: 0,
     unmatched: 0,
     unparsed: parsed.length ? 0 : 1,
+    notified: 0,
+    personal: 0,
   };
   if (!parsed.length) {
     if (options.throwOnEmpty !== false)
@@ -5045,6 +5219,9 @@ export async function importMobileMoneySmsForSchool(
     let stateChanged = false;
     const learnedGuardians = await loadLearnedGuardians(client, schoolId);
     const learnedRecipients = await loadLearnedRecipients(client, schoolId);
+    const payees = await loadPayees(client, schoolId);
+    const scopeRules = await loadScopeRules(client, schoolId);
+    const people = registeredPhones(state);
     const autoApplied: { invoiceId: string; amount: number }[] = [];
 
     for (const txn of parsed) {
@@ -5081,21 +5258,38 @@ export async function importMobileMoneySmsForSchool(
               resolved.learned?.category === "salary" ? resolved.learned.employeeId : null,
             )
           : null;
+      // Phase 30: a number remembered as personal never auto-marks a
+      // student paid or ticks payroll — it waits for the manager.
+      const remembered = scopeRuleFor(txn.counterpartyPhone, scopeRules);
+      const personalNumber = remembered?.scope === "personal";
+      if (personalNumber && match.status === "auto")
+        status = match.candidates.length ? "needs_confirm" : "unmatched";
+      const classification = classifyTransaction({
+        direction: txn.direction,
+        counterpartyPhone: txn.counterpartyPhone,
+        counterpartyName: txn.counterpartyName,
+        autoMatchedPayment: match.status === "auto" && !personalNumber,
+        autoSalary: salary?.status === "auto" && !personalNumber,
+        payees,
+        scopeRules,
+        learnedGuardians,
+        learnedRecipients,
+        registeredPhones: people,
+      });
       const category: ExpenseCategory | null =
         txn.direction === "out"
-          ? salary && salary.status !== "unmatched"
-            ? "salary"
-            : resolved.category
+          ? (classification.category ??
+            (salary && salary.status !== "unmatched" ? "salary" : resolved.category))
           : null;
-      if (salary?.status === "needs_confirm") status = "needs_confirm";
+      if (salary?.status === "needs_confirm" && !personalNumber) status = "needs_confirm";
 
       const inserted = await client.query(
         `insert into school_mobile_money_txns
              (school_id, provider, direction, amount, currency, balance_after,
               counterparty_phone, counterparty_name, reference, invoice_ref,
               txn_date, raw_text, dedupe_key, status, match_reason, candidates,
-              matched_invoice_id, matched_student_id, imported_by, category, employee_id)
-           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::jsonb,$17,$18,$19,$20,$21)
+              matched_invoice_id, matched_student_id, imported_by, category, employee_id, scope)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::jsonb,$17,$18,$19,$20,$21,$22)
            on conflict (school_id, dedupe_key) do nothing
            returning id`,
         [
@@ -5120,6 +5314,7 @@ export async function importMobileMoneySmsForSchool(
           actor.id,
           category,
           salary?.employeeId ?? salary?.candidates[0]?.employeeId ?? null,
+          classification.scope,
         ],
       );
       const txnId = (inserted.rows[0] as { id: string } | undefined)?.id;
@@ -5129,7 +5324,7 @@ export async function importMobileMoneySmsForSchool(
       }
       result.imported++;
 
-      if (match.status === "auto" && match.invoiceId && txn.amount) {
+      if (match.status === "auto" && !personalNumber && match.invoiceId && txn.amount) {
         const applied = applyMobileMoneyPayment(state, txn, match.invoiceId, txn.amount);
         if (applied) {
           state = applied.state;
@@ -5171,11 +5366,20 @@ export async function importMobileMoneySmsForSchool(
         // Invoice filled up between matching and applying: hand to admin.
         status = "needs_confirm";
         await client.query(
-          "update school_mobile_money_txns set status='needs_confirm' where id=$1",
+          "update school_mobile_money_txns set status='needs_confirm', scope='undecided' where id=$1",
           [txnId],
         );
+        await createMoneyNotification(
+          client,
+          schoolId,
+          txnId,
+          txn.counterpartyPhone,
+          classification.personName,
+          classification.registered,
+        );
+        result.notified++;
       }
-      if (salary?.status === "auto" && salary.employeeId && txn.amount) {
+      if (salary?.status === "auto" && !personalNumber && salary.employeeId && txn.amount) {
         const emp = (state.employees ?? []).find((e) => e.id === salary.employeeId);
         const recordId = randomBytes(16).toString("hex");
         state = {
@@ -5210,6 +5414,18 @@ export async function importMobileMoneySmsForSchool(
           txn.counterpartyName,
         );
         continue;
+      }
+      if (classification.scope === "personal") result.personal++;
+      if (classification.notify) {
+        await createMoneyNotification(
+          client,
+          schoolId,
+          txnId,
+          txn.counterpartyPhone,
+          classification.personName,
+          classification.registered,
+        );
+        result.notified++;
       }
       if (status === "needs_confirm") result.needsConfirm++;
       else if (status === "unmatched") result.unmatched++;
@@ -5423,8 +5639,30 @@ export async function ingestSmsWithDeviceToken(
   return { result, deviceName: device.name };
 }
 
+export interface MoneyNotification {
+  id: string;
+  txnId: string;
+  phone: string | null;
+  personName: string;
+  registered: boolean;
+  status: "pending" | "read" | "dismissed" | "resolved";
+  createdAt: string;
+  txn: MobileMoneyRow;
+}
+
 export interface MobileMoneyOverview {
+  /** School-scope history only (Phase 30). */
   rows: MobileMoneyRow[];
+  /** Personal transactions — school_admin only, hidden by default in UI. */
+  personalRows: MobileMoneyRow[];
+  /** Undecided transactions awaiting classification (backlog). */
+  undecidedRows: MobileMoneyRow[];
+  notifications: MoneyNotification[];
+  /** Pending + read notifications (badge). */
+  notificationCount: number;
+  payees: PayeeRow[];
+  scopeRules: ScopeRule[];
+  reports: Record<ReportPeriod, MoneyReport>;
   summary: MobileMoneySummary;
   /** Total still owed on open invoices (USD). */
   outstandingUsd: number;
@@ -5446,12 +5684,21 @@ export const postgresListMobileMoney = createServerFn({ method: "GET" }).handler
     requireFinanceRole(user.role);
     await ensurePhase20Tables();
     return withSchool(user.school_id, async (client) => {
+      await ensureBacklogNotifications(client, user.school_id);
       const r = await client.query(
         `select * from school_mobile_money_txns where school_id=$1
-          order by (status='needs_confirm') desc, created_at desc limit 500`,
+          order by (status='needs_confirm') desc, created_at desc limit 5000`,
         [user.school_id],
       );
-      const rows = (r.rows as MobileMoneyDbRow[]).map(mobileMoneyRow);
+      const allRows = (r.rows as MobileMoneyDbRow[]).map(mobileMoneyRow);
+      const rows = allRows.filter((row) => row.scope === "school").slice(0, 500);
+      const personalRows =
+        user.role === "school_admin"
+          ? allRows.filter((row) => row.scope === "personal").slice(0, 500)
+          : [];
+      const undecidedRows = allRows.filter(
+        (row) => row.scope === "undecided" && row.status !== "ignored",
+      );
       const ws = await client.query(
         "select app_state from school_workspace_data where school_id=$1",
         [user.school_id],
@@ -5473,7 +5720,7 @@ export const postgresListMobileMoney = createServerFn({ method: "GET" }).handler
         (settings.rows[0] as { low_balance_threshold_usd: string | number | null } | undefined)
           ?.low_balance_threshold_usd ?? null;
       const thresholdUsd = threshold === null ? null : Number(threshold);
-      const summary = summarizeMobileMoney(rows);
+      const summary = summarizeMobileMoney(allRows);
       const today = new Date().toISOString().slice(0, 10);
       const guardianRows = await client.query(
         `select phone, student_id, guardian_name, times_seen
@@ -5487,15 +5734,85 @@ export const postgresListMobileMoney = createServerFn({ method: "GET" }).handler
           order by last_seen_at desc limit 200`,
         [user.school_id],
       );
+      const notifResult = await client.query(
+        `select id, txn_id, phone, person_name, registered, status, created_at
+           from school_money_notifications
+          where school_id=$1 and status in ('pending','read')
+          order by created_at desc limit 500`,
+        [user.school_id],
+      );
+      const txnById = new Map(allRows.map((row) => [row.id, row]));
+      const notifications = (
+        notifResult.rows as {
+          id: string;
+          txn_id: string;
+          phone: string | null;
+          person_name: string;
+          registered: boolean;
+          status: MoneyNotification["status"];
+          created_at: Date;
+        }[]
+      )
+        .filter((n) => txnById.get(n.txn_id)?.scope === "undecided")
+        .map((n) => ({
+          id: n.id,
+          txnId: n.txn_id,
+          phone: n.phone,
+          personName: n.person_name,
+          registered: n.registered,
+          status: n.status,
+          createdAt: new Date(n.created_at).toISOString(),
+          txn: txnById.get(n.txn_id)!,
+        }));
+      const payeeList = await loadPayees(client, user.school_id);
+      const month = today.slice(0, 7);
+      const payees: PayeeRow[] = payeeList.map((payee) => {
+        const mine = allRows.filter(
+          (row) =>
+            row.direction === "out" &&
+            row.scope === "school" &&
+            normalizePhone(row.counterpartyPhone) === payee.phone,
+        );
+        const thisMonth = mine.filter((row) =>
+          (row.date ?? row.createdAt.slice(0, 10)).startsWith(month),
+        );
+        const last = [...mine].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+        return {
+          ...payee,
+          lastPaymentAt: last ? (last.date ?? last.createdAt.slice(0, 10)) : null,
+          lastPaymentAmount: last?.amount ?? null,
+          totalThisMonthUsd: round2(
+            thisMonth.filter((x) => x.currency === "USD").reduce((a, x) => a + (x.amount ?? 0), 0),
+          ),
+          totalThisMonthSlsh: round2(
+            thisMonth.filter((x) => x.currency === "SLSH").reduce((a, x) => a + (x.amount ?? 0), 0),
+          ),
+          paymentsThisMonth: thisMonth.length,
+        };
+      });
       return {
         rows,
+        personalRows,
+        undecidedRows,
+        notifications,
+        notificationCount: notifications.length,
+        payees,
+        scopeRules: await loadScopeRules(client, user.school_id),
+        reports: {
+          daily: moneyReport(allRows, "daily", today),
+          weekly: moneyReport(allRows, "weekly", today),
+          monthly: moneyReport(allRows, "monthly", today),
+        },
         summary,
         outstandingUsd,
-        expenseReport: expenseReport(rows, today.slice(0, 7)),
-        dailySummary: dailySummary(rows, today),
+        expenseReport: expenseReport(allRows, today.slice(0, 7)),
+        dailySummary: dailySummary(allRows, today),
         lowBalanceThresholdUsd: thresholdUsd,
         lowBalanceAlerts: lowBalanceAlerts(summary.latestBalance, thresholdUsd),
-        staleUnmatchedIds: unmatchedWarnings(rows, new Date().toISOString()).map((r) => r.id),
+        staleUnmatchedIds: unmatchedWarnings(
+          allRows.filter((row) => row.scope === "school"),
+          new Date().toISOString(),
+        ).map((r) => r.id),
         learnedGuardians: (
           guardianRows.rows as {
             phone: string;
@@ -5549,6 +5866,8 @@ export const postgresConfirmMobileMoney = createServerFn({ method: "POST" })
       if (!txnRow) throw new Error("That SMS record was not found.");
       if (txnRow.status === "matched") throw new Error("That SMS is already matched.");
       if (txnRow.direction !== "in") throw new Error("Only incoming money can pay an invoice.");
+      if (txnRow.scope === "personal")
+        throw new Error("This money is marked personal — classify it as school money first.");
       const row = mobileMoneyRow(txnRow);
       const amountUsd =
         data.amountUsd !== undefined && Number.isFinite(data.amountUsd)
@@ -5587,7 +5906,7 @@ export const postgresConfirmMobileMoney = createServerFn({ method: "POST" })
         (wsRow.app_state.invoices ?? []).find((i) => i.id === data.invoiceId)?.studentId ?? null;
       await client.query(
         `update school_mobile_money_txns
-            set status='matched', matched_invoice_id=$2, matched_student_id=$3,
+            set status='matched', scope='school', matched_invoice_id=$2, matched_student_id=$3,
                 payment_id=$4, confirmed_by=$5, match_reason='admin-confirmed'
           where id=$1`,
         [data.id, data.invoiceId, studentId, applied.paymentId, user.id],
@@ -5598,6 +5917,12 @@ export const postgresConfirmMobileMoney = createServerFn({ method: "POST" })
         row.counterpartyPhone,
         studentId,
         row.counterpartyName,
+      );
+      await client.query(
+        `update school_money_notifications
+            set status='resolved', resolved_scope='school', resolved_by=$3, resolved_at=now()
+          where school_id=$1 and txn_id=$2 and status in ('pending','read','dismissed')`,
+        [user.school_id, data.id, user.id],
       );
       await saveWorkspaceAfterMobileMoney(
         client,
@@ -5628,6 +5953,13 @@ export const postgresIgnoreMobileMoney = createServerFn({ method: "POST" })
       return r.rows[0] as { id: string } | undefined;
     });
     if (!updated) throw new Error("That SMS record was not found or is already matched.");
+    await withSchool(user.school_id, (client) =>
+      client.query(
+        `update school_money_notifications set status='resolved', resolved_by=$3, resolved_at=now()
+          where school_id=$1 and txn_id=$2 and status in ('pending','read','dismissed')`,
+        [user.school_id, data.id, user.id],
+      ),
+    ).catch(() => undefined);
     await writeAuditLog(user.school_id, user.id, "mobile_money.ignore", "mobile_money", data.id);
     return { success: true };
   });
@@ -5645,7 +5977,11 @@ export const postgresCategorizeMobileMoney = createServerFn({ method: "POST" })
   .handler(async ({ data }): Promise<{ success: true; payrollTicked: boolean }> => {
     const user = await currentUser();
     requireFinanceRole(user.role);
-    if (!["salary", "rent", "electricity", "transport", "other"].includes(data.category))
+    if (
+      !["salary", "rent", "electricity", "water", "internet", "transport", "other"].includes(
+        data.category,
+      )
+    )
       throw new Error("Choose a valid expense category.");
     await ensurePhase20Tables();
     let payrollTicked = false;
@@ -5712,8 +6048,14 @@ export const postgresCategorizeMobileMoney = createServerFn({ method: "POST" })
         row.counterpartyName,
       );
       await client.query(
+        `update school_money_notifications
+            set status='resolved', resolved_scope='school', resolved_by=$3, resolved_at=now()
+          where school_id=$1 and txn_id=$2 and status in ('pending','read','dismissed')`,
+        [user.school_id, data.id, user.id],
+      );
+      await client.query(
         `update school_mobile_money_txns
-            set category=$2, employee_id=$3, payroll_record_id=$4,
+            set category=$2, scope='school', employee_id=$3, payroll_record_id=$4,
                 status = case when $5 then 'matched' else status end,
                 confirmed_by=$6
           where id=$1`,
@@ -5757,5 +6099,264 @@ export const postgresSetMobileMoneyThreshold = createServerFn({ method: "POST" }
         [user.school_id, value],
       );
     });
+    return { success: true };
+  });
+
+/* ------------- Phase 30: classify, notifications, payees ------------- */
+
+const PAYEE_CATEGORIES: ExpenseCategory[] = [
+  "salary",
+  "rent",
+  "electricity",
+  "water",
+  "internet",
+  "transport",
+  "other",
+];
+
+/**
+ * Answer the notification: "Mid dugsi" (school) or "Mid shaqsi" (personal).
+ * Single transaction, or bulk by phone number for the backlog. Remembering
+ * the number auto-classifies its future transactions. Matched money (a
+ * student payment / payroll tick already recorded) can never go personal.
+ */
+export const postgresClassifyMobileMoney = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      id?: string | undefined;
+      phone?: string | undefined;
+      scope: "school" | "personal";
+      remember?: boolean | undefined;
+    }) => data,
+  )
+  .handler(async ({ data }): Promise<{ success: true; classified: number }> => {
+    const user = await currentUser();
+    requireFinanceRole(user.role);
+    if (data.scope !== "school" && data.scope !== "personal")
+      throw new Error("Choose school or personal.");
+    const phone = data.phone ? normalizePhone(data.phone) : null;
+    if (!data.id && !phone) throw new Error("Choose a transaction or a phone number.");
+    await ensurePhase20Tables();
+    let classified = 0;
+    await withSchool(user.school_id, async (client) => {
+      const targets = data.id
+        ? await client.query(
+            "select * from school_mobile_money_txns where school_id=$1 and id=$2 for update",
+            [user.school_id, data.id],
+          )
+        : await client.query(
+            `select * from school_mobile_money_txns
+              where school_id=$1 and counterparty_phone=$2 and scope='undecided'
+              for update`,
+            [user.school_id, phone],
+          );
+      const rows = targets.rows as MobileMoneyDbRow[];
+      if (!rows.length) throw new Error("No undecided transaction found for that choice.");
+      if (
+        data.scope === "personal" &&
+        rows.some((r) => r.status === "matched" || r.payment_id || r.payroll_record_id)
+      )
+        throw new Error(
+          "Money already matched to an invoice or payroll cannot be marked personal.",
+        );
+      const ids = rows.map((r) => r.id);
+      await client.query(
+        "update school_mobile_money_txns set scope=$2, confirmed_by=$3 where school_id=$1 and id = any($4::uuid[])",
+        [user.school_id, data.scope, user.id, ids],
+      );
+      await client.query(
+        `update school_money_notifications
+            set status='resolved', resolved_scope=$3, resolved_by=$4, resolved_at=now()
+          where school_id=$1 and txn_id = any($2::uuid[])
+            and status in ('pending','read','dismissed')`,
+        [user.school_id, ids, data.scope, user.id],
+      );
+      classified = ids.length;
+      const rememberPhone = phone ?? normalizePhone(rows[0]?.counterparty_phone);
+      if (data.remember && rememberPhone) {
+        await client.query(
+          `insert into school_mobile_money_scope_rules (school_id, phone, scope, person_name, created_by)
+           values ($1,$2,$3,$4,$5)
+           on conflict (school_id, phone) do update
+             set scope=excluded.scope, updated_at=now(),
+                 person_name = case when excluded.person_name <> '' then excluded.person_name
+                                    else school_mobile_money_scope_rules.person_name end`,
+          [user.school_id, rememberPhone, data.scope, rows[0]?.counterparty_name ?? "", user.id],
+        );
+      }
+    });
+    await writeAuditLog(
+      user.school_id,
+      user.id,
+      "mobile_money.classify",
+      "mobile_money",
+      data.id ?? phone,
+      {
+        scope: data.scope,
+        classified,
+        remember: !!data.remember,
+      },
+    );
+    return { success: true, classified };
+  });
+
+/** Mark a notification read, or dismiss it (transaction stays undecided). */
+export const postgresUpdateMoneyNotification = createServerFn({ method: "POST" })
+  .inputValidator((data: { id: string; status: "read" | "dismissed" }) => data)
+  .handler(async ({ data }): Promise<{ success: true }> => {
+    const user = await currentUser();
+    requireFinanceRole(user.role);
+    if (data.status !== "read" && data.status !== "dismissed")
+      throw new Error("Choose read or dismissed.");
+    await ensurePhase20Tables();
+    const updated = await withSchool(user.school_id, async (client) => {
+      const r = await client.query(
+        `update school_money_notifications set status=$3
+          where school_id=$1 and id=$2 and status in ('pending','read') returning id`,
+        [user.school_id, data.id, data.status],
+      );
+      return r.rows[0] as { id: string } | undefined;
+    });
+    if (!updated) throw new Error("That notification was not found.");
+    return { success: true };
+  });
+
+/**
+ * Register/edit a payee (rent, electricity, water, internet, salary…).
+ * Saving one also classifies their undecided outgoing backlog as school
+ * money in that category. Deleting a payee keeps past transactions.
+ */
+export const postgresSaveMobileMoneyPayee = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      id?: string | undefined;
+      name: string;
+      phone: string;
+      category: ExpenseCategory;
+      expectedAmount?: number | null | undefined;
+      dayOfMonth?: number | null | undefined;
+    }) => data,
+  )
+  .handler(async ({ data }): Promise<{ success: true; id: string; classified: number }> => {
+    const user = await currentUser();
+    requireFinanceRole(user.role);
+    const name = (data.name ?? "").trim().slice(0, 120);
+    const phone = normalizePhone(data.phone);
+    if (!name) throw new Error("Enter the payee's name.");
+    if (!phone) throw new Error("Enter a valid Somali phone number (063/065…).");
+    if (!PAYEE_CATEGORIES.includes(data.category)) throw new Error("Choose a valid category.");
+    const expected =
+      data.expectedAmount !== null &&
+      data.expectedAmount !== undefined &&
+      Number.isFinite(data.expectedAmount) &&
+      data.expectedAmount > 0
+        ? round2(data.expectedAmount)
+        : null;
+    const day =
+      data.dayOfMonth !== null &&
+      data.dayOfMonth !== undefined &&
+      Number.isInteger(data.dayOfMonth) &&
+      data.dayOfMonth >= 1 &&
+      data.dayOfMonth <= 31
+        ? data.dayOfMonth
+        : null;
+    await ensurePhase20Tables();
+    let payeeId = data.id ?? "";
+    let classified = 0;
+    await withSchool(user.school_id, async (client) => {
+      if (data.id) {
+        const r = await client.query(
+          `update school_mobile_money_payees
+              set name=$3, phone=$4, category=$5, expected_amount=$6, day_of_month=$7, updated_at=now()
+            where school_id=$1 and id=$2 returning id`,
+          [user.school_id, data.id, name, phone, data.category, expected, day],
+        );
+        if (!r.rows[0]) throw new Error("That payee was not found.");
+      } else {
+        const r = await client.query(
+          `insert into school_mobile_money_payees
+             (school_id, name, phone, category, expected_amount, day_of_month, created_by)
+           values ($1,$2,$3,$4,$5,$6,$7)
+           on conflict (school_id, phone) do update
+             set name=excluded.name, category=excluded.category,
+                 expected_amount=excluded.expected_amount,
+                 day_of_month=excluded.day_of_month, updated_at=now()
+           returning id`,
+          [user.school_id, name, phone, data.category, expected, day, user.id],
+        );
+        payeeId = (r.rows[0] as { id: string }).id;
+      }
+      const backlog = await client.query(
+        `update school_mobile_money_txns
+            set scope='school', category=$3, confirmed_by=$4
+          where school_id=$1 and counterparty_phone=$2
+            and direction='out' and scope='undecided' and status <> 'ignored'
+          returning id`,
+        [user.school_id, phone, data.category, user.id],
+      );
+      classified = backlog.rows.length;
+      if (classified) {
+        await client.query(
+          `update school_money_notifications
+              set status='resolved', resolved_scope='school', resolved_by=$3, resolved_at=now()
+            where school_id=$1 and txn_id = any($2::uuid[])
+              and status in ('pending','read','dismissed')`,
+          [user.school_id, backlog.rows.map((r: { id: string }) => r.id), user.id],
+        );
+      }
+    });
+    await writeAuditLog(
+      user.school_id,
+      user.id,
+      "mobile_money.payee_save",
+      "mobile_money",
+      payeeId,
+      {
+        category: data.category,
+        classified,
+      },
+    );
+    return { success: true, id: payeeId, classified };
+  });
+
+export const postgresDeleteMobileMoneyPayee = createServerFn({ method: "POST" })
+  .inputValidator((data: { id: string }) => data)
+  .handler(async ({ data }): Promise<{ success: true }> => {
+    const user = await currentUser();
+    requireFinanceRole(user.role);
+    await ensurePhase20Tables();
+    const deleted = await withSchool(user.school_id, async (client) => {
+      const r = await client.query(
+        "delete from school_mobile_money_payees where school_id=$1 and id=$2 returning id",
+        [user.school_id, data.id],
+      );
+      return r.rows[0] as { id: string } | undefined;
+    });
+    if (!deleted) throw new Error("That payee was not found.");
+    await writeAuditLog(
+      user.school_id,
+      user.id,
+      "mobile_money.payee_delete",
+      "mobile_money",
+      data.id,
+    );
+    return { success: true };
+  });
+
+/** Forget a remembered number (future money from it asks again). */
+export const postgresDeleteScopeRule = createServerFn({ method: "POST" })
+  .inputValidator((data: { phone: string }) => data)
+  .handler(async ({ data }): Promise<{ success: true }> => {
+    const user = await currentUser();
+    requireFinanceRole(user.role);
+    const phone = normalizePhone(data.phone);
+    if (!phone) throw new Error("Enter a valid phone number.");
+    await ensurePhase20Tables();
+    await withSchool(user.school_id, (client) =>
+      client.query("delete from school_mobile_money_scope_rules where school_id=$1 and phone=$2", [
+        user.school_id,
+        phone,
+      ]),
+    );
     return { success: true };
   });
