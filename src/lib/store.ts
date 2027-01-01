@@ -514,10 +514,6 @@ export function update(fn: (s: AppState) => AppState) {
   emit();
 }
 
-export function clearAllData(keep?: Partial<AppState>) {
-  update(() => ({ ...createEmptyState(), ...keep }));
-}
-
 export function useAppState(): AppState {
   return useSyncExternalStore(subscribe, read, getServerSnapshot);
 }

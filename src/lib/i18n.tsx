@@ -586,24 +586,6 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
   Phone: { so: "Telefoon", ar: "الهاتف" },
   Email: { so: "Email", ar: "البريد الإلكتروني" },
   "Save details": { so: "Kaydi faahfaahinta", ar: "حفظ التفاصيل" },
-  "Only the school administrator can clear the school's records.": {
-    so: "Kaliya maamulaha dugsiga ayaa tirtiri kara diiwaannada dugsiga.",
-    ar: "يمكن لمدير المدرسة فقط مسح سجلات المدرسة.",
-  },
-  "This permanently deletes every record in this school workspace (students, invoices, payments, attendance…). Use it only if you are completely sure.":
-    {
-      so: "Tani waxay si joogto ah u tirtireysaa diiwaan kasta oo ku jira goobta shaqada ee dugsigan (ardayda, qaansheegta, lacag-bixinnada, xaadiriska…). Isticmaal kaliya haddii aad si buuxda u hubto.",
-      ar: "يحذف هذا نهائياً كل سجل في مساحة عمل هذه المدرسة (الطلاب والفواتير والمدفوعات والحضور…). استخدمه فقط إذا كنت متأكداً تماماً.",
-    },
-  "Remove ALL records (students, invoices, payments, attendance…)? This cannot be undone.": {
-    so: "Ma tirtireysaa DHAMMAAN diiwaannada (ardayda, qaansheegta, lacag-bixinnada, xaadiriska…)? Tan dib looma celin karo.",
-    ar: "هل تريد إزالة جميع السجلات (الطلاب والفواتير والمدفوعات والحضور…)؟ لا يمكن التراجع عن هذا.",
-  },
-  "Clear all data": { so: "Tirtir dhammaan xogta", ar: "مسح جميع البيانات" },
-  "All data cleared — you can now enter real school data": {
-    so: "Dhammaan xogta waa la tirtiray — hadda waxaad geli kartaa xogta dhabta ah ee dugsiga",
-    ar: "تم مسح جميع البيانات — يمكنك الآن إدخال بيانات المدرسة الحقيقية",
-  },
   Subjects: { so: "Maadooyinka", ar: "المواد" },
   "{name} already exists.": { so: "{name} horay ayuu u jiray.", ar: "{name} موجود بالفعل." },
   "{name} is still used by students, exams or attendance records, so it can't be deleted.": {
