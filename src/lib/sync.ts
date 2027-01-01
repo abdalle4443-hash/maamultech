@@ -17,6 +17,7 @@
  * Numbers that two devices issued at the same time are renumbered afterwards.
  */
 import { issueNumber } from "./school";
+import { preserveSchoolBranding } from "./school-branding";
 import { createEmptyState } from "./seed";
 import type { AppState } from "./types";
 
@@ -138,6 +139,12 @@ export function mergeStates(base: AppState | null, local: AppState, remote: AppS
   for (const key of VALUE_KEYS) {
     out[key] = deepEqual(l[key], b[key]) ? r[key] : l[key];
   }
+  // A stale/empty local `school` object must not wipe the saved name/logo
+  // during a merge; only an explicit logo removal (logoRemoved) clears it.
+  out["school"] = preserveSchoolBranding(
+    (r["school"] ?? b["school"]) as AppState["school"],
+    out["school"] as AppState["school"],
+  );
 
   const counters: Record<string, number> = {};
   for (const src of [b["counters"], l["counters"], r["counters"]]) {

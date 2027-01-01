@@ -624,6 +624,10 @@ export interface SchoolInfo {
   email: string;
   /** Phase 7: id of the school logo in the uploaded-files store, if any. */
   logoFileId?: string | null;
+  /** True only when an admin explicitly removed the logo in Settings.
+   *  Distinguishes deliberate removal from a stale/empty client copy,
+   *  which must never wipe the saved logo. */
+  logoRemoved?: boolean;
 }
 
 /** Phase 7: metadata of a file really uploaded to the server (File Management).
