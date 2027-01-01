@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 
 import { PaymentForm } from "@/components/school/PaymentForm";
+import { PrintReceiptButton } from "@/components/school/PaymentReceipt";
 import { recordSponsorInvoicePayment } from "@/components/school/SponsorBalances";
 import {
   Card,
@@ -183,7 +184,24 @@ function InvoiceDetail() {
                     {p.fromDeposit ? ` · ${t("From deposit")} ${money(p.fromDeposit)}` : ""}
                   </div>
                 </div>
-                <div className="font-bold text-success">{money(p.amount)}</div>
+                <div className="flex items-center gap-1">
+                  <span className="font-bold text-success">{money(p.amount)}</span>
+                  <PrintReceiptButton
+                    data={{
+                      schoolName: s.school.name,
+                      schoolPhone: s.school.phone,
+                      logoFileId: s.school.logoFileId,
+                      receiptNumber: p.number,
+                      studentName: student?.fullName ?? "",
+                      studentIdLabel: student?.admissionNo || inv.number,
+                      className: cls?.name ?? "-",
+                      invoiceDate: inv.date,
+                      paymentDate: p.date,
+                      amount: p.amount,
+                      balanceAfter: sum.balance,
+                    }}
+                  />
+                </div>
               </li>
             ))}
           </ul>
