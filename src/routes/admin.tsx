@@ -16,6 +16,7 @@ import {
   revokeInvite,
   reviewApplication,
   setPlatformSchoolStatus,
+  setPlatformSchoolType,
   setSchoolLock,
   updatePlatformSubscription,
   type ApplicationRow,
@@ -51,6 +52,7 @@ function AdminPage() {
   // is accepted). The link is shown once — only its hash is stored.
   const [pendingInvites, setPendingInvites] = useState<InviteRow[]>([]);
   const [newSchoolName, setNewSchoolName] = useState("");
+  const [newSchoolType, setNewSchoolType] = useState("school");
   const [newSchoolLink, setNewSchoolLink] = useState("");
   const [newSchoolMessage, setNewSchoolMessage] = useState("");
   // Phase 27: school awaiting delete confirmation + the typed name.
@@ -234,7 +236,7 @@ function AdminPage() {
     setNewSchoolMessage("");
     setNewSchoolLink("");
     try {
-      const result = await createInvite("school_admin", newSchoolName.trim());
+      const result = await createInvite("school_admin", newSchoolName.trim(), newSchoolType);
       setNewSchoolMessage(
         "Invitation created. Copy the link now — it is shown only once. It works once and expires in 7 days.",
       );
@@ -409,9 +411,18 @@ function AdminPage() {
               void inviteNewSchool();
             }}
           >
+            <select
+              className="h-10 rounded-md border bg-background px-3"
+              value={newSchoolType}
+              onChange={(e) => setNewSchoolType(e.target.value)}
+              aria-label="Organisation type"
+            >
+              <option value="school">School</option>
+              <option value="madrasa">Madrasa</option>
+            </select>
             <input
               className="h-10 min-w-0 flex-1 rounded-md border bg-background px-3"
-              placeholder="School name"
+              placeholder="School / madrasa name"
               value={newSchoolName}
               onChange={(e) => setNewSchoolName(e.target.value)}
             />
@@ -478,7 +489,12 @@ function AdminPage() {
                   className="flex flex-wrap items-center justify-between gap-3 py-3"
                 >
                   <div className="min-w-0">
-                    <div className="font-bold">{school.name}</div>
+                    <div className="font-bold">
+                      {school.name}{" "}
+                      <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-bold capitalize text-primary">
+                        {school.type === "madrasa" ? "Madrasa" : "School"}
+                      </span>
+                    </div>
                     <div className="text-xs text-muted-foreground">
                       {school.email ? `${school.email} · ` : ""}
                       {t("{count} users", { count: school.user_count })} · {school.member_count}{" "}
@@ -502,6 +518,29 @@ function AdminPage() {
                         {t("Locked")}
                       </span>
                     )}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busy === school.id}
+                      onClick={() => {
+                        const next = school.type === "madrasa" ? "school" : "madrasa";
+                        if (
+                          !window.confirm(
+                            `Change ${school.name} to ${next}? Menus change for everyone; data is kept.`,
+                          )
+                        )
+                          return;
+                        setBusy(school.id);
+                        void setPlatformSchoolType(school.id, next)
+                          .then(() => load())
+                          .catch((e) =>
+                            toast.error(e instanceof Error ? e.message : "Could not change type."),
+                          )
+                          .finally(() => setBusy(null));
+                      }}
+                    >
+                      {school.type === "madrasa" ? "Make school" : "Make madrasa"}
+                    </Button>
                     <Button size="sm" variant="outline" onClick={() => editSubscription(school)}>
                       Subscription
                     </Button>

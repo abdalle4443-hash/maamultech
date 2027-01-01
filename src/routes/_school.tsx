@@ -19,6 +19,7 @@ import {
 import { useEffect, useMemo, useState } from "react";
 
 import { exitSchool } from "@/lib/backend";
+import { normalizeOrgType, routeAllowedForOrg } from "@/lib/madrasa";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { formatDate, money, todayISO } from "@/lib/format";
 import { LanguageSwitcher, useLanguage, useT } from "@/lib/i18n";
@@ -106,7 +107,9 @@ function SchoolLayout() {
       parent: ["/dashboard", "/application", "/announcements"],
       teacher: [
         "/dashboard",
+        "/quraanka",
         "/attendance",
+        "/subcis",
         "/exams",
         "/messages",
         "/timetable",
@@ -129,6 +132,9 @@ function SchoolLayout() {
     };
     const paths = allowed[role ?? ""];
     if (paths && !paths.includes(pathname)) navigate({ to: "/dashboard" });
+    // Phase 33: organisation-type route guard (madrasa-only vs school-only).
+    if (!routeAllowedForOrg(pathname, normalizeOrgType(session.orgType)))
+      navigate({ to: "/dashboard" });
   }, [hydrated, sessionVerified, session, isPlatformOnly, pathname, navigate]);
 
   // Keep the school's data in step with the database while the app is open.
