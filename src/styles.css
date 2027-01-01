@@ -164,11 +164,30 @@
   font-family: var(--font-arabic);
 }
 
+/* Payment receipt sheet (madrasa style): never on screen; when printing
+   a receipt, only the active sheet prints — not the whole page. */
+.receipt-sheet {
+  display: none;
+}
+
 @media print {
   .no-print {
     display: none !important;
   }
   body {
     background: var(--card);
+  }
+  body.printing-receipt main,
+  body.printing-receipt header,
+  body.printing-receipt footer,
+  body.printing-receipt .print\:flex {
+    display: none !important;
+  }
+  body.printing-receipt .receipt-sheet.receipt-active {
+    display: block !important;
+    padding: 12mm;
+  }
+  body.printing-receipt {
+    background: #fff;
   }
 }
