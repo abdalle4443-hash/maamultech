@@ -82,13 +82,16 @@ import {
   lowBalanceAlerts,
   matchMobileMoneySms,
   matchSalarySms,
-  suggestExpenseCategory,
+  normalizePhone,
+  resolveExpenseCategory,
   unmatchedWarnings,
   type DailySummary,
   type ExpenseCategory,
   parseSmsPaste,
   providerPaymentMethod,
   summarizeMobileMoney,
+  type LearnedGuardian,
+  type LearnedRecipient,
   type MatchCandidate,
   type MobileMoneyCurrency,
   type MobileMoneyDirection,
@@ -4408,6 +4411,26 @@ async function ensurePhase20Tables(): Promise<void> {
         low_balance_threshold_usd numeric,
         updated_at timestamptz not null default now()
       );
+      create table if not exists public.school_mobile_money_guardians (
+        school_id uuid not null references public.schools(id) on delete cascade,
+        phone text not null, student_id text not null,
+        guardian_name text not null default '',
+        times_seen integer not null default 1,
+        last_seen_at timestamptz not null default now(),
+        created_at timestamptz not null default now(),
+        primary key (school_id, phone, student_id)
+      );
+      create table if not exists public.school_mobile_money_recipients (
+        school_id uuid not null references public.schools(id) on delete cascade,
+        phone text not null,
+        category text not null
+          check (category in ('salary','rent','electricity','transport','other')),
+        employee_id text, recipient_name text not null default '',
+        times_seen integer not null default 1,
+        last_seen_at timestamptz not null default now(),
+        created_at timestamptz not null default now(),
+        primary key (school_id, phone)
+      );
     `);
     await db()
       .query(
@@ -4416,6 +4439,12 @@ async function ensurePhase20Tables(): Promise<void> {
              execute 'alter table public.school_mobile_money_txns enable row level security';
              execute 'drop policy if exists school_mobile_money_isolation on public.school_mobile_money_txns';
              execute 'create policy school_mobile_money_isolation on public.school_mobile_money_txns using (school_id = public.current_school_id()) with check (school_id = public.current_school_id())';
+             execute 'alter table public.school_mobile_money_guardians enable row level security';
+             execute 'drop policy if exists school_mobile_money_guardians_isolation on public.school_mobile_money_guardians';
+             execute 'create policy school_mobile_money_guardians_isolation on public.school_mobile_money_guardians using (school_id = public.current_school_id()) with check (school_id = public.current_school_id())';
+             execute 'alter table public.school_mobile_money_recipients enable row level security';
+             execute 'drop policy if exists school_mobile_money_recipients_isolation on public.school_mobile_money_recipients';
+             execute 'create policy school_mobile_money_recipients_isolation on public.school_mobile_money_recipients using (school_id = public.current_school_id()) with check (school_id = public.current_school_id())';
            end if;
          end $$`,
       )
@@ -4516,6 +4545,78 @@ function mobileMoneyRow(row: MobileMoneyDbRow): MobileMoneyRow {
 function requireFinanceRole(role: string) {
   if (role !== "school_admin" && role !== "cashier")
     throw new Error(`${ERR_FORBIDDEN_PREFIX} to reconcile mobile-money payments.`);
+}
+
+/* Phase 22 learning: remember payer phone -> student (guardian) and
+ * outgoing recipient phone -> category, so next time it is automatic. */
+async function loadLearnedGuardians(
+  client: PoolClient,
+  schoolId: string,
+): Promise<LearnedGuardian[]> {
+  const r = await client.query(
+    "select phone, student_id, guardian_name from school_mobile_money_guardians where school_id=$1",
+    [schoolId],
+  );
+  return (r.rows as { phone: string; student_id: string; guardian_name: string }[]).map(
+    (row) => ({ phone: row.phone, studentId: row.student_id, guardianName: row.guardian_name }),
+  );
+}
+
+async function loadLearnedRecipients(
+  client: PoolClient,
+  schoolId: string,
+): Promise<LearnedRecipient[]> {
+  const r = await client.query(
+    "select phone, category, employee_id from school_mobile_money_recipients where school_id=$1",
+    [schoolId],
+  );
+  return (
+    r.rows as { phone: string; category: ExpenseCategory; employee_id: string | null }[]
+  ).map((row) => ({ phone: row.phone, category: row.category, employeeId: row.employee_id }));
+}
+
+async function learnGuardian(
+  client: PoolClient,
+  schoolId: string,
+  phone: string | null,
+  studentId: string | null,
+  guardianName: string,
+): Promise<void> {
+  const normalized = normalizePhone(phone);
+  if (!normalized || !studentId) return;
+  await client.query(
+    `insert into school_mobile_money_guardians (school_id, phone, student_id, guardian_name)
+     values ($1,$2,$3,$4)
+     on conflict (school_id, phone, student_id) do update
+       set times_seen = school_mobile_money_guardians.times_seen + 1,
+           guardian_name = case when excluded.guardian_name <> '' then excluded.guardian_name
+                                else school_mobile_money_guardians.guardian_name end,
+           last_seen_at = now()`,
+    [schoolId, normalized, studentId, guardianName ?? ""],
+  );
+}
+
+async function learnRecipient(
+  client: PoolClient,
+  schoolId: string,
+  phone: string | null,
+  category: ExpenseCategory,
+  employeeId: string | null,
+  recipientName: string,
+): Promise<void> {
+  const normalized = normalizePhone(phone);
+  if (!normalized) return;
+  await client.query(
+    `insert into school_mobile_money_recipients (school_id, phone, category, employee_id, recipient_name)
+     values ($1,$2,$3,$4,$5)
+     on conflict (school_id, phone) do update
+       set category = excluded.category, employee_id = excluded.employee_id,
+           recipient_name = case when excluded.recipient_name <> '' then excluded.recipient_name
+                                 else school_mobile_money_recipients.recipient_name end,
+           times_seen = school_mobile_money_recipients.times_seen + 1,
+           last_seen_at = now()`,
+    [schoolId, normalized, category, employeeId, recipientName ?? ""],
+  );
 }
 
 /**
@@ -4623,6 +4724,8 @@ export const postgresImportMobileMoneySms = createServerFn({ method: "POST" })
       if (!row) throw new Error("The school workspace is not set up yet.");
       let state = row.app_state;
       let stateChanged = false;
+      const learnedGuardians = await loadLearnedGuardians(client, user.school_id);
+      const learnedRecipients = await loadLearnedRecipients(client, user.school_id);
       const autoApplied: { invoiceId: string; amount: number }[] = [];
 
       for (const txn of parsed) {
@@ -4631,6 +4734,7 @@ export const postgresImportMobileMoneySms = createServerFn({ method: "POST" })
           state.students ?? [],
           state.invoices ?? [],
           state.payments ?? [],
+          learnedGuardians,
         );
         let status: MobileMoneyStatus =
           match.status === "auto"
@@ -4644,15 +4748,25 @@ export const postgresImportMobileMoneySms = createServerFn({ method: "POST" })
         // Phase 21: outgoing money — categorize; a salary to a teacher's
         // phone for exactly their salary ticks payroll by itself.
         const month = (txn.date ?? new Date().toISOString().slice(0, 10)).slice(0, 7);
+        const resolved =
+          txn.direction === "out"
+            ? resolveExpenseCategory(txn.raw, txn.counterpartyPhone, learnedRecipients)
+            : { category: null, learned: null };
         const salary =
           txn.direction === "out"
-            ? matchSalarySms(txn, state.employees ?? [], state.payrollRecords ?? [], month)
+            ? matchSalarySms(
+                txn,
+                state.employees ?? [],
+                state.payrollRecords ?? [],
+                month,
+                resolved.learned?.category === "salary" ? resolved.learned.employeeId : null,
+              )
             : null;
         const category: ExpenseCategory | null =
           txn.direction === "out"
             ? salary && salary.status !== "unmatched"
               ? "salary"
-              : suggestExpenseCategory(txn.raw)
+              : resolved.category
             : null;
         if (salary?.status === "needs_confirm") status = "needs_confirm";
 
@@ -4714,6 +4828,25 @@ export const postgresImportMobileMoneySms = createServerFn({ method: "POST" })
               [txnId, matchedInvoiceId, matchedStudentId, paymentId, user.id],
             );
             result.autoMatched++;
+            await learnGuardian(
+              client,
+              user.school_id,
+              txn.counterpartyPhone,
+              matchedStudentId,
+              txn.counterpartyName,
+            );
+            if (
+              txn.counterpartyPhone &&
+              matchedStudentId &&
+              !learnedGuardians.some(
+                (g) => g.phone === txn.counterpartyPhone && g.studentId === matchedStudentId,
+              )
+            )
+              learnedGuardians.push({
+                phone: txn.counterpartyPhone,
+                studentId: matchedStudentId,
+                guardianName: txn.counterpartyName,
+              });
             continue;
           }
           // Invoice filled up between matching and applying: hand to admin.
@@ -4749,6 +4882,14 @@ export const postgresImportMobileMoneySms = createServerFn({ method: "POST" })
             [txnId, salary.employeeId, recordId, user.id],
           );
           result.autoMatched++;
+          await learnRecipient(
+            client,
+            user.school_id,
+            txn.counterpartyPhone,
+            "salary",
+            salary.employeeId,
+            txn.counterpartyName,
+          );
           continue;
         }
         if (status === "needs_confirm") result.needsConfirm++;
@@ -4781,6 +4922,10 @@ export interface MobileMoneyOverview {
   lowBalanceAlerts: ReturnType<typeof lowBalanceAlerts>;
   /** Incoming money unmatched for over 2 days — ids the UI warns about. */
   staleUnmatchedIds: string[];
+  /** Phase 22: payer numbers learned as a student's guardian. */
+  learnedGuardians: (LearnedGuardian & { studentName: string; timesSeen: number })[];
+  /** Phase 22: outgoing numbers learned with a category. */
+  learnedRecipients: (LearnedRecipient & { recipientName: string; timesSeen: number })[];
 }
 
 export const postgresListMobileMoney = createServerFn({ method: "GET" }).handler(
@@ -4818,6 +4963,18 @@ export const postgresListMobileMoney = createServerFn({ method: "GET" }).handler
       const thresholdUsd = threshold === null ? null : Number(threshold);
       const summary = summarizeMobileMoney(rows);
       const today = new Date().toISOString().slice(0, 10);
+      const guardianRows = await client.query(
+        `select phone, student_id, guardian_name, times_seen
+           from school_mobile_money_guardians where school_id=$1
+          order by last_seen_at desc limit 200`,
+        [user.school_id],
+      );
+      const recipientRows = await client.query(
+        `select phone, category, employee_id, recipient_name, times_seen
+           from school_mobile_money_recipients where school_id=$1
+          order by last_seen_at desc limit 200`,
+        [user.school_id],
+      );
       return {
         rows,
         summary,
@@ -4827,6 +4984,36 @@ export const postgresListMobileMoney = createServerFn({ method: "GET" }).handler
         lowBalanceThresholdUsd: thresholdUsd,
         lowBalanceAlerts: lowBalanceAlerts(summary.latestBalance, thresholdUsd),
         staleUnmatchedIds: unmatchedWarnings(rows, new Date().toISOString()).map((r) => r.id),
+        learnedGuardians: (
+          guardianRows.rows as {
+            phone: string;
+            student_id: string;
+            guardian_name: string;
+            times_seen: number;
+          }[]
+        ).map((g) => ({
+          phone: g.phone,
+          studentId: g.student_id,
+          guardianName: g.guardian_name,
+          studentName:
+            (state?.students ?? []).find((st) => st.id === g.student_id)?.fullName ?? "",
+          timesSeen: Number(g.times_seen),
+        })),
+        learnedRecipients: (
+          recipientRows.rows as {
+            phone: string;
+            category: ExpenseCategory;
+            employee_id: string | null;
+            recipient_name: string;
+            times_seen: number;
+          }[]
+        ).map((r) => ({
+          phone: r.phone,
+          category: r.category,
+          employeeId: r.employee_id,
+          recipientName: r.recipient_name,
+          timesSeen: Number(r.times_seen),
+        })),
       };
     });
   },
@@ -4893,6 +5080,13 @@ export const postgresConfirmMobileMoney = createServerFn({ method: "POST" })
                 payment_id=$4, confirmed_by=$5, match_reason='admin-confirmed'
           where id=$1`,
         [data.id, data.invoiceId, studentId, applied.paymentId, user.id],
+      );
+      await learnGuardian(
+        client,
+        user.school_id,
+        row.counterpartyPhone,
+        studentId,
+        row.counterpartyName,
       );
       await saveWorkspaceAfterMobileMoney(
         client,
@@ -4998,6 +5192,14 @@ export const postgresCategorizeMobileMoney = createServerFn({ method: "POST" })
         payrollTicked = true;
       }
 
+      await learnRecipient(
+        client,
+        user.school_id,
+        row.counterpartyPhone,
+        data.category,
+        data.category === "salary" ? (data.employeeId ?? row.employeeId) : null,
+        row.counterpartyName,
+      );
       await client.query(
         `update school_mobile_money_txns
             set category=$2, employee_id=$3, payroll_record_id=$4,

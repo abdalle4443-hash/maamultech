@@ -4,6 +4,7 @@ import { useMemo, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 
 import { PaymentForm } from "@/components/school/PaymentForm";
+import { PrintReceiptButton } from "@/components/school/PaymentReceipt";
 import {
   Card,
   CardTitle,
@@ -22,7 +23,7 @@ import { Button } from "@/components/ui/button";
 import { formatDate, money, todayISO, uid } from "@/lib/format";
 import { pageHead } from "@/lib/head";
 import { useT } from "@/lib/i18n";
-import { invoiceTotals, issueNumber, round2, validatePaymentEdit } from "@/lib/school";
+import { invoiceTotals, issueNumber, round2, summarizeInvoice, validatePaymentEdit } from "@/lib/school";
 import { supplierSummary } from "@/lib/supplier-balances";
 import { update, useAppState } from "@/lib/store";
 import {
@@ -53,7 +54,13 @@ function PaymentsPage() {
       .map((p) => {
         const inv = s.invoices.find((i) => i.id === p.invoiceId);
         const st = s.students.find((x) => x.id === inv?.studentId);
-        return { p, inv, student: st?.fullName ?? "Unknown student" };
+        return {
+          p,
+          inv,
+          student: st?.fullName ?? "Unknown student",
+          studentObj: st,
+          className: s.classes.find((c) => c.id === st?.classId)?.name ?? "-",
+        };
       })
       .filter(
         (r) =>
@@ -153,7 +160,7 @@ function PaymentsPage() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map(({ p, inv, student }) => (
+                {rows.map((r) => { const { p, inv, student } = r; return (
                   <tr key={p.id}>
                     <td className="whitespace-nowrap font-semibold">{p.number}</td>
                     <td className="hidden whitespace-nowrap sm:table-cell">{formatDate(p.date)}</td>
@@ -175,7 +182,24 @@ function PaymentsPage() {
                     <td className="whitespace-nowrap text-right font-bold text-success">
                       {money(p.amount)}
                     </td>
-                    <td>
+                    <td className="whitespace-nowrap">
+                      {r.inv && (
+                        <PrintReceiptButton
+                          data={{
+                            schoolName: s.school.name,
+                            schoolPhone: s.school.phone,
+                            logoFileId: s.school.logoFileId,
+                            receiptNumber: p.number,
+                            studentName: r.student,
+                            studentIdLabel: r.studentObj?.admissionNo || r.inv.number,
+                            className: r.className,
+                            invoiceDate: r.inv.date,
+                            paymentDate: p.date,
+                            amount: p.amount,
+                            balanceAfter: summarizeInvoice(r.inv, s.payments).balance,
+                          }}
+                        />
+                      )}
                       <Button
                         size="icon"
                         variant="ghost"
@@ -195,7 +219,7 @@ function PaymentsPage() {
                       </Button>
                     </td>
                   </tr>
-                ))}
+                ); })}
               </tbody>
             </TableWrap>
           )}

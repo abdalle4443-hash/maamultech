@@ -264,3 +264,78 @@ describe("phase21 outgoing", () => {
     expect(unmatchedWarnings(rows, "2026-12-31T12:00:00Z")).toHaveLength(1);
   });
 });
+
+import { resolveExpenseCategory } from "@/lib/mobile-money";
+
+describe("phase22 guardian learning", () => {
+  const students = [student("s1", "0631111111", "S-001"), student("s2", "0632222222", "S-002")];
+  const invoices = [invoice("i1", "s1", 15, "INV-0001"), invoice("i2", "s2", 15, "INV-0002")];
+  // Guardian pays from a number that is NOT on the student record.
+  const learned = [{ phone: "252639999999", studentId: "s1", guardianName: "Hooyo" }];
+  const sms = (amount: number) =>
+    parseMobileMoneySms(`[Zaad] Waxaad $${amount} ka heshay 0639999999. Haraagaagu waa $100.`)!;
+
+  it("auto-pays the learned guardian's student, even a partial payment", () => {
+    const full = matchMobileMoneySms(sms(15), students, invoices, [], learned);
+    expect(full.status).toBe("auto");
+    expect(full.invoiceId).toBe("i1");
+    expect(full.reason).toBe("learned-guardian");
+    const partial = matchMobileMoneySms(sms(10), students, invoices, [], learned);
+    expect(partial.status).toBe("auto");
+    expect(partial.invoiceId).toBe("i1");
+  });
+
+  it("without learning the same payment is only an amount guess", () => {
+    expect(matchMobileMoneySms(sms(15), students, invoices, []).reason).toBe("amount-only");
+  });
+
+  it("siblings: exact amount for one learned child auto-pays, both owing $15 waits", () => {
+    const both = [...learned, { phone: "252639999999", studentId: "s2" }];
+    const ambiguous = matchMobileMoneySms(sms(15), students, invoices, [], both);
+    expect(ambiguous.status).toBe("needs_confirm");
+    expect(ambiguous.candidates[0]!.reasons).toContain("learned-guardian");
+    const different = [invoice("i1", "s1", 15, "INV-0001"), invoice("i2", "s2", 12, "INV-0002")];
+    const exact = matchMobileMoneySms(sms(12), students, different, [], both);
+    expect(exact.status).toBe("auto");
+    expect(exact.invoiceId).toBe("i2");
+  });
+
+  it("overpayment and SLSH still wait for the admin", () => {
+    expect(matchMobileMoneySms(sms(20), students, invoices, [], learned).status).toBe(
+      "needs_confirm",
+    );
+    const slsh = parseMobileMoneySms("Zaad: Waxaad 130,000 SLSH ka heshay 0639999999.")!;
+    const m = matchMobileMoneySms(slsh, students, invoices, [], learned);
+    expect(m.status).toBe("needs_confirm");
+    expect(m.candidates[0]!.studentId).toBe("s1");
+  });
+});
+
+describe("phase22 recipient category learning", () => {
+  const learned = [
+    { phone: "252637777777", category: "rent" as const, employeeId: null },
+    { phone: "252636666666", category: "salary" as const, employeeId: "e1" },
+  ];
+  it("learned number wins over keywords; unknown falls back to keywords", () => {
+    expect(
+      resolveExpenseCategory("korontada bisha", "252637777777", learned).category,
+    ).toBe("rent");
+    expect(resolveExpenseCategory("kirada", "252630000000", learned).category).toBe("rent");
+    expect(resolveExpenseCategory("wax kale", "252630000000", learned).category).toBeNull();
+  });
+  it("learned salary number ticks payroll even off the staff record", () => {
+    const emp = [{ id: "e1", fullName: "Macallin Axmed", phone: "0637841449", salary: 150 }];
+    const txn = {
+      direction: "out" as const,
+      amount: 150,
+      currency: "USD" as const,
+      counterpartyPhone: "252636666666",
+      date: "2027-01-01",
+    };
+    expect(matchSalarySms(txn, emp, [], "2027-01", "e1").status).toBe("auto");
+    expect(matchSalarySms(txn, emp, [], "2027-01").status).toBe("unmatched");
+    expect(
+      matchSalarySms({ ...txn, amount: 100 }, emp, [], "2027-01", "e1").reason,
+    ).toBe("amount-differs");
+  });
+});

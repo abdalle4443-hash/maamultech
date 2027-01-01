@@ -293,6 +293,44 @@ function MobileMoneyPage() {
       </Card>
 
       <Card>
+        <CardTitle>{t("Learned numbers")}</CardTitle>
+        <p className="mb-3 text-sm text-muted-foreground">
+          {t(
+            "A guardian number matched or confirmed once is remembered: their next payment marks the student paid by itself. An outgoing number categorized once keeps its category (rent, electricity, salary…).",
+          )}
+        </p>
+        {(overview?.learnedGuardians.length ?? 0) === 0 &&
+        (overview?.learnedRecipients.length ?? 0) === 0 ? (
+          <EmptyState>
+            {t(
+              "No numbers learned yet — confirm a payment or categorize an outgoing SMS and it will be remembered here.",
+            )}
+          </EmptyState>
+        ) : (
+          <ul className="grid gap-1 text-sm">
+            {(overview?.learnedGuardians ?? []).map((g) => (
+              <li key={`${g.phone}-${g.studentId}`} className="flex flex-wrap gap-x-2">
+                <span className="font-semibold">{g.phone}</span>
+                <span>
+                  {t("Guardian of {student}", { student: g.studentName || g.studentId })}
+                  {g.guardianName ? ` · ${g.guardianName}` : ""} · ×{g.timesSeen}
+                </span>
+              </li>
+            ))}
+            {(overview?.learnedRecipients ?? []).map((r) => (
+              <li key={r.phone} className="flex flex-wrap gap-x-2">
+                <span className="font-semibold">{r.phone}</span>
+                <span>
+                  {t(EXPENSE_CATEGORY_LABEL[r.category])}
+                  {r.recipientName ? ` · ${r.recipientName}` : ""} · ×{r.timesSeen}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+
+      <Card>
         <CardTitle>
           <ClipboardPaste className="mr-1 inline size-5" /> {t("Paste payment SMS")}
         </CardTitle>

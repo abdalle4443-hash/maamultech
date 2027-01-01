@@ -79,6 +79,19 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
   "{count} incoming payment(s) still unmatched after 2 days — check them below.": { so: "{count} lacag oo soo gashay weli lama helin 2 maalmood ka dib — hoos ka eeg.", ar: "{count} دفعة واردة ما زالت غير متطابقة بعد يومين — تحقق منها بالأسفل." },
   "Salary ticked in payroll.": { so: "Mushaharkii payroll-ka waa ku tick-garaysan yahay.", ar: "تم تعليم الراتب في كشف الرواتب." },
   "Category saved.": { so: "Noocii kharashka waa kaydsan yahay.", ar: "تم حفظ نوع المصروف." },
+  // ---- Phase 22: guardian + recipient learning ----
+  "Learned numbers": { so: "Number-rada la bartay", ar: "الأرقام المتعلمة" },
+  "A guardian number matched or confirmed once is remembered: their next payment marks the student paid by itself. An outgoing number categorized once keeps its category (rent, electricity, salary…).":
+    {
+      so: "Number waalid oo hal mar la iswaafajiyay ama la xaqiijiyay waa la xasuusanayaa: lacagta xigta ardayga iskiis ayay u calaamadinaysaa. Number baxay oo hal mar la kala soocay noociisu waa sii jirayaa (kiro, koronto, mushahar…).",
+      ar: "رقم ولي الأمر الذي طُوبق أو أُكّد مرة يُحفظ: دفعته التالية تعلّم الطالب مدفوعاً تلقائياً. والرقم الصادر المصنّف مرة يحتفظ بتصنيفه (إيجار، كهرباء، راتب…).",
+    },
+  "Guardian of {student}": { so: "Waalidka {student}", ar: "ولي أمر {student}" },
+  "No numbers learned yet — confirm a payment or categorize an outgoing SMS and it will be remembered here.":
+    {
+      so: "Number weli lama baran — lacag xaqiiji ama SMS baxay kala sooc, halkan ayuu ku xasuusnaanayaa.",
+      ar: "لم تُتعلم أرقام بعد — أكّد دفعة أو صنّف رسالة صادرة وستُحفظ هنا.",
+    },
   // ---- Phase 19: announcements, certificates, activity log ----
   Announcements: { so: "Ogeysiisyada", ar: "الإعلانات" },
   "New announcement": { so: "Ogeysiis cusub", ar: "إعلان جديد" },
