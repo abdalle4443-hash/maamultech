@@ -21,6 +21,8 @@ export interface Subject {
   name: string;
 }
 
+export type OrgType = "school" | "madrasa";
+
 export interface Student {
   id: string;
   admissionNo: string;
@@ -32,6 +34,9 @@ export interface Student {
   guardianName: string;
   phone: string;
   address: string;
+  /** Madrasa (Phase 33): the surah the student is currently on
+   *  ("Suuradda hadda"). Replaces juz/last-lesson fields. */
+  currentSurah?: string;
   /** Bus the student rides (§11), if any. */
   busId?: string | null;
   /** Lives in school boarding (shown in the sponsored-students view). */
@@ -392,6 +397,12 @@ export interface ExtraPayment {
   date: string;
   note: string;
   createdAt: string;
+  /** Phase 33 salary advance: months of salary advanced (e.g. 2). */
+  months?: number;
+  /** Phase 33 salary advance: YYYY-MM months already deducted in payroll. */
+  deductedMonths?: string[];
+  /** Phase 33 student advance: amount already applied to invoices. */
+  appliedAmount?: number;
 }
 
 /** A payment made to a supplier against received goods (Phase 3). */
@@ -648,6 +659,35 @@ export interface UploadedFile {
   createdAt: string;
 }
 
+/** Phase 33 madrasa: did the student know today's Qur'aan lesson? */
+export interface QuranLessonMark {
+  id: string;
+  studentId: string;
+  classId: string;
+  date: string;
+  knew: boolean;
+  note: string;
+  createdAt: string;
+}
+
+/** Phase 33 madrasa: one class subcis (portion) set by the teacher. */
+export interface Subcis {
+  id: string;
+  classId: string;
+  date: string;
+  portion: string;
+  createdBy: string;
+  createdAt: string;
+}
+
+/** Phase 33 madrasa: student knew / did not know the subcis. */
+export interface SubcisMark {
+  id: string;
+  subcisId: string;
+  studentId: string;
+  knew: boolean;
+}
+
 export interface AppState {
   version: 1;
   school: SchoolInfo;
@@ -715,6 +755,7 @@ export interface AppState {
     exam_result: boolean;
     invoice_reminder: boolean;
     homework: boolean;
+    quran_lesson: boolean;
   };
   sponsorPromises: SponsorPromise[];
   sponsorPayments: SponsorPayment[];
@@ -740,6 +781,10 @@ export interface AppState {
   goodsReceivedNotes: GoodsReceivedNote[];
   /** Employee advances, dividends and customer advances (Phase 3). */
   extraPayments: ExtraPayment[];
+  /** Phase 33 madrasa records (empty for schools). */
+  quranLessonMarks: QuranLessonMark[];
+  subcis: Subcis[];
+  subcisMarks: SubcisMark[];
   /** Payments made to suppliers (Phase 3). */
   supplierPayments: SupplierPayment[];
   /** Highest number ever issued per prefix (INV, PAY, PO, S). Numbers are never

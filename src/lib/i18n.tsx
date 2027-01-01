@@ -21,6 +21,94 @@ const STORAGE_KEY = "saafi-language";
 export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
   // ---- shared chrome ----
   Dashboard: { so: "Bogga Hore", ar: "لوحة التحكم" },
+  // ---- Phase 33 madrasa ----
+  "Qur'aanka": { so: "Qur'aanka", ar: "القرآن" },
+  Subcis: { so: "Subcis", ar: "السبع" },
+  "Who knew today's Qur'aan lesson?": {
+    so: "Yaa gartay casharka Qur'aanka ee maanta?",
+    ar: "من عرف درس القرآن اليوم؟",
+  },
+  "Class / level": { so: "Fasalka & Heerarka", ar: "الفصل والمستوى" },
+  "Lesson / surah (optional)": {
+    so: "Casharka / suuradda (ikhtiyaari)",
+    ar: "الدرس / السورة (اختياري)",
+  },
+  "Current surah": { so: "Suuradda hadda", ar: "السورة الحالية" },
+  "e.g. Al-Mulk": { so: "tusaale Al-Mulk", ar: "مثال: الملك" },
+  "Knew it": { so: "Wuu gartay", ar: "عرفه" },
+  "Did not know": { so: "Ma uusan garan", ar: "لم يعرفه" },
+  "Parent message queued": {
+    so: "Fariintii waalidka waa la safay",
+    ar: "تمت إضافة رسالة ولي الأمر إلى القائمة",
+  },
+  "No WhatsApp template for this message yet — it sends only with Automatic SMS (textbee) turned on.":
+    {
+      so: "Fariintan WhatsApp template weli ma leh — kaliya Automatic SMS (textbee) marka la shido ayay baxdaa.",
+      ar: "لا يوجد قالب واتساب لهذه الرسالة بعد — تُرسل فقط عند تشغيل الرسائل التلقائية (textbee).",
+    },
+  "No students in this class yet.": {
+    so: "Fasalkan arday weli ma leh.",
+    ar: "لا يوجد طلاب في هذا الفصل بعد.",
+  },
+  "Class subcis: who knew it, who did not.": {
+    so: "Subciska fasalka: yaa gartay, yaa garan waayay.",
+    ar: "سبع الفصل: من عرفه ومن لم يعرفه.",
+  },
+  "Subcis portion": { so: "Qaybta subciska", ar: "جزء السبع" },
+  "e.g. Al-Mulk 1–10": { so: "tusaale Al-Mulk 1–10", ar: "مثال: الملك ١–١٠" },
+  "Save subcis": { so: "Kaydi subciska", ar: "حفظ السبع" },
+  "Subcis saved": { so: "Subciskii waa kaydsamay", ar: "تم حفظ السبع" },
+  "Choose a class and write the subcis portion.": {
+    so: "Fasal dooro oo qor qaybta subciska.",
+    ar: "اختر فصلاً واكتب جزء السبع.",
+  },
+  "No subcis for this class yet — add one above.": {
+    so: "Fasalkan subcis weli ma leh — kor ku dar.",
+    ar: "لا يوجد سبع لهذا الفصل بعد — أضفه أعلاه.",
+  },
+  "Weekly attendance": { so: "Xaadiriska todobaadka", ar: "حضور الأسبوع" },
+  "Total days attended": { so: "Wadarta maalmaha la xaadiray", ar: "مجموع أيام الحضور" },
+  "Total days absent": { so: "Wadarta maalmaha la maqnaa", ar: "مجموع أيام الغياب" },
+  "Previous week": { so: "Toddobaadkii Hore", ar: "الأسبوع السابق" },
+  "Next week": { so: "Toddobaadka Xiga", ar: "الأسبوع التالي" },
+  "Present (month)": { so: "Joogay (Bishan)", ar: "حاضر (الشهر)" },
+  "Absent (month)": { so: "Maqnaa (Bishan)", ar: "غائب (الشهر)" },
+  days: { so: "casho", ar: "أيام" },
+  "Qur'aan lesson messages (SMS only)": {
+    so: "Fariimaha casharka Qur'aanka (SMS kaliya)",
+    ar: "رسائل درس القرآن (SMS فقط)",
+  },
+  "Months advanced": { so: "Bilaha la hormariyay", ar: "الأشهر المقدّمة" },
+  "Advance balance": { so: "Haraaga hormarinta", ar: "رصيد التقديم" },
+  "Teacher salary (advance deduction)": {
+    so: "Mushaharka macallinka (jarid hormarin)",
+    ar: "راتب المعلم (خصم التقديم)",
+  },
+  "Advance deduction": { so: "Jaridda hormarinta", ar: "خصم التقديم" },
+  month: { so: "bil", ar: "شهر" },
+  "Salary already recorded for this month.": {
+    so: "Mushaharka bishan horay ayaa loo diiwaan geliyay.",
+    ar: "تم تسجيل راتب هذا الشهر من قبل.",
+  },
+  "Student advance (hormarin)": { so: "Hormarinta ardayga", ar: "تقديم الطالب" },
+  "Apply to open invoice": { so: "Ku dabaq qaansheegta furan", ar: "تطبيقه على الفاتورة المفتوحة" },
+  "No open invoice — the advance stays for the next invoice.": {
+    so: "Qaansheeg furan ma jiro — hormarintu waxay u hadhaysaa qaansheegta xigta.",
+    ar: "لا توجد فاتورة مفتوحة — يبقى التقديم للفاتورة التالية.",
+  },
+  "Advance applied to invoice": {
+    so: "Hormarintii qaansheegta waa lagu dabaqay",
+    ar: "تم تطبيق التقديم على الفاتورة",
+  },
+  "Record the advance above as Customer Advance; apply it here when an invoice is due.": {
+    so: "Hormarinta kor ku diiwaan geli Customer Advance; halkan ku dabaq marka qaansheegtu timaado.",
+    ar: "سجّل التقديم أعلاه كتقديم عميل؛ وطبّقه هنا عند استحقاق الفاتورة.",
+  },
+  "Qur'aanka & Subcis": { so: "Qur'aanka & Subcis", ar: "القرآن والسبع" },
+  "Qur'aan lesson": { so: "Casharka Qur'aanka", ar: "درس القرآن" },
+  "Add teacher": { so: "Ku dar macallin", ar: "إضافة معلم" },
+  "Monthly salary": { so: "Mushaharka bisha", ar: "الراتب الشهري" },
+
   // ---- Phase 20: mobile-money SMS reconciliation ----
   "Mobile Money": { so: "Lacagta Moobilka", ar: "الأموال عبر الهاتف" },
   "Paste payment SMS": { so: "Ku dheji SMS-ka lacagta", ar: "الصق رسائل الدفع" },

@@ -26,6 +26,7 @@ import {
   WRITABLE_KEYS,
 } from "./permissions";
 import { LIST_KEYS, VALUE_KEYS } from "./sync";
+import { normalizeOrgType, QURAN_NOT_KNOWN_MESSAGE } from "./madrasa";
 import { validateState } from "./state-validation";
 import { createEmptyState } from "./seed";
 import { projectStudentWorkspace } from "./role-projections";
@@ -264,6 +265,33 @@ async function ensurePhase19Tables(): Promise<void> {
   }
 }
 
+/** Phase 33: organisation type (school|madrasa). Lazy column add so
+ *  deploying before database/phase33.sql cannot break login. */
+let phase33Ready: Promise<void> | undefined;
+async function ensurePhase33(): Promise<void> {
+  phase33Ready ??= (async () => {
+    await db().query(`
+      alter table public.schools add column if not exists type text not null default 'school';
+      alter table public.invitations add column if not exists school_type text not null default 'school';
+    `);
+    await db()
+      .query(
+        `do $$ begin
+           if not exists (select 1 from pg_constraint where conname='schools_type_check') then
+             alter table public.schools add constraint schools_type_check check (type in ('school','madrasa'));
+           end if;
+         end $$`,
+      )
+      .catch(() => undefined);
+  })();
+  try {
+    await phase33Ready;
+  } catch (e) {
+    phase33Ready = undefined;
+    throw e;
+  }
+}
+
 /** Phase 19 activity log: one school_audit_log row. Never blocks the real
  *  operation — a missing audit table must not stop login/save/etc. */
 async function writeAuditLog(
@@ -496,15 +524,17 @@ interface SessionUser {
   school_id: string | null;
   role: string | null;
   school_name: string | null;
+  school_type: string | null;
 }
 
 /** The signed-in person, with their active school if they have one. */
 async function sessionUser(): Promise<SessionUser & { token_hash: string }> {
   const token = getCookie(COOKIE_NAME);
   if (!token) throw new Error(ERR_NO_SESSION);
+  await ensurePhase33();
   const tokenHash = hashToken(token);
   const result = await db().query(
-    `select u.id, u.email, u.username, u.full_name, u.platform_role, sm.school_id, sm.role, sc.name as school_name
+    `select u.id, u.email, u.username, u.full_name, u.platform_role, sm.school_id, sm.role, sc.name as school_name, sc.type as school_type
        from app_sessions s
        join app_users u on u.id = s.user_id
        left join lateral (
@@ -526,10 +556,18 @@ async function sessionUser(): Promise<SessionUser & { token_hash: string }> {
   if (user.platform_role === "super_admin") {
     const overrideId = getCookie(ADMIN_SCHOOL_COOKIE);
     if (overrideId) {
-      const school = await db().query("select id, name from schools where id = $1", [overrideId]);
-      const found = school.rows[0] as { id: string; name: string } | undefined;
+      const school = await db().query("select id, name, type from schools where id = $1", [
+        overrideId,
+      ]);
+      const found = school.rows[0] as { id: string; name: string; type: string } | undefined;
       if (found) {
-        return { ...user, school_id: found.id, role: "school_admin", school_name: found.name };
+        return {
+          ...user,
+          school_id: found.id,
+          role: "school_admin",
+          school_name: found.name,
+          school_type: found.type,
+        };
       }
     }
   }
@@ -562,6 +600,9 @@ const READABLE_KEYS: Record<string, readonly string[]> = {
     "staffAttendance",
     "assignments",
     "assignmentSubmissions",
+    "quranLessonMarks",
+    "subcis",
+    "subcisMarks",
     "smsProvider",
     "textbeeDeviceId",
   ],
@@ -670,6 +711,9 @@ function projectWorkspaceForRole(
       staffAttendance: teacherStaffAttendance,
       assignments: teacherAssignments,
       assignmentSubmissions: teacherSubmissions,
+      quranLessonMarks: (state.quranLessonMarks ?? []).filter((m) => classIds.has(m.classId)),
+      subcis: (state.subcis ?? []).filter((x) => classIds.has(x.classId)),
+      subcisMarks: (state.subcisMarks ?? []).filter((m) => studentIds.has(m.studentId)),
     };
   }
   if (role === "parent") {
@@ -713,6 +757,12 @@ function projectWorkspaceForRole(
       payments,
       assignments: parentAssignments,
       assignmentSubmissions: parentSubmissions,
+      quranLessonMarks: (state.quranLessonMarks ?? []).filter((m) => ids.has(m.studentId)),
+      subcis: (state.subcis ?? []).filter((x) => linkedClasses.has(x.classId)),
+      subcisMarks: (state.subcisMarks ?? []).filter((m) => ids.has(m.studentId)),
+      extraPayments: (state.extraPayments ?? []).filter(
+        (p) => p.kind === "Customer Advance" && p.studentId !== null && ids.has(p.studentId),
+      ),
     };
   }
   const empty = createEmptyState();
@@ -745,7 +795,10 @@ function preserveRestrictedWorkspace(
         key === "exams" ||
         key === "staffAttendance" ||
         key === "assignments" ||
-        key === "assignmentSubmissions")
+        key === "assignmentSubmissions" ||
+        key === "quranLessonMarks" ||
+        key === "subcis" ||
+        key === "subcisMarks")
     )
       continue;
     merged[key] = (submitted as unknown as Record<string, unknown>)[key];
@@ -815,6 +868,21 @@ function preserveRestrictedWorkspace(
         ...(submitted.assignmentSubmissions ?? []).filter((s) => nextOwnIds.has(s.assignmentId)),
       ];
     }
+    // Phase 33: teacher marks Qur'aan/subcis only for assigned classes.
+    merged["quranLessonMarks"] = [
+      ...(previous.quranLessonMarks ?? []).filter((m) => !classIds.has(m.classId)),
+      ...(submitted.quranLessonMarks ?? []).filter(
+        (m) => classIds.has(m.classId) && assignedStudentIds.has(m.studentId),
+      ),
+    ];
+    merged["subcis"] = [
+      ...(previous.subcis ?? []).filter((x) => !classIds.has(x.classId)),
+      ...(submitted.subcis ?? []).filter((x) => classIds.has(x.classId)),
+    ];
+    merged["subcisMarks"] = [
+      ...(previous.subcisMarks ?? []).filter((m) => !assignedStudentIds.has(m.studentId)),
+      ...(submitted.subcisMarks ?? []).filter((m) => assignedStudentIds.has(m.studentId)),
+    ];
   }
   return merged as unknown as AppState;
 }
@@ -916,7 +984,7 @@ export const postgresSignUp = createServerFn({ method: "POST" })
       // for old pending records and locked schools, and the owner can
       // still reject/lock a school later from /admin.
       const school = await client.query(
-        "insert into schools (name, slug, email, status) values ($1, $2, $3, 'active') returning id",
+        "insert into schools (name, slug, email, status, type) values ($1, $2, $3, 'active', 'school') returning id",
         [schoolName, slug, displayEmail(email)],
       );
       const schoolId = (school.rows[0] as { id: string }).id;
@@ -972,6 +1040,7 @@ export const postgresSignIn = createServerFn({ method: "POST" })
     // Phase 7 (item 14a): sign-in is username + password only. `email` is
     // accepted only as a legacy alias for the same field while old clients
     // are still cached — it is looked up as a username, never as an email.
+    await ensurePhase33();
     const login = (data.username ?? data.email ?? "").trim().toLowerCase();
     const ip = clientIp();
     const loginKey = `username:${login}`;
@@ -1009,7 +1078,7 @@ export const postgresSignIn = createServerFn({ method: "POST" })
     // Prefer a membership that is usable (active school + active membership).
     const membership = await db().query(
       `select sm.school_id, sm.role, sm.status as membership_status,
-              sc.name as school_name, sc.status as school_status,
+              sc.name as school_name, sc.status as school_status, sc.type as school_type,
               coalesce(sc.is_locked, false) as school_locked
          from school_memberships sm join schools sc on sc.id = sm.school_id
         where sm.user_id = $1
@@ -1023,6 +1092,7 @@ export const postgresSignIn = createServerFn({ method: "POST" })
           role: string;
           school_name: string;
           school_status: string;
+          school_type: string;
           membership_status: string;
           school_locked: boolean;
         }
@@ -1070,6 +1140,7 @@ export const postgresSignIn = createServerFn({ method: "POST" })
           full_name: user.full_name,
           school_id: usable ? member.school_id : "",
           school_name: usable ? member.school_name : "",
+          school_type: usable ? normalizeOrgType(member.school_type) : "school",
           role: usable ? member.role : "",
           platform_role: user.platform_role,
         },
@@ -1112,6 +1183,7 @@ export const postgresCurrentSession = createServerFn({ method: "GET" }).handler(
         full_name: user.full_name,
         school_id: user.school_id ?? "",
         school_name: user.school_name ?? "",
+        school_type: normalizeOrgType(user.school_type),
         role: user.role ?? "",
         platform_role: user.platform_role,
       },
@@ -1761,6 +1833,7 @@ export interface InviteRow {
   role: string;
   schoolId: string | null;
   schoolName: string | null;
+  schoolType?: string;
   expires_at: string;
   created_at: string;
 }
@@ -1775,7 +1848,7 @@ export interface InvitePreview {
 
 /** Create an invitation and return the one-time link (shown, never emailed). */
 export const postgresCreateInvite = createServerFn({ method: "POST" })
-  .inputValidator((data: { role: InviteRole; schoolName?: string }) => data)
+  .inputValidator((data: { role: InviteRole; schoolName?: string; schoolType?: string }) => data)
   .handler(async ({ data }) => {
     // Phase 28: link-only — the admin enters no email, only copies the link.
     const email = invitePlaceholderEmail();
@@ -1788,10 +1861,11 @@ export const postgresCreateInvite = createServerFn({ method: "POST" })
       const schoolName = (data.schoolName ?? "").trim();
       if (!schoolName || schoolName.length > 160) throw new Error("Enter the new school's name.");
       const admin = await requireSuperAdmin();
+      await ensurePhase33();
       const r = await db().query(
-        `insert into invitations(token_hash,email,role,school_id,school_name,invited_by,expires_at)
-         values($1,$2,'school_admin',null,$3,$4,now()+interval '7 days') returning id`,
-        [hashToken(token), email, schoolName, admin.id],
+        `insert into invitations(token_hash,email,role,school_id,school_name,school_type,invited_by,expires_at)
+         values($1,$2,'school_admin',null,$3,$4,$5,now()+interval '7 days') returning id`,
+        [hashToken(token), email, schoolName, normalizeOrgType(data.schoolType), admin.id],
       );
       inviteId = (r.rows[0] as { id: string }).id;
     } else {
@@ -1838,7 +1912,7 @@ export const postgresListInvites = createServerFn({ method: "GET" }).handler(
     let r;
     if (user.platform_role === "super_admin" && !user.school_id) {
       r = await db().query(
-        `select id,email,role,school_id,school_name,expires_at,created_at from invitations
+        `select id,email,role,school_id,school_name,school_type,expires_at,created_at from invitations
           where school_id is null and used_at is null and expires_at>now()
           order by created_at desc limit 100`,
       );
@@ -1846,7 +1920,7 @@ export const postgresListInvites = createServerFn({ method: "GET" }).handler(
       if (!user.school_id || user.role !== "school_admin")
         throw new Error(`${ERR_FORBIDDEN_PREFIX} to manage invitations.`);
       r = await db().query(
-        `select id,email,role,school_id,school_name,expires_at,created_at from invitations
+        `select id,email,role,school_id,school_name,school_type,expires_at,created_at from invitations
           where school_id=$1 and used_at is null and expires_at>now()
           order by created_at desc limit 100`,
         [user.school_id],
@@ -1856,6 +1930,7 @@ export const postgresListInvites = createServerFn({ method: "GET" }).handler(
       r.rows as (Omit<InviteRow, "expires_at" | "created_at" | "schoolId" | "schoolName"> & {
         school_id: string | null;
         school_name: string | null;
+        school_type: string | null;
         expires_at: Date;
         created_at: Date;
       })[]
@@ -1865,6 +1940,7 @@ export const postgresListInvites = createServerFn({ method: "GET" }).handler(
       role: x.role,
       schoolId: x.school_id,
       schoolName: x.school_name,
+      schoolType: normalizeOrgType(x.school_type),
       expires_at: x.expires_at.toISOString(),
       created_at: x.created_at.toISOString(),
     }));
@@ -1921,7 +1997,7 @@ export const postgresAcceptInvite = createServerFn({ method: "POST" })
     try {
       await client.query("begin");
       const found = await client.query(
-        `select id,email,role,school_id,school_name from invitations
+        `select id,email,role,school_id,school_name,school_type from invitations
           where token_hash=$1 and used_at is null and expires_at>now() for update`,
         [hashToken(data.token)],
       );
@@ -1932,6 +2008,7 @@ export const postgresAcceptInvite = createServerFn({ method: "POST" })
         role: string;
         school_id: string | null;
         school_name: string | null;
+        school_type: string | null;
       };
       const email = invite.email.toLowerCase();
       if (invite.school_id) {
@@ -2023,8 +2100,8 @@ export const postgresAcceptInvite = createServerFn({ method: "POST" })
             .slice(0, 42) || "school";
         const slug = `${slugBase}-${randomBytes(3).toString("hex")}`;
         const school = await client.query(
-          "insert into schools (name, slug, email, status) values ($1, $2, $3, 'active') returning id",
-          [schoolName, slug, displayEmail(email)],
+          "insert into schools (name, slug, email, status, type) values ($1, $2, $3, 'active', $4) returning id",
+          [schoolName, slug, displayEmail(email), normalizeOrgType(invite.school_type)],
         );
         schoolId = (school.rows[0] as { id: string }).id;
         await client.query(
@@ -2807,6 +2884,7 @@ export interface PlatformSchoolRow {
   name: string;
   email: string;
   status: string;
+  type: string;
   /** Phase 7 (item 14b): true when the super admin locked the school. */
   is_locked: boolean;
   created_at: string;
@@ -2829,7 +2907,7 @@ export const postgresAdminListSchools = createServerFn({ method: "GET" }).handle
   async (): Promise<PlatformSchoolRow[]> => {
     await requireSuperAdmin();
     const r = await db().query(
-      `select s.id,s.name,s.email,s.status,coalesce(s.is_locked,false) as is_locked,s.created_at,
+      `select s.id,s.name,s.email,s.status,s.type,coalesce(s.is_locked,false) as is_locked,s.created_at,
         (select count(*)::int from school_memberships m where m.school_id=s.id and m.status='active') as member_count,
         (select count(*)::int from school_memberships m where m.school_id=s.id) as user_count,
         coalesce(ss.plan,'trial') as plan, coalesce(ss.billing_cycle,'free') as billing_cycle,
@@ -2894,6 +2972,27 @@ export const postgresAdminSetSchoolStatus = createServerFn({ method: "POST" })
       );
     });
     return { success: true };
+  });
+
+/** Phase 33: platform admin sets organisation type (school|madrasa). */
+export const postgresAdminSetSchoolType = createServerFn({ method: "POST" })
+  .inputValidator((data: { schoolId: string; type: string }) => data)
+  .handler(async ({ data }) => {
+    const admin = await requireSuperAdmin();
+    await ensurePhase33();
+    const type = normalizeOrgType(data.type);
+    await withSchool(data.schoolId, async (client) => {
+      const r = await client.query(
+        "update schools set type=$2,updated_at=now() where id=$1 returning id",
+        [data.schoolId, type],
+      );
+      if (!r.rowCount) throw new Error("School not found.");
+      await client.query(
+        "insert into school_audit_log(school_id,actor_user_id,action,entity_type,entity_id,details) values($1,$2,'school.type_changed','school',$1,$3::jsonb)",
+        [data.schoolId, admin.id, JSON.stringify({ type })],
+      );
+    });
+    return { success: true, type };
   });
 
 /** Phase 7 (item 14b): lock or unlock a school. Locked schools' users cannot
@@ -3514,7 +3613,7 @@ async function smsQuotaForSchool(schoolId: string): Promise<SmsQuota> {
 
 async function insertSmsCandidates(
   schoolId: string,
-  kind: "absence" | "exam_result" | "invoice_reminder" | "homework",
+  kind: "absence" | "exam_result" | "invoice_reminder" | "homework" | "quran_lesson",
   candidates: SmsCandidate[],
   deviceId: string | null,
 ): Promise<number> {
@@ -3786,6 +3885,60 @@ export const postgresQueueHomeworkMessages = createServerFn({ method: "POST" })
       s.smsProvider === "whatsapp" ? null : s.textbeeDeviceId || null,
     );
     return { queued, provider: s.smsProvider, skippedNoPhone: plan.skippedNoPhone };
+  });
+
+/**
+ * Phase 33 madrasa Qur'aan lesson notice: student did not know today's
+ * lesson. There is NO approved WhatsApp template for this text, so it
+ * only queues via textbee (exact Somali wording); manual/WhatsApp
+ * providers queue nothing and say why. Dedupe quran_lesson:<student>:<date>.
+ */
+export const postgresQueueQuranLessonMessages = createServerFn({ method: "POST" })
+  .inputValidator((data: { date: string; studentIds: string[] }) => data)
+  .handler(async ({ data }) => {
+    const user = await currentUser();
+    assertRoleIn(user, ["school_admin", "teacher"], "to send Qur'aan lesson messages");
+    const state = await loadSchoolAppState(user.school_id);
+    if (!state) return { queued: 0, provider: "manual" as const, skippedNoPhone: 0, note: "" };
+    const s = withSmsDefaults(state);
+    if (!s.smsTriggers.quran_lesson)
+      return { queued: 0, provider: s.smsProvider, skippedNoPhone: 0, note: "trigger-off" };
+    if (s.smsProvider !== "textbee")
+      return {
+        queued: 0,
+        provider: s.smsProvider,
+        skippedNoPhone: 0,
+        note: "no-whatsapp-template",
+      };
+    assertMessageProviderConfigured(s);
+    const wanted = new Set(
+      data.studentIds.filter((id) => typeof id === "string" && id.length > 0).slice(0, 500),
+    );
+    let skippedNoPhone = 0;
+    const candidates = [];
+    for (const student of s.students) {
+      if (!wanted.has(student.id)) continue;
+      const to = toE164(student.phone);
+      if (!to) {
+        skippedNoPhone++;
+        continue;
+      }
+      candidates.push({
+        to,
+        body: QURAN_NOT_KNOWN_MESSAGE,
+        dedupeKey: `quran_lesson:${student.id}:${data.date}`,
+        studentId: student.id,
+        invoiceId: null,
+        month: null,
+      });
+    }
+    const queued = await insertSmsCandidates(
+      user.school_id,
+      "quran_lesson",
+      candidates,
+      s.textbeeDeviceId || null,
+    );
+    return { queued, provider: s.smsProvider, skippedNoPhone, note: "" };
   });
 
 export interface SmsQueueStats {

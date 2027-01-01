@@ -46,6 +46,8 @@ export interface Session {
   schoolName: string;
   role: string;
   platformRole: string;
+  /** Phase 33: "school" | "madrasa" (server truth, refreshed on load). */
+  orgType: string;
 }
 
 export type SyncStatus = "saved" | "saving" | "unsaved" | "error";
@@ -543,6 +545,7 @@ function sessionFrom(auth: AuthSession): Session {
     schoolName: String(meta["school_name"] ?? ""),
     role: String(meta["role"] ?? "user"),
     platformRole: String(meta["platform_role"] ?? "user"),
+    orgType: meta["school_type"] === "madrasa" ? "madrasa" : "school",
   };
 }
 
@@ -605,7 +608,8 @@ export async function refreshSession(): Promise<Session | null> {
     previous.userId !== next.userId ||
     previous.schoolId !== next.schoolId ||
     previous.role !== next.role ||
-    previous.platformRole !== next.platformRole;
+    previous.platformRole !== next.platformRole ||
+    previous.orgType !== next.orgType;
   if (changed && previous) {
     clearScopeCache(previous.schoolId, previous.userId, previous.role);
   }

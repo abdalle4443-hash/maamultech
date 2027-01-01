@@ -49,6 +49,8 @@ import {
   postgresQueueExamSms,
   postgresQueueInvoiceReminders,
   postgresQueueHomeworkMessages,
+  postgresQueueQuranLessonMessages,
+  postgresAdminSetSchoolType,
   postgresRestoreBackup,
   postgresRestoreBackupFile,
   postgresSmsQueueStats,
@@ -253,10 +255,13 @@ export async function createSchoolAdminInvitation(schoolId: string) {
 
 /** Phase 18/28: create a single-use invitation link. No email is entered
  *  or sent — the admin only copies the link. */
-export async function createInvite(role: InviteRole, schoolName?: string) {
+export async function createInvite(role: InviteRole, schoolName?: string, schoolType?: string) {
   return postgresCreateInvite({
-    data: { role, ...(schoolName ? { schoolName } : {}) },
+    data: { role, ...(schoolName ? { schoolName } : {}), ...(schoolType ? { schoolType } : {}) },
   });
+}
+export async function setPlatformSchoolType(schoolId: string, type: string) {
+  return postgresAdminSetSchoolType({ data: { schoolId, type } });
 }
 
 export async function listInvites(): Promise<InviteRow[]> {
@@ -416,6 +421,9 @@ export async function queueInvoiceReminders(input: {
 /** Queue homework notices for students marked not-submitted (manual = no-op). */
 export async function queueHomeworkMessages(input: { assignmentId: string; studentIds: string[] }) {
   return postgresQueueHomeworkMessages({ data: input });
+}
+export async function queueQuranLessonMessages(input: { date: string; studentIds: string[] }) {
+  return postgresQueueQuranLessonMessages({ data: input });
 }
 
 /** SMS queue status for Settings (admin only). */
