@@ -51,14 +51,14 @@ import type { AppState } from "./types";
  * How automatic absence messages leave the school:
  * - "manual": nothing sends by itself (existing wa.me queue) — default.
  * - "textbee": SMS through the school's gateway phone (Phase 13).
- * - "whatsapp": the approved WhatsApp absence template only
- *   (maqnaansho_arday, see whatsapp-template.ts). Exam/invoice flows
- *   stay manual under this provider until their templates are wired.
+ * - "whatsapp": the four approved WhatsApp templates (absence,
+ *   invoice, exam, homework — see whatsapp-template.ts), each gated
+ *   by its own trigger toggle.
  */
 export type SmsProvider = "manual" | "textbee" | "whatsapp";
 
 /** Kinds of automatic message. "test" is the Settings test SMS. */
-export type SmsKind = "absence" | "exam_result" | "invoice_reminder" | "test";
+export type SmsKind = "absence" | "exam_result" | "invoice_reminder" | "homework" | "test";
 
 /** One planned message: everything the queue row needs. */
 export interface SmsCandidate {
@@ -71,7 +71,7 @@ export interface SmsCandidate {
   /** Invoice reminders only: the YYYY-MM the reminder is for. */
   month: string | null;
   /** Queue provider for this row; absent = "textbee" (the SMS flows).
-   *  WhatsApp absence rows carry "whatsapp_template". */
+   *  WhatsApp template rows carry "whatsapp_template". */
   provider?: string | undefined;
 }
 
@@ -143,7 +143,7 @@ export function withSmsDefaults(state: AppState): AppState {
 }
 
 /** Which kinds of automatic message a school may queue. */
-export type SmsTriggerKind = "absence" | "exam_result" | "invoice_reminder";
+export type SmsTriggerKind = "absence" | "exam_result" | "invoice_reminder" | "homework";
 export type SmsTriggers = Record<SmsTriggerKind, boolean>;
 
 /**
@@ -156,6 +156,7 @@ export const DEFAULT_SMS_TRIGGERS: SmsTriggers = {
   absence: true,
   exam_result: false,
   invoice_reminder: false,
+  homework: false,
 };
 
 /**
@@ -164,10 +165,7 @@ export const DEFAULT_SMS_TRIGGERS: SmsTriggers = {
  * for states saved before Phase 13.1. Undefined = no key configured for
  * this school (the triggers refuse to queue, the worker skips its rows).
  */
-export function resolveTextbeeApiKey(
-  state: AppState,
-  envApiKey?: string,
-): string | undefined {
+export function resolveTextbeeApiKey(state: AppState, envApiKey?: string): string | undefined {
   const own = state.textbeeApiKey?.trim();
   if (own) return own;
   const env = envApiKey?.trim();
@@ -196,8 +194,7 @@ export interface SmsQuota {
 export function smsQuotaStatus(sentToday: number, sentThisMonth: number): SmsQuota {
   const dailyRemaining = Math.max(0, TEXTBEE_FREE_DAILY_LIMIT - sentToday);
   const monthlyRemaining = Math.max(0, TEXTBEE_FREE_MONTHLY_LIMIT - sentThisMonth);
-  const blockedBy =
-    dailyRemaining <= 0 ? "daily" : monthlyRemaining <= 0 ? "monthly" : null;
+  const blockedBy = dailyRemaining <= 0 ? "daily" : monthlyRemaining <= 0 ? "monthly" : null;
   return {
     sentToday,
     sentThisMonth,
@@ -287,6 +284,41 @@ export function planExamSms(
   items: { studentId: string; body: string }[],
 ): { candidates: SmsCandidate[]; skippedNoPhone: number } {
   return planStudentSms(state, "exam_result", (id) => [id, examKey], items, null);
+}
+
+/**
+ * Homework candidates (textbee) for students marked not-submitted on
+ * one assignment. Body is the approved hawl_guri template text, so
+ * SMS and WhatsApp guardians read the same words; dedupe key
+ * homework:<student>:<assignmentId> is shared across channels.
+ */
+export function planHomeworkSms(
+  state: AppState,
+  assignmentId: string,
+  studentIds: string[],
+): { candidates: SmsCandidate[]; skippedNoPhone: number } {
+  const candidates: SmsCandidate[] = [];
+  let skippedNoPhone = 0;
+  for (const studentId of [...new Set(studentIds)]) {
+    const student = state.students.find((x) => x.id === studentId);
+    if (!student) continue;
+    const to = toE164(student.phone || "");
+    if (!to) {
+      skippedNoPhone++;
+      continue;
+    }
+    candidates.push({
+      to,
+      body:
+        `Assalamu alaikum ${student.guardianName || "Waalid"}. Ardayga ${student.fullName} ` +
+        `hawshii guriga ma soo gudbin. Fadlan xafiiska dugsiga la soo xiriir.`,
+      dedupeKey: smsDedupeKey("homework", studentId, assignmentId),
+      studentId,
+      invoiceId: null,
+      month: null,
+    });
+  }
+  return { candidates, skippedNoPhone };
 }
 
 /** Invoice-reminder candidates from rows the user already composed (body as shown). */
@@ -421,7 +453,11 @@ export async function sendViaTextbee(
   if (res.status === 403) {
     return { ok: false, error: "textbee account cannot send (403)", retryable: false };
   }
-  return { ok: false, error: `textbee send failed (${res.status}): ${detail}`, retryable: res.status >= 500 };
+  return {
+    ok: false,
+    error: `textbee send failed (${res.status}): ${detail}`,
+    retryable: res.status >= 500,
+  };
 }
 
 /* ------------------------------ worker tuning ------------------------------ */

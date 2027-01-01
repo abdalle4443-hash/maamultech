@@ -47,6 +47,7 @@ import { invoiceTotals, isTeacherEmployee, issueNumber, round2, summarizeInvoice
 import {
   planAbsenceSms,
   planExamSms,
+  planHomeworkSms,
   planInvoiceReminders,
   messageQueueInsertSql,
   planInvoiceSms,
@@ -66,19 +67,20 @@ import {
   type SmsQuota,
 } from "./sms";
 import {
-  decodeAbsenceTemplateMessage,
+  decodeWhatsAppTemplateMessage,
   planAbsenceWhatsApp,
-  sendAbsenceWhatsAppTemplate,
+  planExamWhatsApp,
+  planHomeworkWhatsApp,
+  planInvoiceWhatsApp,
+  sendWhatsAppTemplate,
   whatsappTemplateConfigured,
   WHATSAPP_TEMPLATE_PROVIDER,
+  type WhatsAppTemplateKind,
 } from "./whatsapp-template";
 import type { AppState } from "./types";
 import {
   announcementVisibleTo,
-  certificateNumber,
   diffWorkspace,
-  isCertificateNumber,
-  normalizeCertificateNumber,
   sortAnnouncements,
   validateAnnouncementInput,
   type AnnouncementAudience,
@@ -215,7 +217,7 @@ async function withSchool<T>(schoolId: string, fn: (client: PoolClient) => Promi
 }
 
 /**
- * Phase 19: announcements + certificates tables. Created lazily (once per
+ * Phase 19: announcements table. Created lazily (once per
  * process) so deploying this code before database/phase19.sql is run by
  * hand cannot break the live site; the SQL file remains the canonical
  * migration. RLS policies mirror school_workspace_data.
@@ -239,21 +241,6 @@ async function ensurePhase19Tables(): Promise<void> {
       );
       create index if not exists school_announcements_school_idx
         on public.school_announcements(school_id, pinned desc, created_at desc);
-      create table if not exists public.school_certificates (
-        id uuid primary key default gen_random_uuid(),
-        school_id uuid not null references public.schools(id) on delete cascade,
-        number text not null, verify_code_hash text not null,
-        student_id text not null, student_name text not null,
-        class_name text not null default '', title text not null,
-        achievement text not null default '',
-        issued_on date not null default current_date,
-        status text not null default 'valid' check (status in ('valid','revoked')),
-        issued_by uuid references public.app_users(id) on delete set null,
-        revoked_at timestamptz, created_at timestamptz not null default now(),
-        unique (school_id, number)
-      );
-      create index if not exists school_certificates_number_idx
-        on public.school_certificates(number);
     `);
     // RLS needs current_school_id() (multi_school.sql); skip quietly if a
     // very old database does not have it yet — app code filters by school.
@@ -264,9 +251,6 @@ async function ensurePhase19Tables(): Promise<void> {
              execute 'alter table public.school_announcements enable row level security';
              execute 'drop policy if exists school_announcements_isolation on public.school_announcements';
              execute 'create policy school_announcements_isolation on public.school_announcements using (school_id = public.current_school_id()) with check (school_id = public.current_school_id())';
-             execute 'alter table public.school_certificates enable row level security';
-             execute 'drop policy if exists school_certificates_isolation on public.school_certificates';
-             execute 'create policy school_certificates_isolation on public.school_certificates using (school_id = public.current_school_id()) with check (school_id = public.current_school_id())';
            end if;
          end $$`,
       )
@@ -2937,7 +2921,7 @@ export const postgresAdminSetSchoolLock = createServerFn({ method: "POST" })
  *  against the stored name inside the transaction, so a stale directory
  *  row can never delete a different school than the one named. Deleting
  *  the schools row cascades to memberships, workspace data, applications,
- *  subscriptions, invitations, announcements, certificates, mobile-money
+ *  subscriptions, invitations, announcements, mobile-money
  *  rows and SMS devices (all `on delete cascade`); the audit row survives
  *  with school_id set null and the deleted name in its details. User
  *  accounts themselves are kept — only their membership of this school
@@ -3530,7 +3514,7 @@ async function smsQuotaForSchool(schoolId: string): Promise<SmsQuota> {
 
 async function insertSmsCandidates(
   schoolId: string,
-  kind: "absence" | "exam_result" | "invoice_reminder",
+  kind: "absence" | "exam_result" | "invoice_reminder" | "homework",
   candidates: SmsCandidate[],
   deviceId: string | null,
 ): Promise<number> {
@@ -3570,12 +3554,16 @@ async function queueInvoiceRemindersForSchool(
   const existingKeys = new Set(
     (existing.rows as { dedupe_key: string }[]).map((r) => r.dedupe_key),
   );
-  const plan = planInvoiceReminders(state, month, existingKeys);
+  const s = withSmsDefaults(state);
+  const plan =
+    s.smsProvider === "whatsapp"
+      ? planInvoiceWhatsApp(s, month, undefined, existingKeys)
+      : planInvoiceReminders(state, month, existingKeys);
   const queued = await insertSmsCandidates(
     schoolId,
     "invoice_reminder",
     plan.candidates,
-    withSmsDefaults(state).textbeeDeviceId || null,
+    s.smsProvider === "whatsapp" ? null : s.textbeeDeviceId || null,
   );
   return {
     queued,
@@ -3588,6 +3576,24 @@ async function queueInvoiceRemindersForSchool(
 function requireSmsAdmin(user: { role: string; platform_role?: string }): void {
   if (user.role !== "school_admin" && user.platform_role !== "super_admin")
     throw new Error(`${ERR_FORBIDDEN_PREFIX} to use automatic SMS.`);
+}
+
+/**
+ * Refuse early instead of queueing rows that would only fail: the
+ * WhatsApp provider needs the server env token + phone-number id,
+ * textbee needs the school's (or server fallback) API key.
+ */
+function assertMessageProviderConfigured(s: AppState): void {
+  if (s.smsProvider === "whatsapp") {
+    if (!whatsappTemplateConfigured(process.env))
+      throw new Error(
+        "WhatsApp is not configured on the server. Set WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID in the server .env file and restart.",
+      );
+  } else if (!schoolTextbeeApiKey(s)) {
+    throw new Error(
+      "No textbee API key for this school. Add it in Settings \u2192 Automatic SMS, or set TEXTBEE_API_KEY in the server .env file and restart.",
+    );
+  }
 }
 
 export const postgresQueueAbsenceSms = createServerFn({ method: "POST" })
@@ -3643,37 +3649,51 @@ export const postgresQueueAbsenceSms = createServerFn({ method: "POST" })
   });
 
 export const postgresQueueExamSms = createServerFn({ method: "POST" })
-  .inputValidator((data: { examKey: string; items: { studentId: string; body: string }[] }) => data)
+  .inputValidator(
+    (data: { examKey: string; items: { studentId: string; body: string; detail?: string }[] }) =>
+      data,
+  )
   .handler(async ({ data }) => {
     const user = await currentUser();
     assertRoleIn(user, ["school_admin", "teacher"], "to send exam messages");
     const state = await loadSchoolAppState(user.school_id);
     if (!state) return { queued: 0, provider: "manual" as const, skippedNoPhone: 0 };
     const s = withSmsDefaults(state);
-    if (s.smsProvider !== "textbee" || !s.smsTriggers.exam_result)
+    if (s.smsProvider === "manual" || !s.smsTriggers.exam_result)
       return { queued: 0, provider: "manual" as const, skippedNoPhone: 0 };
-    if (!schoolTextbeeApiKey(s))
-      throw new Error(
-        "No textbee API key for this school. Add it in Settings → Automatic SMS, or set TEXTBEE_API_KEY in the server .env file and restart.",
-      );
+    assertMessageProviderConfigured(s);
     const clean = data.items
       .filter(
         (i) =>
           typeof i.studentId === "string" && typeof i.body === "string" && i.body.trim().length > 0,
       )
-      .slice(0, 500);
-    const plan = planExamSms(s, data.examKey, clean);
+      .slice(0, 500)
+      .map((i) => ({
+        studentId: i.studentId,
+        body: i.body,
+        detail: typeof i.detail === "string" ? i.detail.slice(0, 200) : undefined,
+      }));
+    // WhatsApp sends the approved imtixaan_arday template (guardian,
+    // student, marks summary); textbee sends the composed text as shown.
+    // Same dedupe key either way — one result notice per student + exam.
+    const plan =
+      s.smsProvider === "whatsapp"
+        ? planExamWhatsApp(s, data.examKey, clean)
+        : planExamSms(s, data.examKey, clean);
     const queued = await insertSmsCandidates(
       user.school_id,
       "exam_result",
       plan.candidates,
-      s.textbeeDeviceId || null,
+      s.smsProvider === "whatsapp" ? null : s.textbeeDeviceId || null,
     );
-    return { queued, provider: "textbee" as const, skippedNoPhone: plan.skippedNoPhone };
+    return { queued, provider: s.smsProvider, skippedNoPhone: plan.skippedNoPhone };
   });
 
 export const postgresQueueInvoiceReminders = createServerFn({ method: "POST" })
-  .inputValidator((data: { month: string; items?: { studentId: string; body: string }[] }) => data)
+  .inputValidator(
+    (data: { month: string; items?: { studentId: string; body: string; detail?: string }[] }) =>
+      data,
+  )
   .handler(async ({ data }) => {
     const user = await currentUser();
     assertRoleIn(user, ["school_admin", "cashier"], "to send invoice reminders");
@@ -3687,19 +3707,19 @@ export const postgresQueueInvoiceReminders = createServerFn({ method: "POST" })
         skippedNoPhone: 0,
       };
     const s = withSmsDefaults(state);
-    if (s.smsProvider !== "textbee" || !s.smsTriggers.invoice_reminder)
+    if (s.smsProvider === "manual" || !s.smsTriggers.invoice_reminder)
       return {
         queued: 0,
         provider: "manual" as const,
         skippedAlreadyQueued: 0,
         skippedNoPhone: 0,
       };
-    if (!schoolTextbeeApiKey(s))
-      throw new Error(
-        "No textbee API key for this school. Add it in Settings → Automatic SMS, or set TEXTBEE_API_KEY in the server .env file and restart.",
-      );
-    // From the Messages page: the user may have edited the texts, so use
-    // them as shown. From the monthly job (no items): recompute them.
+    assertMessageProviderConfigured(s);
+    // From the Messages page: the user may have edited the texts, so
+    // textbee uses them as shown; WhatsApp sends the approved
+    // qaansheeg_lacag template with the balance as {{3}}. From the
+    // monthly job (no items): recompute from outstanding balances.
+    // Same dedupe key either way — one reminder per student + month.
     if (data.items && data.items.length > 0) {
       const clean = data.items
         .filter(
@@ -3708,23 +3728,64 @@ export const postgresQueueInvoiceReminders = createServerFn({ method: "POST" })
             typeof i.body === "string" &&
             i.body.trim().length > 0,
         )
-        .slice(0, 500);
-      const plan = planInvoiceSms(s, data.month, clean);
+        .slice(0, 500)
+        .map((i) => ({
+          studentId: i.studentId,
+          body: i.body,
+          detail: typeof i.detail === "string" ? i.detail.slice(0, 50) : undefined,
+        }));
+      const plan =
+        s.smsProvider === "whatsapp"
+          ? planInvoiceWhatsApp(s, data.month, clean)
+          : { ...planInvoiceSms(s, data.month, clean), skippedAlreadyQueued: 0 };
       const queued = await insertSmsCandidates(
         user.school_id,
         "invoice_reminder",
         plan.candidates,
-        s.textbeeDeviceId || null,
+        s.smsProvider === "whatsapp" ? null : s.textbeeDeviceId || null,
       );
       return {
         queued,
-        provider: "textbee" as const,
-        skippedAlreadyQueued: 0,
+        provider: s.smsProvider,
+        skippedAlreadyQueued: plan.skippedAlreadyQueued,
         skippedNoPhone: plan.skippedNoPhone,
       };
     }
     const result = await queueInvoiceRemindersForSchool(user.school_id, s, data.month);
-    return { ...result, provider: "textbee" as const };
+    return { ...result, provider: s.smsProvider };
+  });
+
+/**
+ * Homework notice: students marked not-submitted on one assignment.
+ * WhatsApp sends the approved hawl_guri template; textbee sends the
+ * same words as SMS. Dedupe homework:<student>:<assignmentId> — one
+ * notice per student per assignment across channels and re-marks.
+ */
+export const postgresQueueHomeworkMessages = createServerFn({ method: "POST" })
+  .inputValidator((data: { assignmentId: string; studentIds: string[] }) => data)
+  .handler(async ({ data }) => {
+    const user = await currentUser();
+    assertRoleIn(user, ["school_admin", "teacher"], "to send homework messages");
+    const state = await loadSchoolAppState(user.school_id);
+    if (!state) return { queued: 0, provider: "manual" as const, skippedNoPhone: 0 };
+    const s = withSmsDefaults(state);
+    if (s.smsProvider === "manual" || !s.smsTriggers.homework)
+      return { queued: 0, provider: "manual" as const, skippedNoPhone: 0 };
+    assertMessageProviderConfigured(s);
+    const studentIds = data.studentIds
+      .filter((id) => typeof id === "string" && id.length > 0)
+      .slice(0, 500);
+    const plan =
+      s.smsProvider === "whatsapp"
+        ? planHomeworkWhatsApp(s, data.assignmentId, studentIds)
+        : planHomeworkSms(s, data.assignmentId, studentIds);
+    const queued = await insertSmsCandidates(
+      user.school_id,
+      "homework",
+      plan.candidates,
+      s.smsProvider === "whatsapp" ? null : s.textbeeDeviceId || null,
+    );
+    return { queued, provider: s.smsProvider, skippedNoPhone: plan.skippedNoPhone };
   });
 
 export interface SmsQueueStats {
@@ -4005,9 +4066,10 @@ export async function backupWorkerTick(): Promise<void> {
 
 /**
  * Monthly invoice reminders, fully automatic: in the first week of the
- * month, queue reminders for every school whose provider is textbee and
- * that has no reminders queued for this month yet. The dedupe keys make
- * it safe to run on every tick — a second run queues nothing new.
+ * month, queue reminders for every school whose provider is textbee or
+ * WhatsApp and that has no reminders queued for this month yet. The
+ * dedupe keys make it safe to run on every tick — a second run queues
+ * nothing new.
  */
 async function smsMonthlyReminderCheck(): Promise<void> {
   const now = Date.now();
@@ -4019,12 +4081,15 @@ async function smsMonthlyReminderCheck(): Promise<void> {
   const schools = await db().query("select school_id, app_state from school_workspace_data");
   for (const row of schools.rows as { school_id: string; app_state: AppState }[]) {
     const state = withSmsDefaults(row.app_state);
-    if (state.smsProvider !== "textbee") continue;
-    // Phase 13.1: invoice reminders are off by default (free 300/month
-    // cannot carry them) — only queue when the admin turned them on.
+    if (state.smsProvider === "manual") continue;
+    // Invoice reminders are off by default — only queue when the
+    // admin turned them on (textbee free 300/month / Meta billing).
     if (!state.smsTriggers.invoice_reminder) continue;
-    // Without a key the worker would only queue rows that fail — skip.
-    if (!schoolTextbeeApiKey(state)) continue;
+    // Without provider config the worker would only queue rows that
+    // fail — skip until it is configured.
+    if (state.smsProvider === "whatsapp") {
+      if (!whatsappTemplateConfigured(process.env)) continue;
+    } else if (!schoolTextbeeApiKey(state)) continue;
     try {
       await queueInvoiceRemindersForSchool(row.school_id, state, month);
     } catch (error) {
@@ -4052,13 +4117,18 @@ interface ClaimedSmsRow {
  * dropped. A school with no textbee key is skipped quietly for SMS
  * (its rows stay pending until a key is added).
  *
- * WhatsApp template rows (provider "whatsapp_template", absence only)
- * are drained separately: they need no textbee key, do not count
- * against the textbee caps, and are sent through the Meta Cloud API
- * with the server env token. If the env is missing they stay pending.
- * Meta rate-limit responses push the row to the next UTC day.
+ * WhatsApp template rows (provider "whatsapp_template" — absence,
+ * invoice, exam, homework) are drained separately: they need no
+ * textbee key, do not count against the textbee caps, and are sent
+ * through the Meta Cloud API with the server env token. If the env
+ * is missing they stay pending. Meta rate-limit responses push the
+ * row to the next UTC day, and the worker itself respects the
+ * account's 250 business-initiated conversations / 24h limit across
+ * all schools and kinds: at the cap, rows wait pending.
  */
 const WHATSAPP_WORKER_BATCH_SIZE = 20;
+/** Meta business-initiated conversation limit for this number (250/24h). */
+const WHATSAPP_DAILY_LIMIT = 250;
 const WHATSAPP_SEND_GAP_MS = 500;
 
 interface QueueSendResult {
@@ -4141,13 +4211,27 @@ async function smsProcessQueueBatch(): Promise<void> {
   );
   let remainingSms = SMS_WORKER_BATCH_SIZE;
   let remainingWhatsApp = WHATSAPP_WORKER_BATCH_SIZE;
+  // Account-wide Meta limit: count template sends in the last 24h
+  // across every school/kind before claiming more.
+  if (whatsappTemplateConfigured(process.env)) {
+    const sent = await db().query(
+      `select count(*)::int as n from message_queue
+        where provider = $1 and status = 'sent' and sent_at >= now() - interval '24 hours'`,
+      [WHATSAPP_TEMPLATE_PROVIDER],
+    );
+    const sentLast24h = (sent.rows[0] as { n: number } | undefined)?.n ?? 0;
+    remainingWhatsApp = Math.max(
+      0,
+      Math.min(remainingWhatsApp, WHATSAPP_DAILY_LIMIT - sentLast24h),
+    );
+  }
   let sentSmsInTick = 0;
   let sentWhatsAppInTick = 0;
   for (const sRow of dueSchools.rows as { school_id: string }[]) {
     if (remainingSms <= 0 && remainingWhatsApp <= 0) break;
     const schoolId = sRow.school_id;
 
-    /* ---- WhatsApp absence template rows (no textbee key/quota) ---- */
+    /* ---- WhatsApp template rows (no textbee key/quota) ---- */
     if (remainingWhatsApp > 0 && whatsappTemplateConfigured(process.env)) {
       const rows = await claimQueueRows(schoolId, WHATSAPP_TEMPLATE_PROVIDER, remainingWhatsApp);
       remainingWhatsApp -= rows.length;
@@ -4156,20 +4240,20 @@ async function smsProcessQueueBatch(): Promise<void> {
           await new Promise((resolve) => setTimeout(resolve, WHATSAPP_SEND_GAP_MS));
         }
         sentWhatsAppInTick++;
-        // Only the approved absence template may ever go out this way.
-        const envelope = row.kind === "absence" ? decodeAbsenceTemplateMessage(row.message) : null;
-        if (!envelope) {
+        // Only an approved template matching the row kind may go out.
+        const envelope = decodeWhatsAppTemplateMessage(row.message);
+        if (!envelope || envelope.kind !== (row.kind as WhatsAppTemplateKind)) {
           await recordQueueResult(row, {
             ok: false,
-            error: "Queued WhatsApp row is not a valid absence template message.",
+            error: "Queued WhatsApp row is not a valid approved template message.",
             retryable: false,
           });
           continue;
         }
-        const result = await sendAbsenceWhatsAppTemplate(
+        const result = await sendWhatsAppTemplate(
           row.recipient_phone,
-          envelope.parameters[0],
-          envelope.parameters[1],
+          envelope.kind,
+          envelope.parameters,
           {
             accessToken: process.env["WHATSAPP_ACCESS_TOKEN"]!.trim(),
             phoneNumberId: process.env["WHATSAPP_PHONE_NUMBER_ID"]!.trim(),
@@ -4224,7 +4308,7 @@ async function smsProcessQueueBatch(): Promise<void> {
   }
 }
 
-/* ------------- Phase 19: activity log, announcements, certificates ------------- */
+/* ------------------- Phase 19: activity log, announcements ------------------- */
 
 export interface ActivityLogRow {
   id: number;
@@ -4470,212 +4554,6 @@ export const postgresDeleteAnnouncement = createServerFn({ method: "POST" })
       title: deleted.title,
     });
     return { success: true };
-  });
-
-export interface CertificateRow {
-  id: string;
-  number: string;
-  studentId: string;
-  studentName: string;
-  className: string;
-  title: string;
-  achievement: string;
-  issuedOn: string;
-  status: "valid" | "revoked";
-  createdAt: string;
-}
-
-interface CertificateDbRow {
-  id: string;
-  number: string;
-  student_id: string;
-  student_name: string;
-  class_name: string | null;
-  title: string;
-  achievement: string | null;
-  issued_on: Date | string;
-  status: string;
-  created_at: Date;
-}
-function certificateRow(row: CertificateDbRow): CertificateRow {
-  const issued = row.issued_on as Date | string;
-  return {
-    id: row.id as string,
-    number: row.number as string,
-    studentId: row.student_id as string,
-    studentName: row.student_name as string,
-    className: (row.class_name as string) ?? "",
-    title: row.title as string,
-    achievement: (row.achievement as string) ?? "",
-    issuedOn:
-      issued instanceof Date ? issued.toISOString().slice(0, 10) : String(issued).slice(0, 10),
-    status: row.status as "valid" | "revoked",
-    createdAt: new Date(row.created_at as Date).toISOString(),
-  };
-}
-
-export const postgresListCertificates = createServerFn({ method: "GET" }).handler(
-  async (): Promise<CertificateRow[]> => {
-    const user = await currentUser();
-    if (user.role !== "school_admin")
-      throw new Error(`${ERR_FORBIDDEN_PREFIX} to view certificates.`);
-    await ensurePhase19Tables();
-    const r = await withSchool(user.school_id, (client) =>
-      client.query(
-        "select * from school_certificates where school_id=$1 order by created_at desc limit 500",
-        [user.school_id],
-      ),
-    );
-    return (r.rows as CertificateDbRow[]).map(certificateRow);
-  },
-);
-
-/**
- * Issue a certificate. Returns the one-time verify code for the QR link —
- * only its hash is stored, so reprinting later needs the printed QR/code.
- */
-export const postgresIssueCertificate = createServerFn({ method: "POST" })
-  .inputValidator((data: { studentId: string; title: string; achievement?: string }) => data)
-  .handler(async ({ data }): Promise<CertificateRow & { verifyCode: string }> => {
-    const user = await currentUser();
-    if (user.role !== "school_admin")
-      throw new Error(`${ERR_FORBIDDEN_PREFIX} to issue certificates.`);
-    const title = data.title.trim().slice(0, 200);
-    if (!title) throw new Error("Enter the certificate title.");
-    const achievement = (data.achievement ?? "").trim().slice(0, 500);
-    await ensurePhase19Tables();
-    const verifyCode = randomBytes(9).toString("hex"); // 18 hex chars, unguessable
-    const issued = await withSchool(user.school_id, async (client) => {
-      const ws = await client.query(
-        "select app_state->'students' as students, app_state->'classes' as classes from school_workspace_data where school_id=$1",
-        [user.school_id],
-      );
-      const row = ws.rows[0] as
-        | {
-            students?: { id: string; fullName: string; classId: string }[];
-            classes?: { id: string; name: string }[];
-          }
-        | undefined;
-      const student = (row?.students ?? []).find((s) => s.id === data.studentId);
-      if (!student) throw new Error("That student does not belong to this school.");
-      const className = (row?.classes ?? []).find((c) => c.id === student.classId)?.name ?? "";
-      // Sequential per school+year; retry on the unique constraint race.
-      for (let attempt = 0; attempt < 5; attempt++) {
-        const count = await client.query(
-          "select count(*)::int as n from school_certificates where school_id=$1",
-          [user.school_id],
-        );
-        const number = certificateNumber(
-          new Date().getFullYear(),
-          ((count.rows[0] as { n: number }).n ?? 0) + 1 + attempt,
-        );
-        try {
-          const r = await client.query(
-            `insert into school_certificates
-               (school_id, number, verify_code_hash, student_id, student_name, class_name, title, achievement, issued_by)
-             values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning *`,
-            [
-              user.school_id,
-              number,
-              hashToken(verifyCode),
-              student.id,
-              student.fullName,
-              className,
-              title,
-              achievement,
-              user.id,
-            ],
-          );
-          return certificateRow(r.rows[0] as CertificateDbRow);
-        } catch (error) {
-          if ((error as { code?: string }).code !== "23505") throw error;
-        }
-      }
-      throw new Error("Could not issue the certificate. Please try again.");
-    });
-    await writeAuditLog(user.school_id, user.id, "certificate.issue", "certificate", issued.id, {
-      number: issued.number,
-      studentName: issued.studentName,
-      title: issued.title,
-    });
-    return { ...issued, verifyCode };
-  });
-
-export const postgresRevokeCertificate = createServerFn({ method: "POST" })
-  .inputValidator((data: { id: string }) => data)
-  .handler(async ({ data }) => {
-    const user = await currentUser();
-    if (user.role !== "school_admin")
-      throw new Error(`${ERR_FORBIDDEN_PREFIX} to revoke certificates.`);
-    await ensurePhase19Tables();
-    const revoked = await withSchool(user.school_id, async (client) => {
-      const r = await client.query(
-        `update school_certificates set status='revoked', revoked_at=now()
-          where school_id=$1 and id=$2 and status='valid' returning number, student_name`,
-        [user.school_id, data.id],
-      );
-      return r.rows[0] as { number: string; student_name: string } | undefined;
-    });
-    if (!revoked) throw new Error("Certificate not found or already revoked.");
-    await writeAuditLog(user.school_id, user.id, "certificate.revoke", "certificate", data.id, {
-      number: revoked.number,
-      studentName: revoked.student_name,
-    });
-    return { success: true };
-  });
-
-export interface CertificateVerification {
-  status: "valid" | "revoked" | "not_found";
-  number?: string;
-  studentName?: string;
-  className?: string;
-  title?: string;
-  achievement?: string;
-  issuedOn?: string;
-  schoolName?: string;
-}
-
-/**
- * Public QR verification — no login. Requires BOTH the printed number and
- * the unguessable code from the QR link, rate-limited per IP, and returns
- * only what is printed on the certificate itself.
- */
-export const postgresVerifyCertificate = createServerFn({ method: "GET" })
-  .inputValidator((data: { number: string; code: string }) => data)
-  .handler(async ({ data }): Promise<CertificateVerification> => {
-    const number = normalizeCertificateNumber(data.number ?? "");
-    const code = (data.code ?? "").trim().toLowerCase();
-    if (!isCertificateNumber(number) || !/^[a-f0-9]{12,64}$/.test(code))
-      return { status: "not_found" };
-    const ipKey = `ip:${clientIp()}`;
-    if ((await attemptsIn("cert_verify", ipKey, 15)) >= 30) throw tooManyError(15);
-    await recordAttempt("cert_verify", ipKey);
-    await ensurePhase19Tables();
-    const r = await db().query(
-      `select c.number, c.student_name, c.class_name, c.title, c.achievement,
-              c.issued_on, c.status, s.name as school_name
-         from school_certificates c join schools s on s.id = c.school_id
-        where c.number = $1 and c.verify_code_hash = $2 limit 1`,
-      [number, hashToken(code)],
-    );
-    const row = r.rows[0] as Record<string, unknown> | undefined;
-    if (!row) return { status: "not_found" };
-    const cert = certificateRow({
-      ...(row as unknown as CertificateDbRow),
-      id: "",
-      student_id: "",
-      created_at: new Date(),
-    });
-    return {
-      status: cert.status,
-      number: cert.number,
-      studentName: cert.studentName,
-      className: cert.className,
-      title: cert.title,
-      achievement: cert.achievement,
-      issuedOn: cert.issuedOn,
-      schoolName: row["school_name"] as string,
-    };
   });
 
 /* ------------- Phase 20: mobile-money SMS reconciliation ------------- */

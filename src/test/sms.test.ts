@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { combinedInvoiceLines } from "@/lib/combined-fee";
 import { outstandingGuardians, studentBalance } from "@/lib/bulk-messages";
-import { createSampleState } from "@/lib/seed";
+import { createSampleState } from "./fixtures/sample-state";
 import {
   DEFAULT_SMS_TRIGGERS,
   messageQueueInsertSql,
@@ -80,6 +80,7 @@ describe("withSmsDefaults — states saved before Phase 13 stay manual", () => {
       absence: true,
       exam_result: false,
       invoice_reminder: false,
+      homework: false,
     });
     expect(old.textbeeApiKey).toBe("");
   });
@@ -240,8 +241,7 @@ describe("planInvoiceReminders — paying parents only, one per month", () => {
     // A Full/Free-scholarship student with nothing outstanding gets no reminder.
     const fullFreeZero = s.students.find(
       (st) =>
-        (st.scholarship === "Full" || st.scholarship === "Free") &&
-        studentBalance(s, st.id) <= 0,
+        (st.scholarship === "Full" || st.scholarship === "Free") && studentBalance(s, st.id) <= 0,
     );
     if (fullFreeZero) {
       expect(candidates.some((c) => c.studentId === fullFreeZero.id)).toBe(false);
@@ -269,14 +269,16 @@ describe("planInvoiceReminders — paying parents only, one per month", () => {
     expect(candidates).toHaveLength(1);
     expect(candidates[0]!.body).toBe("Edited reminder");
     expect(candidates[0]!.month).toBe("2026-11");
-    expect(candidates[0]!.dedupeKey).toBe(
-      smsDedupeKey("invoice_reminder", student.id, "2026-11"),
-    );
+    expect(candidates[0]!.dedupeKey).toBe(smsDedupeKey("invoice_reminder", student.id, "2026-11"));
   });
 });
 
 describe("sendViaTextbee — payload shape (fetch mocked)", () => {
-  function mockFetch(status: number, json: unknown, onRequest?: (url: string, init: unknown) => void) {
+  function mockFetch(
+    status: number,
+    json: unknown,
+    onRequest?: (url: string, init: unknown) => void,
+  ) {
     return async (url: string, init: unknown) => {
       onRequest?.(url, init);
       return {

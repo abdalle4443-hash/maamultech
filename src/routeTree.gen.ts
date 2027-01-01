@@ -15,7 +15,6 @@ import { Route as AcceptInvitationRouteImport } from './routes/accept-invitation
 import { Route as AdminRouteImport } from './routes/admin'
 import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
-import { Route as VerifyCertificateRouteImport } from './routes/verify-certificate'
 import { Route as VerifyEmailRouteImport } from './routes/verify-email'
 import { Route as SchoolAccountingRouteImport } from './routes/_school/accounting'
 import { Route as SchoolActivityRouteImport } from './routes/_school/activity'
@@ -25,7 +24,6 @@ import { Route as SchoolAttendanceRouteImport } from './routes/_school/attendanc
 import { Route as SchoolBankingRouteImport } from './routes/_school/banking'
 import { Route as SchoolBatchInvoicesRouteImport } from './routes/_school/batch-invoices'
 import { Route as SchoolBusesRouteImport } from './routes/_school/buses'
-import { Route as SchoolCertificatesRouteImport } from './routes/_school/certificates'
 import { Route as SchoolDashboardRouteImport } from './routes/_school/dashboard'
 import { Route as SchoolExamsRouteImport } from './routes/_school/exams'
 import { Route as SchoolFilesRouteImport } from './routes/_school/files'
@@ -77,11 +75,6 @@ const ResetPasswordRoute = ResetPasswordRouteImport.update({
   path: '/reset-password',
   getParentRoute: () => rootRouteImport,
 } as any)
-const VerifyCertificateRoute = VerifyCertificateRouteImport.update({
-  id: '/verify-certificate',
-  path: '/verify-certificate',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const VerifyEmailRoute = VerifyEmailRouteImport.update({
   id: '/verify-email',
   path: '/verify-email',
@@ -125,11 +118,6 @@ const SchoolBatchInvoicesRoute = SchoolBatchInvoicesRouteImport.update({
 const SchoolBusesRoute = SchoolBusesRouteImport.update({
   id: '/buses',
   path: '/buses',
-  getParentRoute: () => SchoolRoute,
-} as any)
-const SchoolCertificatesRoute = SchoolCertificatesRouteImport.update({
-  id: '/certificates',
-  path: '/certificates',
   getParentRoute: () => SchoolRoute,
 } as any)
 const SchoolDashboardRoute = SchoolDashboardRouteImport.update({
@@ -244,7 +232,6 @@ export interface FileRoutesByFullPath {
   '/admin': typeof AdminRoute
   '/privacy': typeof PrivacyRoute
   '/reset-password': typeof ResetPasswordRoute
-  '/verify-certificate': typeof VerifyCertificateRoute
   '/verify-email': typeof VerifyEmailRoute
   '/accounting': typeof SchoolAccountingRoute
   '/activity': typeof SchoolActivityRoute
@@ -254,7 +241,6 @@ export interface FileRoutesByFullPath {
   '/banking': typeof SchoolBankingRoute
   '/batch-invoices': typeof SchoolBatchInvoicesRoute
   '/buses': typeof SchoolBusesRoute
-  '/certificates': typeof SchoolCertificatesRoute
   '/dashboard': typeof SchoolDashboardRoute
   '/exams': typeof SchoolExamsRoute
   '/files': typeof SchoolFilesRoute
@@ -283,7 +269,6 @@ export interface FileRoutesByTo {
   '/admin': typeof AdminRoute
   '/privacy': typeof PrivacyRoute
   '/reset-password': typeof ResetPasswordRoute
-  '/verify-certificate': typeof VerifyCertificateRoute
   '/verify-email': typeof VerifyEmailRoute
   '/accounting': typeof SchoolAccountingRoute
   '/activity': typeof SchoolActivityRoute
@@ -293,7 +278,6 @@ export interface FileRoutesByTo {
   '/banking': typeof SchoolBankingRoute
   '/batch-invoices': typeof SchoolBatchInvoicesRoute
   '/buses': typeof SchoolBusesRoute
-  '/certificates': typeof SchoolCertificatesRoute
   '/dashboard': typeof SchoolDashboardRoute
   '/exams': typeof SchoolExamsRoute
   '/files': typeof SchoolFilesRoute
@@ -324,7 +308,6 @@ export interface FileRoutesById {
   '/admin': typeof AdminRoute
   '/privacy': typeof PrivacyRoute
   '/reset-password': typeof ResetPasswordRoute
-  '/verify-certificate': typeof VerifyCertificateRoute
   '/verify-email': typeof VerifyEmailRoute
   '/_school/accounting': typeof SchoolAccountingRoute
   '/_school/activity': typeof SchoolActivityRoute
@@ -334,7 +317,6 @@ export interface FileRoutesById {
   '/_school/banking': typeof SchoolBankingRoute
   '/_school/batch-invoices': typeof SchoolBatchInvoicesRoute
   '/_school/buses': typeof SchoolBusesRoute
-  '/_school/certificates': typeof SchoolCertificatesRoute
   '/_school/dashboard': typeof SchoolDashboardRoute
   '/_school/exams': typeof SchoolExamsRoute
   '/_school/files': typeof SchoolFilesRoute
@@ -365,7 +347,6 @@ export interface FileRouteTypes {
     | '/admin'
     | '/privacy'
     | '/reset-password'
-    | '/verify-certificate'
     | '/verify-email'
     | '/accounting'
     | '/activity'
@@ -375,7 +356,6 @@ export interface FileRouteTypes {
     | '/banking'
     | '/batch-invoices'
     | '/buses'
-    | '/certificates'
     | '/dashboard'
     | '/exams'
     | '/files'
@@ -404,7 +384,6 @@ export interface FileRouteTypes {
     | '/admin'
     | '/privacy'
     | '/reset-password'
-    | '/verify-certificate'
     | '/verify-email'
     | '/accounting'
     | '/activity'
@@ -414,7 +393,6 @@ export interface FileRouteTypes {
     | '/banking'
     | '/batch-invoices'
     | '/buses'
-    | '/certificates'
     | '/dashboard'
     | '/exams'
     | '/files'
@@ -444,7 +422,6 @@ export interface FileRouteTypes {
     | '/admin'
     | '/privacy'
     | '/reset-password'
-    | '/verify-certificate'
     | '/verify-email'
     | '/_school/accounting'
     | '/_school/activity'
@@ -454,7 +431,6 @@ export interface FileRouteTypes {
     | '/_school/banking'
     | '/_school/batch-invoices'
     | '/_school/buses'
-    | '/_school/certificates'
     | '/_school/dashboard'
     | '/_school/exams'
     | '/_school/files'
@@ -485,7 +461,6 @@ export interface RootRouteChildren {
   AdminRoute: typeof AdminRoute
   PrivacyRoute: typeof PrivacyRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
-  VerifyCertificateRoute: typeof VerifyCertificateRoute
   VerifyEmailRoute: typeof VerifyEmailRoute
   InviteTokenRoute: typeof InviteTokenRoute
 }
@@ -532,13 +507,6 @@ declare module '@tanstack/react-router' {
       path: '/reset-password'
       fullPath: '/reset-password'
       preLoaderRoute: typeof ResetPasswordRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/verify-certificate': {
-      id: '/verify-certificate'
-      path: '/verify-certificate'
-      fullPath: '/verify-certificate'
-      preLoaderRoute: typeof VerifyCertificateRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/verify-email': {
@@ -602,13 +570,6 @@ declare module '@tanstack/react-router' {
       path: '/buses'
       fullPath: '/buses'
       preLoaderRoute: typeof SchoolBusesRouteImport
-      parentRoute: typeof SchoolRoute
-    }
-    '/_school/certificates': {
-      id: '/_school/certificates'
-      path: '/certificates'
-      fullPath: '/certificates'
-      preLoaderRoute: typeof SchoolCertificatesRouteImport
       parentRoute: typeof SchoolRoute
     }
     '/_school/dashboard': {
@@ -770,7 +731,6 @@ interface SchoolRouteChildren {
   SchoolBankingRoute: typeof SchoolBankingRoute
   SchoolBatchInvoicesRoute: typeof SchoolBatchInvoicesRoute
   SchoolBusesRoute: typeof SchoolBusesRoute
-  SchoolCertificatesRoute: typeof SchoolCertificatesRoute
   SchoolDashboardRoute: typeof SchoolDashboardRoute
   SchoolExamsRoute: typeof SchoolExamsRoute
   SchoolFilesRoute: typeof SchoolFilesRoute
@@ -802,7 +762,6 @@ const SchoolRouteChildren: SchoolRouteChildren = {
   SchoolBankingRoute: SchoolBankingRoute,
   SchoolBatchInvoicesRoute: SchoolBatchInvoicesRoute,
   SchoolBusesRoute: SchoolBusesRoute,
-  SchoolCertificatesRoute: SchoolCertificatesRoute,
   SchoolDashboardRoute: SchoolDashboardRoute,
   SchoolExamsRoute: SchoolExamsRoute,
   SchoolFilesRoute: SchoolFilesRoute,
@@ -835,7 +794,6 @@ const rootRouteChildren: RootRouteChildren = {
   AdminRoute: AdminRoute,
   PrivacyRoute: PrivacyRoute,
   ResetPasswordRoute: ResetPasswordRoute,
-  VerifyCertificateRoute: VerifyCertificateRoute,
   VerifyEmailRoute: VerifyEmailRoute,
   InviteTokenRoute: InviteTokenRoute,
 }

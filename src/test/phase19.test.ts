@@ -2,11 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   announcementVisibleTo,
-  certificateNumber,
-  certificateVerifyUrl,
   diffWorkspace,
-  isCertificateNumber,
-  normalizeCertificateNumber,
   sortAnnouncements,
   validateAnnouncementInput,
   type AnnouncementLike,
@@ -75,22 +71,6 @@ describe("targeted announcements", () => {
     expect(
       validateAnnouncementInput({ title: "T", body: "B", audience: "all", classId: "c1" }).classId,
     ).toBeNull();
-  });
-});
-
-describe("certificate QR verification", () => {
-  it("formats and validates certificate numbers", () => {
-    expect(certificateNumber(2026, 42)).toBe("MT-CERT-2026-0042");
-    expect(isCertificateNumber("mt-cert-2026-0042")).toBe(true);
-    expect(normalizeCertificateNumber(" mt-cert-2026-0042 ")).toBe("MT-CERT-2026-0042");
-    expect(isCertificateNumber("MT-CERT-2026")).toBe(false);
-    expect(isCertificateNumber("hello")).toBe(false);
-  });
-
-  it("builds the public verify URL carried by the QR code", () => {
-    expect(certificateVerifyUrl("https://maamultech.com/", "MT-CERT-2026-0042", "abc123")).toBe(
-      "https://maamultech.com/verify-certificate?c=MT-CERT-2026-0042&k=abc123",
-    );
   });
 });
 

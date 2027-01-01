@@ -1,6 +1,5 @@
 /**
- * Phase 19 pure logic: targeted announcements, certificate QR verification
- * and activity-log diffs. Kept free of database/React imports so it is
+ * Phase 19 pure logic: targeted announcements and activity-log diffs. Kept free of database/React imports so it is
  * unit-testable (src/test/phase19.test.ts); backend.server.ts enforces the
  * same rules server-side.
  */
@@ -96,33 +95,6 @@ export function validateAnnouncementInput(input: {
     expiresAt = parsed.toISOString();
   }
   return { title, body, audience, classId, priority, expiresAt };
-}
-
-/* ------------------------------ certificates ------------------------------ */
-
-/** Printed certificate number, e.g. MT-CERT-2026-0042. */
-export function certificateNumber(year: number, sequence: number): string {
-  return `MT-CERT-${year}-${String(sequence).padStart(4, "0")}`;
-}
-
-const CERT_NUMBER_RE = /^MT-CERT-\d{4}-\d{4,}$/i;
-
-export function normalizeCertificateNumber(value: string): string {
-  return value.trim().toUpperCase().replace(/\s+/g, "");
-}
-
-export function isCertificateNumber(value: string): boolean {
-  return CERT_NUMBER_RE.test(normalizeCertificateNumber(value));
-}
-
-/**
- * Public verification link encoded in the printed QR code. The number alone
- * is guessable (sequential), so the link also carries an unguessable code;
- * only its SHA-256 hash is stored. Manual entry asks for both.
- */
-export function certificateVerifyUrl(origin: string, number: string, code: string): string {
-  const base = origin.replace(/\/$/, "");
-  return `${base}/verify-certificate?c=${encodeURIComponent(number)}&k=${encodeURIComponent(code)}`;
 }
 
 /* ------------------------------- activity log ------------------------------ */
