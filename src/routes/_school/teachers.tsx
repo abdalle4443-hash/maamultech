@@ -23,7 +23,7 @@ import {
   defaultAssignmentDueDate,
   submissionStatus,
 } from "@/lib/assignments";
-import { downloadFile, uploadFile } from "@/lib/backend";
+import { downloadFile, queueHomeworkMessages, uploadFile } from "@/lib/backend";
 import { formatDate, money, todayISO, uid } from "@/lib/format";
 import { pageHead } from "@/lib/head";
 import { useT } from "@/lib/i18n";
@@ -107,11 +107,7 @@ function TeacherAvatar({ employee, size }: { employee: Employee; size?: string }
     );
   }
   return (
-    <img
-      src={src}
-      alt=""
-      className={cn("shrink-0 rounded-full object-cover", size ?? "size-8")}
-    />
+    <img src={src} alt="" className={cn("shrink-0 rounded-full object-cover", size ?? "size-8")} />
   );
 }
 
@@ -147,10 +143,7 @@ function TeachersTab() {
   const session = useSession();
   const isAdmin = session?.role === "school_admin";
   const [viewing, setViewing] = useState<Employee | null>(null);
-  const teachers = useMemo(
-    () => s.employees.filter(isTeacherEmployee),
-    [s.employees],
-  );
+  const teachers = useMemo(() => s.employees.filter(isTeacherEmployee), [s.employees]);
   const subjectName = (id: string) => s.subjects.find((x) => x.id === id)?.name ?? "—";
   const className = (id: string) => s.classes.find((c) => c.id === id)?.name ?? "—";
 
@@ -294,7 +287,11 @@ function TeacherDetail({ teacher, isAdmin }: { teacher: Employee; isAdmin: boole
           </div>
           {canSeePhoto && (
             <label className="mt-2 inline-flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-sm font-semibold hover:bg-accent">
-              {uploading ? t("Please wait…") : teacher.photoFileId ? t("Change photo") : t("Upload photo")}
+              {uploading
+                ? t("Please wait…")
+                : teacher.photoFileId
+                  ? t("Change photo")
+                  : t("Upload photo")}
               <input
                 type="file"
                 accept="image/*"
@@ -340,10 +337,7 @@ function TeacherAttendance() {
   const session = useSession();
   const isAdmin = session?.role === "school_admin";
   const ownEmployee = useOwnEmployee(s);
-  const teachers = useMemo(
-    () => s.employees.filter(isTeacherEmployee),
-    [s.employees],
-  );
+  const teachers = useMemo(() => s.employees.filter(isTeacherEmployee), [s.employees]);
   const [date, setDate] = useState(todayISO());
   const [month, setMonth] = useState(todayISO().slice(0, 7));
   const [statuses, setStatuses] = useState<Record<string, StaffAttendanceStatus>>({});
@@ -395,7 +389,9 @@ function TeacherAttendance() {
       return;
     }
     if (!isAdmin && !ownEmployee) {
-      toast.error(t("Your account is not linked to a teacher record. Ask the school admin to link it."));
+      toast.error(
+        t("Your account is not linked to a teacher record. Ask the school admin to link it."),
+      );
       return;
     }
     update((x) => {
@@ -497,9 +493,7 @@ function TeacherAttendance() {
                             aria-label={t(value)}
                             aria-pressed={active}
                             disabled={!canMark(teacher.id)}
-                            onClick={() =>
-                              setStatuses((v) => ({ ...v, [teacher.id]: value }))
-                            }
+                            onClick={() => setStatuses((v) => ({ ...v, [teacher.id]: value }))}
                             className={cn(
                               "grid size-9 place-items-center rounded-lg border transition-colors disabled:opacity-40",
                               active
@@ -548,14 +542,12 @@ function TeacherAttendance() {
                     <div className="flex flex-wrap justify-between gap-2">
                       <span className="font-semibold">{formatDate(d)}</span>
                       <span className="text-muted-foreground">
-                        {present} {t("Present")} · {absent} {t("Absent")} · {late}{" "}
-                        {t("Late")} · {leave} {t("Leave")}
+                        {present} {t("Present")} · {absent} {t("Absent")} · {late} {t("Late")} ·{" "}
+                        {leave} {t("Leave")}
                       </span>
                     </div>
                     {absentNames.length > 0 && (
-                      <div className="text-xs text-muted-foreground">
-                        {absentNames.join(", ")}
-                      </div>
+                      <div className="text-xs text-muted-foreground">{absentNames.join(", ")}</div>
                     )}
                   </li>
                 );
@@ -615,10 +607,7 @@ function AssignmentsTab() {
   const session = useSession();
   const isAdmin = session?.role === "school_admin";
   const ownEmployee = useOwnEmployee(s);
-  const teachers = useMemo(
-    () => s.employees.filter(isTeacherEmployee),
-    [s.employees],
-  );
+  const teachers = useMemo(() => s.employees.filter(isTeacherEmployee), [s.employees]);
   const [teacherId, setTeacherId] = useState("");
   const [classId, setClassId] = useState("");
   const [subjectId, setSubjectId] = useState("");
@@ -695,6 +684,7 @@ function AssignmentsTab() {
   }
 
   function mark(assignmentId: string, studentId: string, submitted: boolean) {
+    const wasNotSubmitted = submissionStatus(s, assignmentId, studentId) === "not_submitted";
     update((x) => {
       const existing = x.assignmentSubmissions.find(
         (r) => r.assignmentId === assignmentId && r.studentId === studentId,
@@ -714,12 +704,26 @@ function AssignmentsTab() {
           : [...x.assignmentSubmissions, row],
       };
     });
+    // Phase 31: a fresh not-submitted mark queues the guardian notice
+    // when the school opted in (Settings → Automatic WhatsApp/SMS →
+    // Homework). Manual provider / toggle off = server no-op, and the
+    // dedupe key means re-marking never sends twice.
+    if (!submitted && !wasNotSubmitted) {
+      void queueHomeworkMessages({ assignmentId, studentIds: [studentId] })
+        .then((result) => {
+          if (result.queued > 0) toast.success(t("Homework message queued for the guardian."));
+        })
+        .catch((error) => {
+          toast.error(
+            error instanceof Error ? error.message : t("Could not queue homework message."),
+          );
+        });
+    }
   }
 
   const className = (id: string) => s.classes.find((c) => c.id === id)?.name ?? "—";
   const subjectName = (id: string) => s.subjects.find((x) => x.id === id)?.name ?? "—";
-  const teacherName = (id: string) =>
-    s.employees.find((e) => e.id === id)?.fullName ?? "—";
+  const teacherName = (id: string) => s.employees.find((e) => e.id === id)?.fullName ?? "—";
 
   return (
     <div className="space-y-4">
@@ -841,8 +845,7 @@ function AssignmentsTab() {
                       </div>
                       <div className="text-sm font-semibold">
                         {summary.submitted}/{summary.total} {t("Submitted")}
-                        {summary.pending > 0 &&
-                          ` · ${summary.pending} ${t("Pending")}`}
+                        {summary.pending > 0 && ` · ${summary.pending} ${t("Pending")}`}
                       </div>
                     </div>
                     <Button

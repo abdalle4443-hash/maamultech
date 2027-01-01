@@ -603,7 +603,9 @@ function BulkList({
   selectable?: boolean;
   /** Phase 13: when set, a "Send via SMS" button queues the (selected) rows
    *  through the automatic SMS gateway instead of opening WhatsApp. */
-  onSendSms?: (items: { studentId: string; body: string }[]) => Promise<void> | void;
+  onSendSms?: (
+    items: { studentId: string; body: string; detail: string }[],
+  ) => Promise<void> | void;
 }) {
   const t = useT();
   const s = useAppState();
@@ -705,6 +707,9 @@ function BulkList({
                 counted.map((r) => ({
                   studentId: r.studentId,
                   body: texts[r.studentId] ?? r.body,
+                  // Structured detail for WhatsApp templates: balance
+                  // (invoice) / marks summary (exam) — see backend.
+                  detail: r.extra,
                 })),
               )
             }
@@ -804,7 +809,7 @@ function AbsentReport() {
       ) : (
         <>
           <p className="text-sm text-muted-foreground">
-            {s.smsProvider === "textbee"
+            {s.smsProvider === "textbee" || s.smsProvider === "whatsapp"
               ? t(
                   "Automatic SMS is on — absence messages are sent by themselves when attendance is saved. The WhatsApp list below still works if you want to send by hand.",
                 )
@@ -841,7 +846,7 @@ function InvoiceReminders() {
   }));
 
   // Phase 13: queue the (edited) reminder texts for automatic SMS.
-  const sendInvoiceSms = async (items: { studentId: string; body: string }[]) => {
+  const sendInvoiceSms = async (items: { studentId: string; body: string; detail: string }[]) => {
     try {
       const result = await queueInvoiceReminders({ month, items });
       if (result.provider === "manual") {
@@ -849,7 +854,7 @@ function InvoiceReminders() {
         return;
       }
       if (result.queued > 0) {
-        toast.success(t("{count} invoice reminder SMS queued.", { count: result.queued }));
+        toast.success(t("{count} invoice reminder messages queued.", { count: result.queued }));
       } else {
         toast.info(t("These invoice reminders are already queued for this month."));
       }
@@ -859,9 +864,7 @@ function InvoiceReminders() {
         );
       }
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : t("Could not queue invoice reminders."),
-      );
+      toast.error(error instanceof Error ? error.message : t("Could not queue invoice reminders."));
     }
   };
 
@@ -917,10 +920,7 @@ function ExamMessages() {
   // Phase 8 (feature 3): "All subjects" mode — one class + one exam set.
   const [allClassId, setAllClassId] = useState(s.classes[0]?.id ?? "");
   const allClass = s.classes.find((c) => c.id === allClassId) ?? s.classes[0];
-  const setNames = useMemo(
-    () => (allClass ? examSetNames(s, allClass.id) : []),
-    [s, allClass],
-  );
+  const setNames = useMemo(() => (allClass ? examSetNames(s, allClass.id) : []), [s, allClass]);
   const [setName, setSetName] = useState("");
   const selectedSet = setNames.includes(setName) ? setName : (setNames[0] ?? "");
   const setExams = useMemo(
@@ -956,9 +956,7 @@ function ExamMessages() {
     extra: r.marksSummary,
   }));
   const listKey =
-    mode === "all"
-      ? `exam-all-${allClass?.id ?? ""}-${selectedSet}`
-      : `exam-${exam?.id ?? ""}`;
+    mode === "all" ? `exam-all-${allClass?.id ?? ""}-${selectedSet}` : `exam-${exam?.id ?? ""}`;
   const aboutDate = mode === "all" ? setDate : (exam?.date ?? "");
   const title =
     mode === "all"
@@ -966,7 +964,7 @@ function ExamMessages() {
       : `${t("Exam results")} — ${exam?.name ?? ""}`;
 
   // Phase 13: queue the (edited) result texts for automatic SMS.
-  const sendExamSms = async (items: { studentId: string; body: string }[]) => {
+  const sendExamSms = async (items: { studentId: string; body: string; detail: string }[]) => {
     try {
       const result = await queueExamSms({ examKey: listKey, items });
       if (result.provider === "manual") {
@@ -974,9 +972,9 @@ function ExamMessages() {
         return;
       }
       if (result.queued > 0) {
-        toast.success(t("{count} exam result SMS queued.", { count: result.queued }));
+        toast.success(t("{count} exam result messages queued.", { count: result.queued }));
       } else {
-        toast.info(t("These exam result SMS are already queued."));
+        toast.info(t("These exam result messages are already queued."));
       }
       if (result.skippedNoPhone > 0) {
         toast.warning(
@@ -984,9 +982,7 @@ function ExamMessages() {
         );
       }
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : t("Could not queue exam result SMS."),
-      );
+      toast.error(error instanceof Error ? error.message : t("Could not queue exam result SMS."));
     }
   };
 

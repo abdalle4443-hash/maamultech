@@ -968,7 +968,7 @@ function SmsSettings() {
           >
             <option value="manual">{t("Manual (WhatsApp)")}</option>
             <option value="textbee">{t("Automatic (textbee)")}</option>
-            <option value="whatsapp">{t("Automatic WhatsApp (absence only)")}</option>
+            <option value="whatsapp">{t("Automatic WhatsApp")}</option>
           </NativeSelect>
         </Field>
         {provider === "textbee" && (
@@ -1038,13 +1038,14 @@ function SmsSettings() {
                       kind: "invoice_reminder",
                       label: t("Invoice reminder messages"),
                     },
+                    { kind: "homework", label: t("Homework messages") },
                   ] as { kind: SmsTriggerKind; label: string }[]
                 ).map(({ kind, label }) => (
                   <label key={kind} className="flex items-center gap-2 text-sm">
                     <input
                       type="checkbox"
                       className="size-4"
-                      checked={triggers[kind]}
+                      checked={triggers[kind] ?? false}
                       onChange={() => toggleTrigger(kind)}
                     />
                     {label}
@@ -1065,18 +1066,37 @@ function SmsSettings() {
             </p>
             <p className="-mt-1 text-xs text-muted-foreground">
               {t(
-                "Only absence messages send by themselves, using the approved WhatsApp template. Exam and invoice messages stay manual. Each message is billed by Meta.",
+                "Absence, invoice, exam and homework messages send by themselves on WhatsApp, using the approved templates. Turn on only the ones this school wants. Each message is billed by Meta ($0.004).",
               )}
             </p>
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                className="size-4"
-                checked={triggers.absence}
-                onChange={() => toggleTrigger("absence")}
-              />
-              {t("Absence messages")}
-            </label>
+            <div>
+              <div className="mb-1 text-sm font-semibold">
+                {t("Which messages send by themselves?")}
+              </div>
+              <div className="flex flex-col gap-2">
+                {(
+                  [
+                    { kind: "absence", label: t("Absence messages") },
+                    {
+                      kind: "invoice_reminder",
+                      label: t("Invoice reminder messages"),
+                    },
+                    { kind: "exam_result", label: t("Exam result messages") },
+                    { kind: "homework", label: t("Homework messages") },
+                  ] as { kind: SmsTriggerKind; label: string }[]
+                ).map(({ kind, label }) => (
+                  <label key={kind} className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      className="size-4"
+                      checked={triggers[kind] ?? false}
+                      onChange={() => toggleTrigger(kind)}
+                    />
+                    {label}
+                  </label>
+                ))}
+              </div>
+            </div>
           </>
         )}
         <div className="text-sm">
