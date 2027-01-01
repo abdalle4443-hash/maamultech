@@ -26,7 +26,7 @@ import {
 import { formatDate } from "@/lib/format";
 import { pageHead } from "@/lib/head";
 import { useT } from "@/lib/i18n";
-import { clearLocalSchoolData, signOut, useSession } from "@/lib/store";
+import { clearLocalSchoolData, refreshSession, signOut, useSession } from "@/lib/store";
 
 export const Route = createFileRoute("/admin")({
   head: () => pageHead("Platform admin", "Review and approve school applications."),
@@ -59,11 +59,27 @@ function AdminPage() {
 
   const isAdmin = session?.platformRole === "super_admin";
 
+  // Phase 29: confirm the session with the server before trusting the
+  // local platform role (stale localStorage must not open /admin).
+  const [sessionVerified, setSessionVerified] = useState(false);
   useEffect(() => {
     if (!hydrated) return;
+    let live = true;
+    void refreshSession()
+      .catch(() => undefined)
+      .finally(() => {
+        if (live) setSessionVerified(true);
+      });
+    return () => {
+      live = false;
+    };
+  }, [hydrated]);
+
+  useEffect(() => {
+    if (!hydrated || !sessionVerified) return;
     if (!session) navigate({ to: "/" });
     else if (!isAdmin) navigate({ to: "/dashboard" });
-  }, [hydrated, session, isAdmin, navigate]);
+  }, [hydrated, sessionVerified, session, isAdmin, navigate]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -85,8 +101,8 @@ function AdminPage() {
   }, []);
 
   useEffect(() => {
-    if (hydrated && isAdmin) void load();
-  }, [hydrated, isAdmin, load]);
+    if (hydrated && sessionVerified && isAdmin) void load();
+  }, [hydrated, sessionVerified, isAdmin, load]);
 
   async function review(row: ApplicationRow, decision: "approve" | "reject") {
     const note =

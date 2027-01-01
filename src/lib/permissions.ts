@@ -50,3 +50,74 @@ export function assertWritable(role: string, prev: AppState | null, next: AppSta
   }
   return changed;
 }
+
+/* ---------------- Phase 29: server-side role guards ---------------- */
+
+export interface CallerRole {
+  role?: string | null;
+  platform_role?: string | null;
+  platformRole?: string | null;
+}
+
+/** True for a school admin, and for the platform super admin (who acts as
+ *  school_admin while viewing a school — see sessionUser). */
+export function isSchoolAdmin(caller: CallerRole): boolean {
+  return (
+    caller.role === "school_admin" ||
+    caller.platform_role === "super_admin" ||
+    caller.platformRole === "super_admin"
+  );
+}
+
+/** Throws unless the caller is a school admin / super admin. Server is the
+ *  authority: hiding a button in React is not security. */
+export function assertSchoolAdmin(caller: CallerRole, action: string): void {
+  if (!isSchoolAdmin(caller)) {
+    throw new Error(`You do not have permission ${action}.`);
+  }
+}
+
+/** Throws unless the caller's school role is one of `roles` (super admin
+ *  viewing a school has role school_admin, so list it where intended). */
+export function assertRoleIn(
+  caller: CallerRole,
+  roles: readonly string[],
+  action: string,
+): void {
+  if (!caller.role || !roles.includes(caller.role)) {
+    throw new Error(`You do not have permission ${action}.`);
+  }
+}
+
+export interface RemoveUserGuardInput {
+  callerId: string;
+  callerRole: string | null;
+  callerPlatformRole: string | null;
+  targetId: string;
+  targetRole: string | null;
+  targetPlatformRole: string | null;
+  /** Active school_admin memberships in the school, including the target. */
+  schoolAdminCount: number;
+}
+
+/**
+ * Phase 29: DB-free guards for removing a user from a school. Returns an
+ * error message, or null when the removal is allowed. The server re-checks
+ * membership and counts inside the transaction; this is the shared rule.
+ */
+export function validateRemoveUser(input: RemoveUserGuardInput): string | null {
+  const callerIsSuper = input.callerPlatformRole === "super_admin";
+  if (!callerIsSuper && input.callerRole !== "school_admin") {
+    return "You do not have permission to remove users.";
+  }
+  if (input.callerId === input.targetId) {
+    return "You cannot remove yourself from the school.";
+  }
+  if (input.targetPlatformRole === "super_admin" && !callerIsSuper) {
+    return "You do not have permission to remove this user.";
+  }
+  if (input.targetRole === "school_admin" && input.schoolAdminCount <= 1) {
+    return "This is the school's last administrator and cannot be removed.";
+  }
+  return null;
+}

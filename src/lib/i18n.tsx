@@ -1813,6 +1813,25 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
     ar: "لا تُعرض كلمات المرور أبداً. استخدم إعادة تعيين كلمة المرور لتعيين كلمة مرور مؤقتة جديدة.",
   },
   "Photo of {{name}}": { so: "Sawirka {{name}}", ar: "صورة {{name}}" },
+  "Remove": { so: "Ka saar", ar: "إزالة" },
+  "Remove user": { so: "Ka saar isticmaalaha", ar: "إزالة المستخدم" },
+  "Remove {{name}} from the school?": {
+    so: "{{name}} ma ka saartaa dugsiga?",
+    ar: "إزالة {{name}} من المدرسة؟",
+  },
+  "They will be signed out and will no longer be able to open this school. Their account is kept, so you can invite them again later.":
+    {
+      so: "Waa la saari doonaa, dugsiganna mar dambe ma furi karo. Akoonkiisu waa harayaa, markaa mar dambe waad casuumi kartaa.",
+      ar: "سيتم تسجيل خروجه ولن يتمكن من فتح هذه المدرسة بعد الآن. يبقى حسابه، لذا يمكنك دعوته مرة أخرى لاحقاً.",
+    },
+  "{{name}} was removed from the school.": {
+    so: "{{name}} waa laga saaray dugsiga.",
+    ar: "تمت إزالة {{name}} من المدرسة.",
+  },
+  "Could not remove the user.": {
+    so: "Isticmaalaha lama saari karin.",
+    ar: "تعذّرت إزالة المستخدم.",
+  },
   "Reset password": { so: "Dib u deji password-ka", ar: "إعادة تعيين كلمة المرور" },
   "Reset password for {{name}}": {
     so: "Dib u deji password-ka {{name}}",

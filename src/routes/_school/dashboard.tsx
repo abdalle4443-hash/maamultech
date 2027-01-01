@@ -29,7 +29,7 @@ export const Route = createFileRoute("/_school/dashboard")({
 function Dashboard() {
   const s = useAppState();
   const session = useSession();
-  const role = session?.role ?? "school_admin";
+  const role = session?.role ?? "";
   const t = useT();
   const { lang } = useLanguage();
   const showFinance = role === "school_admin" || role === "cashier";

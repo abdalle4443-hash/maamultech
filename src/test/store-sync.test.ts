@@ -16,6 +16,8 @@ const authUser = {
   email: "a@b.c",
   user_metadata: { school_id: "sch1", school_name: "S", role: "school_admin", full_name: "Admin" },
 };
+// Phase 29: what the server says the cookie session is, for refreshSession.
+const serverSession = { user: authUser as typeof authUser };
 
 vi.mock("sonner", () => ({ toast: { info: vi.fn(), success: vi.fn(), error: vi.fn() } }));
 vi.mock("@/lib/backend", () => ({
@@ -32,6 +34,10 @@ vi.mock("@/lib/backend", () => ({
     return session;
   }),
   logoutAccount: vi.fn(async () => window.localStorage.removeItem("saafi-postgres-user-v1")),
+  refreshAuthSession: vi.fn(async () => {
+    window.localStorage.setItem("saafi-postgres-user-v1", JSON.stringify(serverSession));
+    return serverSession;
+  }),
   loadSchoolData: vi.fn(async () => {
     if (server.failLoad) throw server.failLoad;
     return { state: server.state, version: server.version };
@@ -78,6 +84,7 @@ beforeEach(() => {
   server.failLoad = null;
   server.failSave = null;
   server.saves = 0;
+  serverSession.user = authUser;
 });
 
 describe("store sync", () => {
@@ -199,7 +206,38 @@ describe("store sync", () => {
     store.update((s) => ({ ...s, students: [student("keep")] }));
     await store.syncNow();
     expect(window.localStorage.getItem("saafi-postgres-user-v1")).toBeNull(); // logged out
-    expect(window.localStorage.getItem("saafi-sms-data-v2:sch1")).toContain("keep"); // data kept
-    expect(window.localStorage.getItem("saafi-sms-dirty-v1:sch1")).toBe("1");
+    expect(window.localStorage.getItem("saafi-sms-data-v2:sch1:u1:school_admin")).toContain("keep"); // data kept
+    expect(window.localStorage.getItem("saafi-sms-dirty-v1:sch1:u1:school_admin")).toBe("1");
+  });
+
+  it("refreshSession replaces a stale admin session with the server's teacher role and clears the admin cache (Phase 29)", async () => {
+    server.state = { ...createEmptyState(), students: [student("a")] };
+    server.version = 1;
+    const store = await freshStore();
+    await store.signIn("a@b.c", "password1");
+    expect(store.getState().students).toHaveLength(1);
+    expect(
+      window.localStorage.getItem("saafi-sms-data-v2:sch1:u1:school_admin"),
+    ).not.toBeNull();
+
+    // The cookie session actually belongs to a teacher now (previous admin
+    // left their localStorage session on this browser).
+    serverSession.user = {
+      id: "u2",
+      email: "t@b.c",
+      user_metadata: {
+        school_id: "sch1",
+        school_name: "S",
+        role: "teacher",
+        full_name: "Teacher",
+      },
+    } as typeof authUser;
+    const refreshed = await store.refreshSession();
+    expect(refreshed?.role).toBe("teacher");
+    expect(refreshed?.userId).toBe("u2");
+    // Admin's cached workspace is gone; nothing of it paints for the teacher.
+    expect(window.localStorage.getItem("saafi-sms-data-v2:sch1:u1:school_admin")).toBeNull();
+    expect(window.localStorage.getItem("saafi-sms-data-v2:sch1")).toBeNull();
+    expect(store.getState().students).toHaveLength(0);
   });
 });
