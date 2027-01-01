@@ -63,6 +63,9 @@ import {
   postgresCategorizeMobileMoney,
   postgresIgnoreMobileMoney,
   postgresSetMobileMoneyThreshold,
+  postgresCreateSmsDevice,
+  postgresListSmsDevices,
+  postgresRevokeSmsDevice,
   type ApplicationRow,
   type BackupRow,
   type ExtractedResultRow,
@@ -462,6 +465,7 @@ export async function verifyCertificate(number: string, code: string) {
 /* ------------- Phase 20: mobile-money SMS reconciliation ------------- */
 
 export type {
+  SmsDeviceRow,
   MobileMoneyImportResult,
   MobileMoneyOverview,
   MobileMoneyRow,
@@ -497,4 +501,15 @@ export async function categorizeMobileMoney(
 
 export async function setMobileMoneyThreshold(thresholdUsd: number | null) {
   return postgresSetMobileMoneyThreshold({ data: { thresholdUsd } });
+}
+
+/* Phase 23: Android app device tokens (SMS auto-forwarding). */
+export async function createSmsDevice(name: string) {
+  return postgresCreateSmsDevice({ data: { name } });
+}
+export async function listSmsDevices() {
+  return postgresListSmsDevices();
+}
+export async function revokeSmsDevice(id: string) {
+  return postgresRevokeSmsDevice({ data: { id } });
 }
