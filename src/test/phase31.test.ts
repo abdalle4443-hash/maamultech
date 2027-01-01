@@ -231,6 +231,7 @@ describe("Phase 31 settings defaults and RBAC", () => {
       exam_result: false,
       invoice_reminder: false,
       homework: false,
+      quran_lesson: false,
     });
     const { s } = state();
     // A school saved before Phase 31 (no homework key) gets it off,

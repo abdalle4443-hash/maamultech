@@ -81,6 +81,7 @@ describe("withSmsDefaults — states saved before Phase 13 stay manual", () => {
       exam_result: false,
       invoice_reminder: false,
       homework: false,
+      quran_lesson: false,
     });
     expect(old.textbeeApiKey).toBe("");
   });
