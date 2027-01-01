@@ -174,18 +174,28 @@
   .no-print {
     display: none !important;
   }
+  /* Toasts never print (Sonner renders outside <main>, so hiding the page
+     alone left the "PAY-0001 recorded" toast on the printed sheet). */
+  [data-sonner-toaster],
+  .toaster {
+    display: none !important;
+  }
   body {
     background: var(--card);
   }
-  body.printing-receipt main,
-  body.printing-receipt header,
-  body.printing-receipt footer,
-  body.printing-receipt .print\:flex {
+  /* Receipt print: the active sheet is portalled to <body>, so hide every
+     other direct child of <body> (app root, toaster, dialogs) and show
+     only the sheet. Hiding <main> instead also hid the sheet when it was
+     rendered inside the payments table. */
+  body.printing-receipt > *:not(.receipt-sheet.receipt-active) {
     display: none !important;
   }
   body.printing-receipt .receipt-sheet.receipt-active {
     display: block !important;
-    padding: 12mm;
+    padding: 6mm;
+    /* Keep the navy border / green amount on paper. */
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
   body.printing-receipt {
     background: #fff;
