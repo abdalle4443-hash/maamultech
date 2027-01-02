@@ -112,8 +112,11 @@ function BatchInvoicesPage() {
         })
       : null;
   const classStudents = s.students.filter((st) => st.classId === classId);
+  // Phase 38: deactivated/inactive students get no new batch invoices.
   const eligible = classStudents.filter(
-    (st) => !(skipFull && (st.scholarship === "Full" || st.scholarship === "Free")),
+    (st) =>
+      st.isActive !== false &&
+      !(skipFull && (st.scholarship === "Full" || st.scholarship === "Free")),
   );
   const duplicates =
     feeType === "combined"
