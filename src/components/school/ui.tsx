@@ -4,6 +4,8 @@ import { forwardRef, type ComponentProps, type ReactNode } from "react";
 
 import { getModule, type ModuleKey } from "@/lib/modules";
 import { moduleTitle, useLanguage, useT } from "@/lib/i18n";
+import { normalizeOrgType } from "@/lib/madrasa";
+import { useSession } from "@/lib/store";
 import type { InvoiceStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -28,10 +30,20 @@ export function PageShell({
   const Icon = m?.icon;
   const t = useT();
   const { lang } = useLanguage();
+  const session = useSession();
+  const isMadrasa = normalizeOrgType(session?.orgType) === "madrasa";
   // Main title in the active language; the small subtitle shows the English
-  // name when the language is Somali/Arabic, and the Arabic name in English mode.
+  // name when the language is Somali/Arabic, and the Arabic name in English
+  // mode. Phase 34: a madrasa is Arabic + Somali only, so its subtitle is
+  // the other of those two, never English.
   const displayTitle = title ? t(title) : m ? moduleTitle(m, lang) : undefined;
-  const subtitle = lang === "en" ? (arabic ?? m?.arabic) : (title ?? m?.title);
+  const subtitle = isMadrasa
+    ? lang === "ar"
+      ? m?.somali
+      : (arabic ?? m?.arabic)
+    : lang === "en"
+      ? (arabic ?? m?.arabic)
+      : (title ?? m?.title);
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -62,8 +74,10 @@ export function PageShell({
               {subtitle && subtitle !== displayTitle && (
                 <span
                   className="font-arabic text-base font-bold text-primary"
-                  dir={lang === "en" ? "rtl" : "ltr"}
-                  lang={lang === "en" ? "ar" : "en"}
+                  dir={lang === "en" || (isMadrasa && lang !== "ar") ? "rtl" : "ltr"}
+                  lang={
+                    lang === "en" || (isMadrasa && lang !== "ar") ? "ar" : isMadrasa ? "so" : "en"
+                  }
                 >
                   {subtitle}
                 </span>
