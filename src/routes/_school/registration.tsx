@@ -29,7 +29,10 @@ import { compareStudentsByAdmissionNo, issueNumber } from "@/lib/school";
 import { update, useAppState, useSession } from "@/lib/store";
 import {
   applyXifdiUpdate,
+  madrasaScholarshipLabelKey,
+  normalizeMadrasaScholarship,
   normalizeOrgType,
+  scholarshipsForOrg,
   studentXifdiJuz,
   xifdiBracketForJuz,
   xifdiBracketLabel,
@@ -38,7 +41,6 @@ import { formatCurrentSurah, surahOptions } from "@/lib/surahs";
 import { cn } from "@/lib/utils";
 import {
   GENDERS,
-  SCHOLARSHIPS,
   SPONSOR_TYPES,
   type Gender,
   type Scholarship,
@@ -125,6 +127,8 @@ type StatusFilter = "all" | "active" | "inactive";
 function StudentsTab() {
   const t = useT();
   const s = useAppState();
+  const session = useSession();
+  const isMadrasa = normalizeOrgType(session?.orgType) === "madrasa";
   const [q, setQ] = useState("");
   const [classId, setClassId] = useState("");
   const [gender, setGender] = useState("");
@@ -149,7 +153,11 @@ function StudentsTab() {
       .filter((st) => {
         if (classId && st.classId !== classId) return false;
         if (gender && st.gender !== gender) return false;
-        if (scholarship && st.scholarship !== scholarship) return false;
+        if (
+          scholarship &&
+          (isMadrasa ? normalizeMadrasaScholarship(st.scholarship) : st.scholarship) !== scholarship
+        )
+          return false;
         if (sponsored === "sponsored" && !st.sponsorId) return false;
         if (
           sponsored === "charity" &&
@@ -168,7 +176,7 @@ function StudentsTab() {
         );
       })
       .sort(compareStudentsByAdmissionNo);
-  }, [s.students, s.sponsors, q, classId, gender, scholarship, sponsored]);
+  }, [s.students, s.sponsors, q, classId, gender, scholarship, sponsored, isMadrasa]);
 
   const activeCount = base.filter(isStudentActive).length;
   const list = useMemo(
@@ -199,7 +207,7 @@ function StudentsTab() {
               onClick={() => {
                 if (s.classes.length === 0) {
                   toast.error(
-                    "Create at least one class in Settings before registering a student.",
+                    t("Create at least one class in Settings before registering a student."),
                   );
                   return;
                 }
@@ -207,21 +215,16 @@ function StudentsTab() {
                 setOpen(true);
               }}
             >
-              <Plus /> Add student
+              <Plus /> {t("Add student")}
             </Button>
           </div>
         }
       >
-        Students ({list.length}
-        {list.length !== s.students.length ? ` of ${s.students.length}` : ""})
+        {t("Students ({shown} of {total})", { shown: list.length, total: s.students.length })}
       </CardTitle>
       {s.classes.length === 0 && (
         <p className="mb-3 text-sm text-muted-foreground">
-          Add a class in{" "}
-          <Link to="/settings" className="font-semibold text-primary underline">
-            Settings
-          </Link>{" "}
-          before adding students.
+          {t("Add a class in Settings before adding students.")}
         </p>
       )}
 
@@ -239,10 +242,10 @@ function StudentsTab() {
 
       <div className="mb-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
         <div className="relative sm:col-span-2 lg:col-span-1">
-          <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Search className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
-            className="h-10 pl-9"
-            placeholder="Search name, guardian or phone"
+            className="h-10 ps-9"
+            placeholder={t("Search name, guardian or phone")}
             value={q}
             onChange={(e) => setQ(e.target.value)}
           />
@@ -250,9 +253,9 @@ function StudentsTab() {
         <NativeSelect
           value={classId}
           onChange={(e) => setClassId(e.target.value)}
-          aria-label="Filter by class"
+          aria-label={t("Filter by class")}
         >
-          <option value="">All classes</option>
+          <option value="">{t("All classes")}</option>
           {s.classes.map((c) => (
             <option key={c.id} value={c.id}>
               {c.name}
@@ -262,21 +265,25 @@ function StudentsTab() {
         <NativeSelect
           value={gender}
           onChange={(e) => setGender(e.target.value)}
-          aria-label="Filter by gender"
+          aria-label={t("Filter by gender")}
         >
-          <option value="">All genders</option>
+          <option value="">{t("All genders")}</option>
           {GENDERS.map((g) => (
-            <option key={g}>{g}</option>
+            <option key={g} value={g}>
+              {t(g)}
+            </option>
           ))}
         </NativeSelect>
         <NativeSelect
           value={scholarship}
           onChange={(e) => setScholarship(e.target.value)}
-          aria-label="Filter by scholarship"
+          aria-label={t("Filter by scholarship")}
         >
-          <option value="">All scholarships</option>
-          {SCHOLARSHIPS.map((g) => (
-            <option key={g}>{g}</option>
+          <option value="">{t("All scholarships")}</option>
+          {scholarshipsForOrg(isMadrasa ? "madrasa" : "school").map((g) => (
+            <option key={g} value={g}>
+              {isMadrasa ? t(madrasaScholarshipLabelKey(g)) : t(g)}
+            </option>
           ))}
         </NativeSelect>
         <NativeSelect
@@ -287,13 +294,13 @@ function StudentsTab() {
           <option value="">{t("All students")}</option>
           <option value="sponsored">{t("Sponsored")}</option>
           <option value="charity">{t("Charity sponsored")}</option>
-          <option value="boarding">{t("Boarding")}</option>
-          <option value="employee">{t("Employee sponsored")}</option>
+          {!isMadrasa && <option value="boarding">{t("Boarding")}</option>}
+          {!isMadrasa && <option value="employee">{t("Employee sponsored")}</option>}
         </NativeSelect>
       </div>
 
       {list.length === 0 ? (
-        <EmptyState>No students match.</EmptyState>
+        <EmptyState>{t("No students match.")}</EmptyState>
       ) : (
         <>
           <ul className="divide-y sm:hidden">
@@ -304,14 +311,22 @@ function StudentsTab() {
                   <div className="min-w-0">
                     <div className="font-bold">{st.fullName}</div>
                     <div className="text-xs text-muted-foreground">
-                      {st.admissionNo} · {className(st.classId)} · {st.gender} · Scholarship:{" "}
-                      {st.scholarship}
+                      {st.admissionNo} · {className(st.classId)} · {t(st.gender)} ·{" "}
+                      {t("Scholarship:")}{" "}
+                      {isMadrasa
+                        ? t(madrasaScholarshipLabelKey(st.scholarship))
+                        : t(st.scholarship)}
                     </div>
                     <div className="text-xs text-muted-foreground">
                       {st.guardianName} · {st.phone}
                     </div>
                     <div className="text-xs text-muted-foreground">
-                      {t("Bus")}: {busName(st.busId)} · {t("Address")}: {st.address || "—"} ·{" "}
+                      {!isMadrasa && (
+                        <>
+                          {t("Bus")}: {busName(st.busId)} · {t("Address")}: {st.address || "—"}{" "}
+                          ·{" "}
+                        </>
+                      )}
                       {isStudentActive(st) ? t("Active") : t("Inactive")}
                     </div>
                   </div>
@@ -329,7 +344,7 @@ function StudentsTab() {
           <div className="mb-3 flex justify-end">
             <ExportButtons
               filename="students"
-              title="Students"
+              title={t("Students")}
               columns={[
                 "Admission No",
                 "Name",
@@ -339,18 +354,18 @@ function StudentsTab() {
                 "Sponsor",
                 "Guardian",
                 "Phone",
-                "Bus",
+                ...(isMadrasa ? [] : ["Bus"]),
               ]}
               rows={list.map((st) => [
                 st.admissionNo,
                 st.fullName,
-                st.gender,
+                t(st.gender),
                 className(st.classId),
-                st.scholarship,
+                isMadrasa ? t(madrasaScholarshipLabelKey(st.scholarship)) : t(st.scholarship),
                 sponsorName(st.sponsorId),
                 st.guardianName,
                 st.phone,
-                busName(st.busId),
+                ...(isMadrasa ? [] : [busName(st.busId)]),
               ])}
             />
           </div>
@@ -358,16 +373,16 @@ function StudentsTab() {
             <TableWrap>
               <thead>
                 <tr>
-                  <th>No.</th>
-                  <th>Name</th>
-                  <th>Gender</th>
-                  <th>Class</th>
-                  <th>Scholarship</th>
-                  <th>Sponsor</th>
-                  <th>Guardian</th>
-                  <th>Phone</th>
-                  <th>{t("Bus")}</th>
-                  <th>{t("Address")}</th>
+                  <th>{t("No.")}</th>
+                  <th>{t("Name")}</th>
+                  <th>{t("Gender")}</th>
+                  <th>{t("Class")}</th>
+                  <th>{t("Scholarship")}</th>
+                  <th>{t("Sponsor")}</th>
+                  <th>{t("Guardian")}</th>
+                  <th>{t("Phone")}</th>
+                  {!isMadrasa && <th>{t("Bus")}</th>}
+                  {!isMadrasa && <th>{t("Address")}</th>}
                   <th>{t("Status")}</th>
                   <th />
                 </tr>
@@ -385,7 +400,7 @@ function StudentsTab() {
                             const w = studentWarning(s, st.id);
                             return w ? (
                               <span
-                                className="ml-2 inline-block rounded-full bg-warning/20 px-2 py-0.5 text-xs font-bold text-warning-foreground"
+                                className="ms-2 inline-block rounded-full bg-warning/20 px-2 py-0.5 text-xs font-bold text-warning-foreground"
                                 title={w.detail}
                               >
                                 ⚠️ {t("Warning")}
@@ -395,14 +410,18 @@ function StudentsTab() {
                         </span>
                       </span>
                     </td>
-                    <td>{st.gender}</td>
+                    <td>{t(st.gender)}</td>
                     <td>{className(st.classId)}</td>
-                    <td>{st.scholarship}</td>
+                    <td>
+                      {isMadrasa
+                        ? t(madrasaScholarshipLabelKey(st.scholarship))
+                        : t(st.scholarship)}
+                    </td>
                     <td>{sponsorName(st.sponsorId)}</td>
                     <td>{st.guardianName}</td>
                     <td className="whitespace-nowrap">{st.phone}</td>
-                    <td>{busName(st.busId)}</td>
-                    <td>{st.address || "—"}</td>
+                    {!isMadrasa && <td>{busName(st.busId)}</td>}
+                    {!isMadrasa && <td>{st.address || "—"}</td>}
                     <td>
                       <span
                         className={`rounded-full px-2 py-0.5 text-xs font-bold ${
@@ -436,7 +455,7 @@ function StudentsTab() {
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>{editing ? "Edit student" : "Add student"}</DialogTitle>
+            <DialogTitle>{editing ? t("Edit student") : t("Add student")}</DialogTitle>
           </DialogHeader>
           <StudentForm key={editing?.id ?? "new"} student={editing} onDone={() => setOpen(false)} />
         </DialogContent>
@@ -476,7 +495,7 @@ function RowActions({ onView, onEdit }: { onView: () => void; onEdit: () => void
       <Button size="icon" variant="ghost" aria-label={t("View")} onClick={onView}>
         <Eye />
       </Button>
-      <Button size="icon" variant="ghost" aria-label="Edit" onClick={onEdit}>
+      <Button size="icon" variant="ghost" aria-label={t("Edit")} onClick={onEdit}>
         <Pencil />
       </Button>
     </div>
@@ -555,16 +574,24 @@ function StudentDetail({
   const rows: [string, string][] = [
     [t("Admission number"), student.admissionNo],
     [t("Full name"), student.fullName],
-    [t("Gender"), student.gender],
+    [t("Gender"), t(student.gender)],
     [t("Class"), className],
-    [t("Scholarship"), student.scholarship],
+    [
+      t("Scholarship"),
+      isMadrasa ? t(madrasaScholarshipLabelKey(student.scholarship)) : t(student.scholarship),
+    ],
     [t("Sponsor"), sponsorName],
     [t("Guardian name"), student.guardianName],
     [t("Phone"), student.phone],
-    [t("Address"), student.address || "—"],
-    [t("Bus"), busName],
-    [t("Boarding"), student.boarding ? t("Yes") : t("No")],
-    [t("Employee sponsored"), student.employeeSponsored ? t("Yes") : t("No")],
+    // Phase 37: school-only rows stay out of the madrasa detail.
+    ...(isMadrasa
+      ? []
+      : ([
+          [t("Address"), student.address || "—"],
+          [t("Bus"), busName],
+          [t("Boarding"), student.boarding ? t("Yes") : t("No")],
+          [t("Employee sponsored"), student.employeeSponsored ? t("Yes") : t("No")],
+        ] as [string, string][])),
     [t("Status"), active ? t("Active") : t("Inactive")],
     ...(isMadrasa
       ? ([
@@ -640,7 +667,11 @@ function StudentForm({ student, onDone }: { student: Student | null; onDone: () 
     fullName: student?.fullName ?? "",
     gender: (student?.gender ?? "Male") as Gender,
     classId: student?.classId ?? s.classes[0]?.id ?? "",
-    scholarship: (student?.scholarship ?? "None") as Scholarship,
+    // Phase 37: a madrasa has 3 options; legacy "Free" (100%) opens as
+    // "Full" (also 100%), so saving never changes the amount.
+    scholarship: (isMadrasa
+      ? normalizeMadrasaScholarship(student?.scholarship ?? "None")
+      : (student?.scholarship ?? "None")) as Scholarship,
     sponsorId: student?.sponsorId ?? "",
     busId: student?.busId ?? "",
     boarding: student?.boarding ?? false,
@@ -659,7 +690,7 @@ function StudentForm({ student, onDone }: { student: Student | null; onDone: () 
   function submit(e: FormEvent) {
     e.preventDefault();
     if (!f.fullName.trim() || !f.classId || !f.guardianName.trim() || !f.phone.trim()) {
-      setError("Full name, class, guardian name and phone are required.");
+      setError(t("Full name, class, guardian name and phone are required."));
       return;
     }
     const xifdiJuz = Number(f.xifdiJuz);
@@ -703,7 +734,7 @@ function StudentForm({ student, onDone }: { student: Student | null; onDone: () 
             })
           : x.xifdiRecords,
       }));
-      toast.success("Student updated");
+      toast.success(t("Student updated"));
     } else {
       update((x) => {
         const issued = issueNumber(
@@ -721,7 +752,7 @@ function StudentForm({ student, onDone }: { student: Student | null; onDone: () 
           ],
         };
       });
-      toast.success("Student added");
+      toast.success(t("Student added"));
     }
     onDone();
   }
@@ -744,7 +775,9 @@ function StudentForm({ student, onDone }: { student: Student | null; onDone: () 
       <Field label="Gender" required>
         <NativeSelect value={f.gender} onChange={(e) => set("gender", e.target.value as Gender)}>
           {GENDERS.map((g) => (
-            <option key={g}>{g}</option>
+            <option key={g} value={g}>
+              {t(g)}
+            </option>
           ))}
         </NativeSelect>
       </Field>
@@ -762,14 +795,16 @@ function StudentForm({ student, onDone }: { student: Student | null; onDone: () 
           value={f.scholarship}
           onChange={(e) => set("scholarship", e.target.value as Scholarship)}
         >
-          {SCHOLARSHIPS.map((g) => (
-            <option key={g}>{g}</option>
+          {scholarshipsForOrg(isMadrasa ? "madrasa" : "school").map((g) => (
+            <option key={g} value={g}>
+              {isMadrasa ? t(madrasaScholarshipLabelKey(g)) : t(g)}
+            </option>
           ))}
         </NativeSelect>
       </Field>
       <Field label="Sponsor">
         <NativeSelect value={f.sponsorId} onChange={(e) => set("sponsorId", e.target.value)}>
-          <option value="">No sponsor</option>
+          <option value="">{t("No sponsor")}</option>
           {s.sponsors.map((x) => (
             <option key={x.id} value={x.id}>
               {x.name}
@@ -780,7 +815,7 @@ function StudentForm({ student, onDone }: { student: Student | null; onDone: () 
       {!isMadrasa && (
         <Field label="Bus">
           <NativeSelect value={f.busId} onChange={(e) => set("busId", e.target.value)}>
-            <option value="">No bus</option>
+            <option value="">{t("No bus")}</option>
             {s.buses.map((b) => (
               <option key={b.id} value={b.id}>
                 {b.name} — {b.route}
@@ -876,7 +911,7 @@ function StudentForm({ student, onDone }: { student: Student | null; onDone: () 
                 .filter((c) => c.studentId === student.id && c.status === "open")
                 .map((c) => (
                   <li key={c.id}>
-                    {c.title} — {c.kind}
+                    {c.title} — {t(c.kind)}
                   </li>
                 ))}
             </ul>
@@ -896,9 +931,9 @@ function StudentForm({ student, onDone }: { student: Student | null; onDone: () 
       )}
       <div className="flex justify-end gap-2 sm:col-span-2">
         <Button type="button" variant="outline" onClick={onDone}>
-          Cancel
+          {t("Cancel")}
         </Button>
-        <Button type="submit">{student ? "Save changes" : "Add student"}</Button>
+        <Button type="submit">{student ? t("Save changes") : t("Add student")}</Button>
       </div>
     </form>
   );
@@ -907,7 +942,10 @@ function StudentForm({ student, onDone }: { student: Student | null; onDone: () 
 /* ------------------------------- Sponsors ------------------------------- */
 
 function SponsorsTab() {
+  const t = useT();
   const s = useAppState();
+  const session = useSession();
+  const isMadrasa = normalizeOrgType(session?.orgType) === "madrasa";
   const [name, setName] = useState("");
   const [type, setType] = useState<SponsorType>("Charity");
   const [phone, setPhone] = useState("");
@@ -928,7 +966,7 @@ function SponsorsTab() {
   function add(e: FormEvent) {
     e.preventDefault();
     if (!name.trim() || !phone.trim()) {
-      toast.error("Sponsor name and phone are required.");
+      toast.error(t("Sponsor name and phone are required."));
       return;
     }
     update((x) => ({
@@ -946,33 +984,38 @@ function SponsorsTab() {
     }));
     setName("");
     setPhone("");
-    toast.success("Sponsor added");
+    toast.success(t("Sponsor added"));
   }
 
   function remove(id: string) {
     const count = s.students.filter((st) => st.sponsorId === id).length;
     if (count > 0) {
       toast.error(
-        `This sponsor supports ${count} student(s). Remove the sponsor from those students first.`,
+        t(
+          "This sponsor supports {count} student(s). Remove the sponsor from those students first.",
+          { count },
+        ),
       );
       return;
     }
-    if (!window.confirm("Delete this sponsor?")) return;
+    if (!window.confirm(t("Delete this sponsor?"))) return;
     update((x) => ({ ...x, sponsors: x.sponsors.filter((y) => y.id !== id) }));
   }
 
   return (
     <div className="grid gap-4 lg:grid-cols-[1fr_2fr]">
       <Card>
-        <CardTitle>Add sponsor</CardTitle>
+        <CardTitle>{t("Add sponsor")}</CardTitle>
         <form onSubmit={add} className="space-y-3">
           <Field label="Name" required>
             <Input className="h-10" value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
           <Field label="Type" required>
             <NativeSelect value={type} onChange={(e) => setType(e.target.value as SponsorType)}>
-              {SPONSOR_TYPES.map((t) => (
-                <option key={t}>{t}</option>
+              {SPONSOR_TYPES.map((ty) => (
+                <option key={ty} value={ty}>
+                  {t(ty)}
+                </option>
               ))}
             </NativeSelect>
           </Field>
@@ -990,19 +1033,19 @@ function SponsorsTab() {
         </form>
       </Card>
       <Card>
-        <CardTitle>Sponsors ({s.sponsors.length})</CardTitle>
+        <CardTitle>{t("Sponsors ({count})", { count: s.sponsors.length })}</CardTitle>
         <div className="relative mb-3">
-          <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Search className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
-            className="h-10 pl-9"
-            placeholder="Search sponsor name or phone"
+            className="h-10 ps-9"
+            placeholder={t("Search sponsor name or phone")}
             value={q}
             onChange={(e) => setQ(e.target.value)}
           />
         </div>
         {sponsors.length === 0 ? (
           <EmptyState>
-            {s.sponsors.length === 0 ? "No sponsors yet." : "No sponsors match your search."}
+            {s.sponsors.length === 0 ? t("No sponsors yet.") : t("No sponsors match your search.")}
           </EmptyState>
         ) : (
           <ul className="divide-y">
@@ -1013,17 +1056,17 @@ function SponsorsTab() {
                   <div className="min-w-0">
                     <div className="font-bold">{sp.name}</div>
                     <div className="text-xs text-muted-foreground">
-                      {sp.type} · {sp.phone} · {n} student{n === 1 ? "" : "s"}
+                      {t(sp.type)} · {sp.phone} · {t("{count} student(s)", { count: n })}
                     </div>
                   </div>
                   <div className="flex shrink-0 gap-1">
                     <Button size="sm" variant="outline" onClick={() => setViewId(sp.id)}>
-                      View
+                      {t("View")}
                     </Button>
                     <Button
                       size="icon"
                       variant="ghost"
-                      aria-label="Delete"
+                      aria-label={t("Delete")}
                       className="text-destructive"
                       onClick={() => remove(sp.id)}
                     >
@@ -1045,19 +1088,21 @@ function SponsorsTab() {
             <div className="space-y-3 text-sm">
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <div className="text-xs text-muted-foreground">Type</div>
-                  {viewing.type}
+                  <div className="text-xs text-muted-foreground">{t("Type")}</div>
+                  {t(viewing.type)}
                 </div>
                 <div>
-                  <div className="text-xs text-muted-foreground">Phone</div>
+                  <div className="text-xs text-muted-foreground">{t("Phone")}</div>
                   {viewing.phone}
                 </div>
               </div>
               <div>
-                <div className="mb-1 font-bold">Sponsored students ({sponsored.length})</div>
+                <div className="mb-1 font-bold">
+                  {t("Sponsored students ({count})", { count: sponsored.length })}
+                </div>
                 {sponsored.length === 0 ? (
                   <p className="text-muted-foreground">
-                    None yet. Assign this sponsor when adding or editing a student.
+                    {t("None yet. Assign this sponsor when adding or editing a student.")}
                   </p>
                 ) : (
                   <ul className="divide-y rounded-lg border">
@@ -1065,7 +1110,10 @@ function SponsorsTab() {
                       <li key={st.id} className="px-3 py-2">
                         {st.fullName}{" "}
                         <span className="text-muted-foreground">
-                          · {s.classes.find((c) => c.id === st.classId)?.name} · {st.scholarship}
+                          · {s.classes.find((c) => c.id === st.classId)?.name} ·{" "}
+                          {isMadrasa
+                            ? t(madrasaScholarshipLabelKey(st.scholarship))
+                            : t(st.scholarship)}
                         </span>
                       </li>
                     ))}
@@ -1083,20 +1131,21 @@ function SponsorsTab() {
 /* -------------------------------- Classes ------------------------------- */
 
 function ClassesTab() {
+  const t = useT();
   const s = useAppState();
   return (
     <Card>
       <CardTitle
         right={
           <Link to="/settings" className="text-sm font-semibold text-primary">
-            Manage classes
+            {t("Manage classes")}
           </Link>
         }
       >
-        Classes ({s.classes.length})
+        {t("Classes ({count})", { count: s.classes.length })}
       </CardTitle>
       {s.classes.length === 0 ? (
-        <EmptyState>No classes yet. Add them in Settings.</EmptyState>
+        <EmptyState>{t("No classes yet. Add them in Settings.")}</EmptyState>
       ) : (
         <div className="grid gap-3 sm:grid-cols-3">
           {s.classes.map((c) => {
@@ -1109,7 +1158,11 @@ function ClassesTab() {
                 </div>
                 <div className="mt-2 text-3xl font-extrabold">{list.length}</div>
                 <div className="text-xs text-muted-foreground">
-                  students · {m} male · {list.length - m} female
+                  {t("{count} students · {male} male · {female} female", {
+                    count: list.length,
+                    male: m,
+                    female: list.length - m,
+                  })}
                 </div>
               </div>
             );

@@ -15,7 +15,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/ui/password-input";
-import { uid } from "@/lib/format";
+import { formatDateTime, uid } from "@/lib/format";
 import { pageHead } from "@/lib/head";
 import {
   changePassword,
@@ -40,7 +40,7 @@ import { backupReasonLabel, formatBackupSize } from "@/lib/backup";
 import { clearSchoolLogoCache, getSchoolLogoDataUrl } from "@/lib/school-logo";
 import { DEFAULT_SMS_TRIGGERS, type SmsTriggerKind } from "@/lib/sms";
 import { discardUnsavedChanges, syncNow, update, useAppState, useSession } from "@/lib/store";
-import { useT } from "@/lib/i18n";
+import { useLanguage, useT, useErrorText } from "@/lib/i18n";
 
 export const Route = createFileRoute("/_school/settings")({
   head: () =>
@@ -51,6 +51,7 @@ export const Route = createFileRoute("/_school/settings")({
 function SettingsPage() {
   const session = useSession();
   const t = useT();
+  const errorText = useErrorText();
   if (session?.role !== "school_admin") {
     return (
       <PageShell module="settings">
@@ -72,8 +73,8 @@ function SettingsPage() {
     >
       <div className="grid gap-4 lg:grid-cols-2">
         <SchoolDetails />
-        <NamedList kind="classes" title={t("Classes")} placeholder="e.g. Grade 10" />
-        <NamedList kind="subjects" title={t("Subjects")} placeholder="e.g. History" />
+        <NamedList kind="classes" title={t("Classes")} placeholder={t("e.g. Grade 10")} />
+        <NamedList kind="subjects" title={t("Subjects")} placeholder={t("e.g. History")} />
         <AttendanceSettingsCard />
         <SmsSettings />
         <BackupSettings />
@@ -86,6 +87,7 @@ function SettingsPage() {
 
 function InvitationManagement() {
   const t = useT();
+  const errorText = useErrorText();
   const session = useSession();
   const schoolState = useAppState();
   const [role, setRole] = useState<"teacher" | "cashier" | "parent" | "student" | "school_admin">(
@@ -104,11 +106,11 @@ function InvitationManagement() {
     try {
       setRows(await listInvitations());
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : t("Could not load invitations."));
+      setMessage(errorText(e, "Could not load invitations."));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [errorText]);
   useEffect(() => {
     if (session?.role === "school_admin") void load();
   }, [session?.role, load]);
@@ -141,7 +143,7 @@ function InvitationManagement() {
       setClassIds([]);
       await load();
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : t("Could not create invitation."));
+      setMessage(errorText(e, "Could not create invitation."));
     } finally {
       setBusy(false);
     }
@@ -159,7 +161,7 @@ function InvitationManagement() {
       setShareLink(result.invitationUrl);
       await load();
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : t("Could not re-send invitation."));
+      setMessage(errorText(e, "Could not re-send invitation."));
     } finally {
       setRowBusy(null);
     }
@@ -173,7 +175,7 @@ function InvitationManagement() {
       setMessage(t("Invitation cancelled."));
       await load();
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : t("Could not cancel invitation."));
+      setMessage(errorText(e, "Could not cancel invitation."));
     } finally {
       setRowBusy(null);
     }
@@ -291,8 +293,20 @@ function InvitationManagement() {
                 >
                   <span>
                     <strong>{row.email || t("Invitation link")}</strong>
-                    <span className="ml-2 text-muted-foreground">
-                      {row.role === "school_admin" ? t("School Admin") : row.role}
+                    <span className="ms-2 text-muted-foreground">
+                      {t(
+                        row.role === "school_admin"
+                          ? "School Admin"
+                          : row.role === "teacher"
+                            ? "Teacher"
+                            : row.role === "cashier"
+                              ? "Cashier"
+                              : row.role === "parent"
+                                ? "Parent"
+                                : row.role === "student"
+                                  ? "Student"
+                                  : "Unknown",
+                      )}
                     </span>
                   </span>
                   <span className="flex flex-wrap items-center gap-2">
@@ -350,6 +364,7 @@ function readAsBase64(file: File): Promise<string> {
 
 function SchoolDetails() {
   const t = useT();
+  const errorText = useErrorText();
   const s = useAppState();
   const [form, setForm] = useState({ ...s.school, academicYear: s.academicYear });
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
@@ -400,7 +415,7 @@ function SchoolDetails() {
       clearSchoolLogoCache();
       toast.success(t("School logo saved"));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t("Could not upload the logo."));
+      toast.error(errorText(err, "Could not upload the logo."));
     } finally {
       setLogoBusy(false);
     }
@@ -521,6 +536,7 @@ function NamedList({
   placeholder: string;
 }) {
   const t = useT();
+  const errorText = useErrorText();
   const s = useAppState();
   const [name, setName] = useState("");
   const items = s[kind];
@@ -606,6 +622,7 @@ function NamedList({
 
 function ChangePassword() {
   const t = useT();
+  const errorText = useErrorText();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [again, setAgain] = useState("");
@@ -629,7 +646,7 @@ function ChangePassword() {
       setAgain("");
       toast.success(t("Password changed. Other devices have been signed out."));
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : t("Could not change the password."));
+      toast.error(errorText(error, "Could not change the password."));
     } finally {
       setBusy(false);
     }
@@ -679,6 +696,7 @@ const EDIT_WINDOW_PRESETS = ["10", "15", "20", "30", "60"];
 function AttendanceSettingsCard() {
   const s = useAppState();
   const t = useT();
+  const errorText = useErrorText();
   const settings = s.attendanceSettings ?? {
     lateThresholdMinutes: 15,
     enabledStatuses: ["Present", "Absent", "Late", "Excused"] as const,
@@ -828,6 +846,8 @@ function AttendanceSettingsCard() {
 function SmsSettings() {
   const s = useAppState();
   const t = useT();
+  const { lang } = useLanguage();
+  const errorText = useErrorText();
   const provider = s.smsProvider ?? "manual";
   const triggers = s.smsTriggers ?? DEFAULT_SMS_TRIGGERS;
   const [deviceId, setDeviceId] = useState(s.textbeeDeviceId ?? "");
@@ -843,9 +863,9 @@ function SmsSettings() {
       setStats(await smsQueueStats());
       setStatsError("");
     } catch (error) {
-      setStatsError(error instanceof Error ? error.message : "Could not load SMS status.");
+      setStatsError(errorText(error, "Could not load SMS status."));
     }
-  }, []);
+  }, [errorText]);
 
   useEffect(() => {
     void loadStats();
@@ -895,7 +915,7 @@ function SmsSettings() {
       await sendTestSms({ phone: testPhone.trim(), message: testMessage.trim() });
       toast.success(t("Test SMS sent. Check the phone."));
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : t("The test SMS could not be sent."));
+      toast.error(errorText(error, "The test SMS could not be sent."));
     } finally {
       setBusy(false);
     }
@@ -1065,7 +1085,7 @@ function SmsSettings() {
           {stats && (
             <button
               type="button"
-              className="ml-2 text-primary underline-offset-4 hover:underline"
+              className="ms-2 text-primary underline-offset-4 hover:underline"
               onClick={() => void loadStats()}
             >
               {t("Refresh")}
@@ -1096,7 +1116,7 @@ function SmsSettings() {
           <ul className="space-y-1 text-xs text-destructive">
             {stats.recentFailed.map((f) => (
               <li key={`${f.recipient}-${f.createdAt}`}>
-                {f.recipient} — {f.error || t("Send failed")}
+                {f.recipient} — {lang === "ar" ? t("Send failed") : f.error || t("Send failed")}
               </li>
             ))}
           </ul>
@@ -1135,6 +1155,7 @@ function SmsSettings() {
 /** Phase 14: in-app Backup & Restore. School admin only (the page itself is admin-gated). */
 function BackupSettings() {
   const t = useT();
+  const errorText = useErrorText();
   const [rows, setRows] = useState<BackupRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -1151,11 +1172,11 @@ function BackupSettings() {
       setRows(await listBackups());
       setError("");
     } catch (e) {
-      setError(e instanceof Error ? e.message : t("Could not load backups."));
+      setError(errorText(e, "Could not load backups."));
     } finally {
       setLoading(false);
     }
-  }, [t]);
+  }, [errorText]);
 
   useEffect(() => {
     void load();
@@ -1168,7 +1189,7 @@ function BackupSettings() {
       toast.success(t("Backup created."));
       await load();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : t("Could not create a backup."));
+      toast.error(errorText(e, "Could not create a backup."));
     } finally {
       setBusy(false);
     }
@@ -1185,7 +1206,7 @@ function BackupSettings() {
       a.click();
       URL.revokeObjectURL(url);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : t("Could not download the backup."));
+      toast.error(errorText(e, "Could not download the backup."));
     }
   }
 
@@ -1204,7 +1225,7 @@ function BackupSettings() {
       toast.success(t("Backup restored. The school data now matches the backup."));
       await afterRestore();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : t("Could not restore this backup."));
+      toast.error(errorText(e, "Could not restore this backup."));
     } finally {
       setRowBusy(null);
     }
@@ -1227,7 +1248,7 @@ function BackupSettings() {
       toast.success(t("Backup restored. The school data now matches the backup."));
       await afterRestore();
     } catch (e) {
-      const message = e instanceof Error ? e.message : t("Could not restore this backup.");
+      const message = errorText(e, "Could not restore this backup.");
       setFileError(message);
       toast.error(message);
     } finally {
@@ -1264,14 +1285,12 @@ function BackupSettings() {
             )}
           </p>
         ) : (
-          <ul className="max-h-80 space-y-2 overflow-auto pr-1">
+          <ul className="max-h-80 space-y-2 overflow-auto pe-1">
             {rows.map((row) => (
               <li key={row.id} className="rounded-lg border p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="text-sm font-semibold">
-                      {new Date(row.createdAt).toLocaleString()}
-                    </div>
+                    <div className="text-sm font-semibold">{formatDateTime(row.createdAt)}</div>
                     <div className="text-xs text-muted-foreground">
                       {t(backupReasonLabel(row.reason))} · {formatBackupSize(row.sizeBytes)} ·{" "}
                       {t("Version {version}", { version: row.version })}

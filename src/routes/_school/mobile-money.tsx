@@ -33,9 +33,9 @@ import {
   type MobileMoneyRow,
   type SmsDeviceRow,
 } from "@/lib/backend";
-import { money } from "@/lib/format";
+import { formatDateTime, money } from "@/lib/format";
 import { pageHead } from "@/lib/head";
-import { useT } from "@/lib/i18n";
+import { useT, useErrorText } from "@/lib/i18n";
 import {
   EXPENSE_CATEGORIES,
   EXPENSE_CATEGORY_LABEL,
@@ -68,6 +68,7 @@ function amountLabel(row: MobileMoneyRow): string {
 
 function MobileMoneyPage() {
   const t = useT();
+  const errorText = useErrorText();
   const session = useSession();
   const state = useAppState();
   const [overview, setOverview] = useState<MobileMoneyOverview | null>(null);
@@ -113,11 +114,11 @@ function MobileMoneyPage() {
       setOverview(await listMobileMoney());
       setDevices(await listSmsDevices().catch(() => []));
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not load mobile money.");
+      toast.error(errorText(error, "Could not load mobile money."));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [errorText]);
 
   useEffect(() => {
     if (canUse) void load();
@@ -136,12 +137,12 @@ function MobileMoneyPage() {
 
   async function addDevice() {
     try {
-      const created = await createSmsDevice(deviceName.trim() || "Taleefanka dugsiga");
+      const created = await createSmsDevice(deviceName.trim() || t("School phone"));
       setNewToken(created.token);
       setDeviceName("");
       setDevices(await listSmsDevices().catch(() => devices));
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not create the phone code.");
+      toast.error(errorText(error, "Could not create the phone code."));
     }
   }
 
@@ -150,7 +151,7 @@ function MobileMoneyPage() {
       await revokeSmsDevice(id);
       setDevices(await listSmsDevices().catch(() => devices));
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not revoke the phone.");
+      toast.error(errorText(error, "Could not revoke the phone."));
     }
   }
 
@@ -167,7 +168,7 @@ function MobileMoneyPage() {
       toast.success(t("Payment recorded on the invoice."));
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not confirm.");
+      toast.error(errorText(error, "Could not confirm."));
     } finally {
       setBusyId("");
     }
@@ -179,7 +180,7 @@ function MobileMoneyPage() {
       await ignoreMobileMoney(row.id);
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not ignore.");
+      toast.error(errorText(error, "Could not ignore."));
     } finally {
       setBusyId("");
     }
@@ -197,7 +198,7 @@ function MobileMoneyPage() {
       toast.success(t(r.payrollTicked ? "Salary ticked in payroll." : "Category saved."));
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not save the category.");
+      toast.error(errorText(error, "Could not save the category."));
     } finally {
       setBusyId("");
     }
@@ -208,7 +209,7 @@ function MobileMoneyPage() {
       await setMobileMoneyThreshold(threshold.trim() ? Number(threshold) : null);
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not save.");
+      toast.error(errorText(error, "Could not save."));
     }
   }
 
@@ -223,7 +224,7 @@ function MobileMoneyPage() {
       toast.success(t("Classified."));
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not classify.");
+      toast.error(errorText(error, "Could not classify."));
     } finally {
       setBusyId("");
     }
@@ -234,7 +235,7 @@ function MobileMoneyPage() {
       await updateMoneyNotification(id, "dismissed");
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not dismiss.");
+      toast.error(errorText(error, "Could not dismiss."));
     }
   }
 
@@ -259,7 +260,7 @@ function MobileMoneyPage() {
       });
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not save the payee.");
+      toast.error(errorText(error, "Could not save the payee."));
     }
   }
 
@@ -269,7 +270,7 @@ function MobileMoneyPage() {
       toast.success(t("Payee removed. Past transactions are kept."));
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not remove the payee.");
+      toast.error(errorText(error, "Could not remove the payee."));
     }
   }
 
@@ -291,7 +292,7 @@ function MobileMoneyPage() {
 
   const stat = (label: string, value: string) => (
     <div className="rounded-xl border bg-card p-3">
-      <p className="text-xs text-muted-foreground">{label}</p>
+      <p className="text-xs text-muted-foreground">{t(label)}</p>
       <p className="mt-1 text-lg font-bold">{value}</p>
     </div>
   );
@@ -306,11 +307,11 @@ function MobileMoneyPage() {
       </div>
       {summary && Object.keys(summary.latestBalance).length > 0 && (
         <Notice>
-          <Wallet className="mr-1 inline size-4" />
+          <Wallet className="me-1 inline size-4" />
           {Object.entries(summary.latestBalance)
             .map(
               ([provider, balance]) =>
-                `${PROVIDER_LABEL[provider as keyof typeof PROVIDER_LABEL]}: ${money(balance ?? 0)}`,
+                `${t(PROVIDER_LABEL[provider as keyof typeof PROVIDER_LABEL])}: ${money(balance ?? 0)}`,
             )
             .join(" · ")}
         </Notice>
@@ -319,7 +320,7 @@ function MobileMoneyPage() {
       {(overview?.lowBalanceAlerts ?? []).map((a) => (
         <Notice key={a.provider} tone="warning">
           {t("Low balance: {provider} is {balance} (alert below {threshold})", {
-            provider: PROVIDER_LABEL[a.provider],
+            provider: t(PROVIDER_LABEL[a.provider]),
             balance: money(a.balance),
             threshold: money(a.threshold),
           })}
@@ -343,9 +344,9 @@ function MobileMoneyPage() {
 
       <Card>
         <CardTitle>
-          <Bell className="mr-1 inline size-5" /> {t("Money notifications")}
+          <Bell className="me-1 inline size-5" /> {t("Money notifications")}
           {(overview?.notificationCount ?? 0) > 0 && (
-            <span className="ml-2 rounded-full bg-red-600 px-2 py-0.5 text-xs font-bold text-white">
+            <span className="ms-2 rounded-full bg-red-600 px-2 py-0.5 text-xs font-bold text-white">
               {overview!.notificationCount}
             </span>
           )}
@@ -445,17 +446,17 @@ function MobileMoneyPage() {
               <tbody>
                 {overview.expenseReport.rows.map((r) => (
                   <tr key={r.category} className="border-b last:border-0">
-                    <td className="py-2 pr-2">
+                    <td className="py-2 pe-2">
                       {r.category === "uncategorized"
                         ? t("Uncategorized")
                         : t(EXPENSE_CATEGORY_LABEL[r.category])}
                     </td>
-                    <td className="py-2 pr-2">{r.count}</td>
+                    <td className="py-2 pe-2">{r.count}</td>
                     <td className="py-2 font-semibold">{money(r.totalUsd)}</td>
                   </tr>
                 ))}
                 <tr>
-                  <td className="py-2 pr-2 font-bold">{t("Sent (USD)")}</td>
+                  <td className="py-2 pe-2 font-bold">{t("Sent (USD)")}</td>
                   <td />
                   <td className="py-2 font-bold">{money(overview.expenseReport.totalUsd)}</td>
                 </tr>
@@ -517,7 +518,7 @@ function MobileMoneyPage() {
               <table className="w-full text-sm">
                 <tbody>
                   <tr className="border-b">
-                    <td className="py-2 pr-2">{t("Received (USD)")}</td>
+                    <td className="py-2 pe-2">{t("Received (USD)")}</td>
                     <td className="py-2 font-semibold">
                       {money(overview.reports[period].receivedUsd)}
                     </td>
@@ -526,7 +527,7 @@ function MobileMoneyPage() {
                     </td>
                   </tr>
                   <tr className="border-b">
-                    <td className="py-2 pr-2">{t("Fees received")}</td>
+                    <td className="py-2 pe-2">{t("Fees received")}</td>
                     <td className="py-2 font-semibold">
                       {money(overview.reports[period].feesUsd)}
                     </td>
@@ -535,7 +536,7 @@ function MobileMoneyPage() {
                     </td>
                   </tr>
                   <tr className="border-b">
-                    <td className="py-2 pr-2">{t("Sent (USD)")}</td>
+                    <td className="py-2 pe-2">{t("Sent (USD)")}</td>
                     <td className="py-2 font-semibold">
                       {money(overview.reports[period].sentUsd)}
                     </td>
@@ -544,7 +545,7 @@ function MobileMoneyPage() {
                     </td>
                   </tr>
                   <tr className="border-b">
-                    <td className="py-2 pr-2 font-bold">{t("Net")}</td>
+                    <td className="py-2 pe-2 font-bold">{t("Net")}</td>
                     <td className="py-2 font-bold">{money(overview.reports[period].netUsd)}</td>
                     <td className="py-2 font-bold">
                       {overview.reports[period].netSlsh.toLocaleString()} SLSH
@@ -552,7 +553,7 @@ function MobileMoneyPage() {
                   </tr>
                   {overview.reports[period].byCategory.map((r) => (
                     <tr key={r.category} className="border-b last:border-0">
-                      <td className="py-2 pr-2">
+                      <td className="py-2 pe-2">
                         {r.category === "uncategorized"
                           ? t("Uncategorized")
                           : t(EXPENSE_CATEGORY_LABEL[r.category])}{" "}
@@ -581,7 +582,7 @@ function MobileMoneyPage() {
             <Input
               value={payeeForm.name}
               onChange={(e) => setPayeeForm((f) => ({ ...f, name: e.target.value }))}
-              placeholder="Mulkiilaha guriga"
+              placeholder={t("Mulkiilaha guriga")}
             />
           </Field>
           <Field label={t("Phone number")}>
@@ -729,7 +730,7 @@ function MobileMoneyPage() {
         <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
           <Field label={t("Phone name")}>
             <Input
-              placeholder="Taleefanka dugsiga"
+              placeholder={t("Taleefanka dugsiga")}
               value={deviceName}
               onChange={(e) => setDeviceName(e.target.value)}
             />
@@ -758,9 +759,7 @@ function MobileMoneyPage() {
                 <span>
                   {d.simLabel ? `${d.simLabel} · ` : ""}
                   {t("Last seen")}:{" "}
-                  {d.lastSeenAt
-                    ? new Date(d.lastSeenAt).toLocaleString()
-                    : t("Never connected yet")}
+                  {d.lastSeenAt ? formatDateTime(d.lastSeenAt) : t("Never connected yet")}
                   {d.revoked ? ` · ${t("Revoked")}` : ""}
                 </span>
                 {!d.revoked && (
@@ -790,7 +789,7 @@ function MobileMoneyPage() {
                 {pending.map((row) => (
                   <div key={row.id} className="rounded-xl border p-3">
                     <p className="font-semibold">
-                      {amountLabel(row)} · {PROVIDER_LABEL[row.provider]}
+                      {amountLabel(row)} · {t(PROVIDER_LABEL[row.provider])}
                       {row.counterpartyPhone ? ` · ${row.counterpartyPhone}` : ""}
                       {row.counterpartyName ? ` · ${row.counterpartyName}` : ""}
                     </p>
@@ -834,7 +833,7 @@ function MobileMoneyPage() {
                             disabled={busyId === row.id}
                             onClick={() => void categorize(row)}
                           >
-                            <CheckCircle2 className="mr-1 size-4" /> {t("Save")}
+                            <CheckCircle2 className="me-1 size-4" /> {t("Save")}
                           </Button>
                           <Button
                             type="button"
@@ -842,7 +841,7 @@ function MobileMoneyPage() {
                             disabled={busyId === row.id}
                             onClick={() => void ignore(row)}
                           >
-                            <EyeOff className="mr-1 size-4" /> {t("Not a fee")}
+                            <EyeOff className="me-1 size-4" /> {t("Not a fee")}
                           </Button>
                         </div>
                       </div>
@@ -880,7 +879,7 @@ function MobileMoneyPage() {
                             disabled={busyId === row.id}
                             onClick={() => void confirm(row)}
                           >
-                            <CheckCircle2 className="mr-1 size-4" /> {t("Confirm payment")}
+                            <CheckCircle2 className="me-1 size-4" /> {t("Confirm payment")}
                           </Button>
                           <Button
                             type="button"
@@ -888,7 +887,7 @@ function MobileMoneyPage() {
                             disabled={busyId === row.id}
                             onClick={() => void ignore(row)}
                           >
-                            <EyeOff className="mr-1 size-4" /> {t("Not a fee")}
+                            <EyeOff className="me-1 size-4" /> {t("Not a fee")}
                           </Button>
                         </div>
                       </div>
@@ -977,25 +976,25 @@ function MobileMoneyPage() {
               <TableWrap>
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="border-b text-left text-muted-foreground">
-                      <th className="py-2 pr-2">{t("Date")}</th>
-                      <th className="py-2 pr-2">{t("Provider")}</th>
-                      <th className="py-2 pr-2">{t("From / to")}</th>
-                      <th className="py-2 pr-2">{t("Amount")}</th>
-                      <th className="py-2 pr-2">{t("Balance")}</th>
+                    <tr className="border-b text-start text-muted-foreground">
+                      <th className="py-2 pe-2">{t("Date")}</th>
+                      <th className="py-2 pe-2">{t("Provider")}</th>
+                      <th className="py-2 pe-2">{t("From / to")}</th>
+                      <th className="py-2 pe-2">{t("Amount")}</th>
+                      <th className="py-2 pe-2">{t("Balance")}</th>
                       <th className="py-2">{t("Status")}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {rest.map((row) => (
                       <tr key={row.id} className="border-b last:border-0">
-                        <td className="py-2 pr-2">{row.date ?? row.createdAt.slice(0, 10)}</td>
-                        <td className="py-2 pr-2">{PROVIDER_LABEL[row.provider]}</td>
-                        <td className="py-2 pr-2">
+                        <td className="py-2 pe-2">{row.date ?? row.createdAt.slice(0, 10)}</td>
+                        <td className="py-2 pe-2">{t(PROVIDER_LABEL[row.provider])}</td>
+                        <td className="py-2 pe-2">
                           {row.counterpartyName || row.counterpartyPhone || "—"}
                         </td>
-                        <td className="py-2 pr-2 font-semibold">{amountLabel(row)}</td>
-                        <td className="py-2 pr-2">
+                        <td className="py-2 pe-2 font-semibold">{amountLabel(row)}</td>
+                        <td className="py-2 pe-2">
                           {row.balanceAfter !== null ? money(row.balanceAfter) : "—"}
                         </td>
                         <td className="py-2">

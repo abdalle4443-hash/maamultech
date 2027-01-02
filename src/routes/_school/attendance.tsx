@@ -33,7 +33,7 @@ import { isLate, minutesAfterBell } from "@/lib/attendance-depth";
 import { canEditAttendance, editMinutesLeft, editWindowMinutes } from "@/lib/attendance-window";
 import { attendancePercentage, compareStudentsByAdmissionNo, countStatuses } from "@/lib/school";
 import { update, useAppState, useSession } from "@/lib/store";
-import { useT } from "@/lib/i18n";
+import { useLanguage, useT, useErrorText } from "@/lib/i18n";
 import type { AttendanceCaseKind, AttendanceStatus } from "@/lib/types";
 import { ATTENDANCE_CASE_KINDS } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -81,6 +81,7 @@ function pctTone(pct: number | null): string {
 
 function AttendancePage() {
   const t = useT();
+  const errorText = useErrorText();
   const session = useSession();
   const isMadrasa = normalizeOrgType(session?.orgType) === "madrasa";
   const [tab, setTab] = useState<"take" | "history" | "cases" | "exams">("take");
@@ -118,6 +119,7 @@ function AttendancePage() {
 
 function TakeAttendance() {
   const t = useT();
+  const errorText = useErrorText();
   const s = useAppState();
   const session = useSession();
   const isAdmin = session?.role === "school_admin";
@@ -331,7 +333,7 @@ function TakeAttendance() {
           }
         })
         .catch((error) => {
-          toast.error(error instanceof Error ? error.message : t("Could not queue absence SMS."));
+          toast.error(errorText(error, "Could not queue absence SMS."));
         });
     }
   }
@@ -427,10 +429,10 @@ function TakeAttendance() {
         ) : (
           <>
             <div className="relative mb-3">
-              <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Search className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
-                className="h-10 pl-9"
-                placeholder="Search student name or ID"
+                className="h-10 ps-9"
+                placeholder={t("Search student name or ID")}
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
               />
@@ -492,7 +494,7 @@ function TakeAttendance() {
                       <tr>
                         <td className="font-semibold">{st.fullName}</td>
                         <td className="whitespace-nowrap">{st.admissionNo}</td>
-                        <td>{st.gender}</td>
+                        <td>{t(st.gender)}</td>
                         <td>
                           <div className="flex min-w-[250px] items-center gap-2">
                             {enabledOptions.map((option) => {
@@ -519,7 +521,7 @@ function TakeAttendance() {
                                 </button>
                               );
                             })}
-                            <span className="ml-1 min-w-14 text-xs font-semibold text-muted-foreground">
+                            <span className="ms-1 min-w-14 text-xs font-semibold text-muted-foreground">
                               {t(entries[st.id] ?? "Not marked")}
                             </span>
                           </div>
@@ -604,6 +606,7 @@ function TakeAttendance() {
 
 function History() {
   const t = useT();
+  const errorText = useErrorText();
   const s = useAppState();
   const session = useSession();
   const isAdmin = session?.role === "school_admin";
@@ -663,10 +666,10 @@ function History() {
         {t("Past records")} ({records.length})
       </CardTitle>
       <div className="relative mb-3">
-        <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+        <Search className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
         <Input
-          className="h-10 pl-9"
-          placeholder="Search class, date or student"
+          className="h-10 ps-9"
+          placeholder={t("Search class, date or student")}
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
@@ -674,7 +677,7 @@ function History() {
       <div className="mb-3 flex justify-end">
         <ExportButtons
           filename="attendance"
-          title="Attendance"
+          title={t("Attendance")}
           columns={["Date", "Class", "Present", "Absent", "Late", "Excused", "Total"]}
           rows={records.map((r) => {
             const c = countStatuses(r.entries);
@@ -703,7 +706,7 @@ function History() {
                 <div className="flex items-center justify-between gap-2">
                   <button
                     type="button"
-                    className="min-w-0 text-left"
+                    className="min-w-0 text-start"
                     onClick={() => setOpenId(open ? null : r.id)}
                   >
                     <div className="font-semibold">
@@ -785,6 +788,7 @@ function History() {
 
 function CaseRecords() {
   const t = useT();
+  const errorText = useErrorText();
   const s = useAppState();
   const [studentId, setStudentId] = useState(s.students[0]?.id ?? "");
   const [kind, setKind] = useState<AttendanceCaseKind>("Absence");
@@ -963,6 +967,7 @@ function CaseRecords() {
 
 function ExamAttendance() {
   const t = useT();
+  const errorText = useErrorText();
   const s = useAppState();
   const [examId, setExamId] = useState(s.exams[0]?.id ?? "");
   const [date, setDate] = useState(todayISO());
@@ -1095,7 +1100,7 @@ function ExamAttendance() {
                           </button>
                         );
                       })}
-                      <span className="ml-1 min-w-14 text-xs font-semibold text-muted-foreground">
+                      <span className="ms-1 min-w-14 text-xs font-semibold text-muted-foreground">
                         {t(entries[st.id] ?? "Not marked")}
                       </span>
                     </div>
@@ -1121,6 +1126,10 @@ function ExamAttendance() {
  */
 function MadrasaWeekAttendance() {
   const t = useT();
+  const errorText = useErrorText();
+  const { lang } = useLanguage();
+  // Phase 37: Arabic weekday names in the madrasa (السبت–الخميس).
+  const dayName = (d: { somali: string; arabic: string }) => (lang === "ar" ? d.arabic : d.somali);
   const s = useAppState();
   const [classId, setClassId] = useState(s.classes[0]?.id ?? "");
   const [weekDate, setWeekDate] = useState(todayISO());
@@ -1234,14 +1243,14 @@ function MadrasaWeekAttendance() {
           variant="outline"
           onClick={() => setWeekDate(shiftWeek(weekDate, -1))}
         >
-          ◀ {t("Previous week")}
+          <span className="inline-block rtl:-scale-x-100">◀</span> {t("Previous week")}
         </Button>
         <span className="text-sm font-semibold">
-          {days[0]!.somali} {formatDate(days[0]!.date)} – {days[5]!.somali}{" "}
+          {dayName(days[0]!)} {formatDate(days[0]!.date)} – {dayName(days[5]!)}{" "}
           {formatDate(days[5]!.date)}
         </span>
         <Button type="button" variant="outline" onClick={() => setWeekDate(shiftWeek(weekDate, 1))}>
-          {t("Next week")} ▶
+          {t("Next week")} <span className="inline-block rtl:-scale-x-100">▶</span>
         </Button>
         <span className="text-xs text-muted-foreground">
           ✓ {t("Present")} · ✗ {t("Absent")} · {t("Excused")}
@@ -1254,10 +1263,10 @@ function MadrasaWeekAttendance() {
           <table className="w-full text-sm">
             <thead>
               <tr>
-                <th className="text-left">{t("Student")}</th>
+                <th className="text-start">{t("Student")}</th>
                 {days.map((d) => (
                   <th key={d.date} className="px-1 text-center">
-                    <div>{d.somali}</div>
+                    <div>{dayName(d)}</div>
                     <div className="text-xs font-normal text-muted-foreground">
                       {d.date.slice(8)}/{d.date.slice(5, 7)}
                     </div>
@@ -1290,7 +1299,7 @@ function MadrasaWeekAttendance() {
                         <td key={d.date} className="px-1 text-center">
                           <button
                             type="button"
-                            aria-label={`${st.fullName} ${d.date} ${status ?? ""}`}
+                            aria-label={`${st.fullName} ${d.date} ${status ? t(status) : ""}`}
                             onClick={() => cycle(st.id, d.date)}
                             className={cn(
                               "grid size-10 place-items-center rounded-lg border-2 text-lg font-extrabold",

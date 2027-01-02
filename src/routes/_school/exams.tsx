@@ -80,9 +80,9 @@ function ExamsPage() {
           <div className="space-y-4">
             <NewExam onCreated={setSelected} />
             <Card>
-              <CardTitle>Exams ({s.exams.length})</CardTitle>
+              <CardTitle>{t("Exams ({count})", { count: s.exams.length })}</CardTitle>
               {s.exams.length === 0 ? (
-                <EmptyState>No exams yet. Create one above.</EmptyState>
+                <EmptyState>{t("No exams yet. Create one above.")}</EmptyState>
               ) : (
                 <ul className="divide-y">
                   {[...s.exams]
@@ -94,14 +94,18 @@ function ExamsPage() {
                           <button
                             type="button"
                             onClick={() => setSelected(e.id)}
-                            className={`w-full rounded-lg px-2 py-2.5 text-left hover:bg-accent ${selected === e.id ? "bg-accent" : ""}`}
+                            className={`w-full rounded-lg px-2 py-2.5 text-start hover:bg-accent ${selected === e.id ? "bg-accent" : ""}`}
                           >
                             <div className="font-semibold">
                               {e.name} · {s.subjects.find((x) => x.id === e.subjectId)?.name ?? "—"}
                             </div>
                             <div className="text-xs text-muted-foreground">
                               {s.classes.find((c) => c.id === e.classId)?.name ?? "—"} ·{" "}
-                              {formatDate(e.date)} · out of {e.maxMarks} · {entered} marks entered
+                              {formatDate(e.date)} ·{" "}
+                              {t("out of {max} · {count} marks entered", {
+                                max: e.maxMarks,
+                                count: entered,
+                              })}
                             </div>
                           </button>
                         </li>
@@ -115,7 +119,7 @@ function ExamsPage() {
             <MarksEntry key={exam.id} examId={exam.id} onDeleted={() => setSelected(null)} />
           ) : (
             <Card>
-              <EmptyState>Select an exam to enter or view marks.</EmptyState>
+              <EmptyState>{t("Select an exam to enter or view marks.")}</EmptyState>
             </Card>
           )}
         </div>
@@ -131,6 +135,7 @@ function ExamsPage() {
 }
 
 function NewExam({ onCreated }: { onCreated: (id: string) => void }) {
+  const t = useT();
   const s = useAppState();
   const [name, setName] = useState("");
   const [classId, setClassId] = useState(s.classes[0]?.id ?? "");
@@ -142,11 +147,11 @@ function NewExam({ onCreated }: { onCreated: (id: string) => void }) {
     e.preventDefault();
     const max = Number(maxMarks);
     if (!name.trim() || !classId || !subjectId || !date) {
-      toast.error("Fill in all exam fields.");
+      toast.error(t("Fill in all exam fields."));
       return;
     }
     if (!(max > 0)) {
-      toast.error("Maximum marks must be more than 0.");
+      toast.error(t("Maximum marks must be more than 0."));
       return;
     }
     const id = uid();
@@ -158,7 +163,7 @@ function NewExam({ onCreated }: { onCreated: (id: string) => void }) {
       ],
     }));
     setName("");
-    toast.success("Exam created");
+    toast.success(t("Exam created"));
     onCreated(id);
   }
 
@@ -166,11 +171,7 @@ function NewExam({ onCreated }: { onCreated: (id: string) => void }) {
     return (
       <Card>
         <p className="text-sm text-muted-foreground">
-          Add classes and subjects in{" "}
-          <Link to="/settings" className="font-semibold text-primary underline">
-            Settings
-          </Link>{" "}
-          first.
+          {t("Add classes and subjects in Settings first.")}
         </p>
       </Card>
     );
@@ -178,12 +179,12 @@ function NewExam({ onCreated }: { onCreated: (id: string) => void }) {
 
   return (
     <Card>
-      <CardTitle>New exam</CardTitle>
+      <CardTitle>{t("New exam")}</CardTitle>
       <form onSubmit={submit} className="grid grid-cols-2 gap-3">
         <Field label="Exam name" required className="col-span-2">
           <Input
             className="h-10"
-            placeholder="e.g. Midterm"
+            placeholder={t("e.g. Midterm")}
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
@@ -225,7 +226,7 @@ function NewExam({ onCreated }: { onCreated: (id: string) => void }) {
           />
         </Field>
         <Button type="submit" className="col-span-2">
-          <Plus /> Create exam
+          <Plus /> {t("Create exam")}
         </Button>
       </form>
     </Card>
@@ -274,17 +275,22 @@ function MarksEntry({ examId, onDeleted }: { examId: string; onDeleted: () => vo
       }
       const n = Number(raw);
       if (!(n >= 0 && n <= exam.maxMarks)) {
-        toast.error(`${st.fullName}: marks must be between 0 and ${exam.maxMarks}.`);
+        toast.error(
+          t("{name}: marks must be between 0 and {max}.", {
+            name: st.fullName,
+            max: exam.maxMarks,
+          }),
+        );
         return;
       }
       marks[st.id] = n;
     }
     update((x) => ({ ...x, exams: x.exams.map((e) => (e.id === examId ? { ...e, marks } : e)) }));
-    toast.success("Marks saved");
+    toast.success(t("Marks saved"));
   }
 
   function remove() {
-    if (!window.confirm(`Delete exam "${exam.name}" and all its marks?`)) return;
+    if (!window.confirm(t('Delete exam "{name}" and all its marks?', { name: exam.name }))) return;
     update((x) => ({ ...x, exams: x.exams.filter((e) => e.id !== examId) }));
     onDeleted();
   }
@@ -346,11 +352,11 @@ function MarksEntry({ examId, onDeleted }: { examId: string; onDeleted: () => vo
                 disabled={locked}
                 onClick={() => setImportOpen(true)}
               >
-                <Sparkles /> Import Results
+                <Sparkles /> {t("Import Results")}
               </Button>
             )}
             <Button size="sm" variant="ghost" className="text-destructive" onClick={remove}>
-              <Trash2 /> Delete exam
+              <Trash2 /> {t("Delete exam")}
             </Button>
           </div>
         }
@@ -358,9 +364,9 @@ function MarksEntry({ examId, onDeleted }: { examId: string; onDeleted: () => vo
         {exam.name} — {s.subjects.find((x) => x.id === exam.subjectId)?.name}
       </CardTitle>
       <p className="mb-3 text-sm text-muted-foreground">
-        {s.classes.find((c) => c.id === exam.classId)?.name} · {formatDate(exam.date)} · out of{" "}
-        {exam.maxMarks}
-        {avg !== null && ` · Class average ${avg}%`}
+        {s.classes.find((c) => c.id === exam.classId)?.name} · {formatDate(exam.date)} ·{" "}
+        {t("out of {max}", { max: exam.maxMarks })}
+        {avg !== null && ` · ${t("Class average {avg}%", { avg })}`}
       </p>
 
       {/* Submission deadline (Phase 7): admin sets / re-opens, everyone sees the lock. */}
@@ -419,14 +425,14 @@ function MarksEntry({ examId, onDeleted }: { examId: string; onDeleted: () => vo
       )}
 
       {students.length === 0 ? (
-        <EmptyState>No students in this class.</EmptyState>
+        <EmptyState>{t("No students in this class.")}</EmptyState>
       ) : (
         <>
           <div className="relative mb-3">
-            <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Search className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
-              className="h-10 pl-9"
-              placeholder="Search student name or ID"
+              className="h-10 ps-9"
+              placeholder={t("Search student name or ID")}
               value={q}
               onChange={(e) => setQ(e.target.value)}
             />
@@ -436,8 +442,8 @@ function MarksEntry({ examId, onDeleted }: { examId: string; onDeleted: () => vo
               <tr>
                 <th>{t("Student")}</th>
                 <th>{t("Marks")}</th>
-                <th className="text-right">%</th>
-                <th className="text-right">{t("Grade")}</th>
+                <th className="text-end">%</th>
+                <th className="text-end">{t("Grade")}</th>
               </tr>
             </thead>
             <tbody>
@@ -463,8 +469,8 @@ function MarksEntry({ examId, onDeleted }: { examId: string; onDeleted: () => vo
                         onChange={(e) => setValues((p) => ({ ...p, [st.id]: e.target.value }))}
                       />
                     </td>
-                    <td className="text-right">{pct === null ? "—" : `${pct}%`}</td>
-                    <td className="text-right font-bold">
+                    <td className="text-end">{pct === null ? "—" : `${pct}%`}</td>
+                    <td className="text-end font-bold">
                       {pct === null ? "—" : gradeLabelForOrg(pct, orgType, lang)}
                     </td>
                   </tr>
@@ -579,29 +585,29 @@ function ReportCards() {
               <thead>
                 <tr>
                   <th>{t("Subject")}</th>
-                  <th className="text-right">{t("Marks")}</th>
-                  <th className="text-right">%</th>
-                  <th className="text-right">{t("Grade")}</th>
+                  <th className="text-end">{t("Marks")}</th>
+                  <th className="text-end">%</th>
+                  <th className="text-end">{t("Grade")}</th>
                 </tr>
               </thead>
               <tbody>
                 {card.subjects.map((sub) => (
                   <tr key={sub.subjectId}>
                     <td className="font-semibold">{sub.subjectName}</td>
-                    <td className="text-right">
+                    <td className="text-end">
                       {sub.marks === null ? "—" : `${sub.marks} / ${sub.maxMarks}`}
                     </td>
-                    <td className="text-right">{sub.pct === null ? "—" : `${sub.pct}%`}</td>
-                    <td className="text-right font-bold">{sub.grade ?? "—"}</td>
+                    <td className="text-end">{sub.pct === null ? "—" : `${sub.pct}%`}</td>
+                    <td className="text-end font-bold">{sub.grade ?? "—"}</td>
                   </tr>
                 ))}
                 <tr className="font-bold">
                   <td>{t("Total")}</td>
-                  <td className="text-right">
+                  <td className="text-end">
                     {card.total} / {card.maxTotal}
                   </td>
-                  <td className="text-right">{card.avgPct === null ? "—" : `${card.avgPct}%`}</td>
-                  <td className="text-right">{card.overallGrade ?? "—"}</td>
+                  <td className="text-end">{card.avgPct === null ? "—" : `${card.avgPct}%`}</td>
+                  <td className="text-end">{card.overallGrade ?? "—"}</td>
                 </tr>
               </tbody>
             </TableWrap>
@@ -706,9 +712,9 @@ function MeritList() {
 
           <Card>
             <div className="relative mb-3">
-              <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Search className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
-                className="h-10 pl-9"
+                className="h-10 ps-9"
                 placeholder={t("Search student name or ID")}
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
@@ -723,13 +729,13 @@ function MeritList() {
                     <th>{t("Rank")}</th>
                     <th>{t("Student")}</th>
                     {subjects.map((sub) => (
-                      <th key={sub.subjectId} className="text-right">
+                      <th key={sub.subjectId} className="text-end">
                         {sub.subjectName}
                       </th>
                     ))}
-                    <th className="text-right">{t("Total")}</th>
-                    <th className="text-right">%</th>
-                    <th className="text-right">{t("Grade")}</th>
+                    <th className="text-end">{t("Total")}</th>
+                    <th className="text-end">%</th>
+                    <th className="text-end">{t("Grade")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -743,15 +749,13 @@ function MeritList() {
                         </span>
                       </td>
                       {card.subjects.map((sub) => (
-                        <td key={sub.subjectId} className="text-right">
+                        <td key={sub.subjectId} className="text-end">
                           {sub.marks === null ? "—" : sub.marks}
                         </td>
                       ))}
-                      <td className="text-right font-bold">{card.total}</td>
-                      <td className="text-right">
-                        {card.avgPct === null ? "—" : `${card.avgPct}%`}
-                      </td>
-                      <td className="text-right font-bold">{card.overallGrade ?? "—"}</td>
+                      <td className="text-end font-bold">{card.total}</td>
+                      <td className="text-end">{card.avgPct === null ? "—" : `${card.avgPct}%`}</td>
+                      <td className="text-end font-bold">{card.overallGrade ?? "—"}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -842,16 +846,16 @@ function ResultsDashboard() {
                 <thead>
                   <tr>
                     <th>{t("Class")}</th>
-                    <th className="text-right">{t("Average")}</th>
-                    <th className="text-right">{t("Sat the exam")}</th>
+                    <th className="text-end">{t("Average")}</th>
+                    <th className="text-end">{t("Sat the exam")}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {averages.map((a) => (
                     <tr key={a.className}>
                       <td className="font-semibold">{a.className}</td>
-                      <td className="text-right">{a.avgPct === null ? "—" : `${a.avgPct}%`}</td>
-                      <td className="text-right">
+                      <td className="text-end">{a.avgPct === null ? "—" : `${a.avgPct}%`}</td>
+                      <td className="text-end">
                         {a.satCount} / {a.totalStudents}
                       </td>
                     </tr>

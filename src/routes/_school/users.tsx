@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/ui/password-input";
+import { formatDate } from "@/lib/format";
 import { pageHead } from "@/lib/head";
 import {
   adminResetPassword,
@@ -29,7 +30,7 @@ import {
   type InviteRow,
   type SchoolUserRow,
 } from "@/lib/backend";
-import { useT } from "@/lib/i18n";
+import { useT, useErrorText } from "@/lib/i18n";
 import { useAppState, useSession } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
@@ -53,7 +54,7 @@ function roleLabel(role: string, t: (s: string) => string): string {
     case "student":
       return t("Student");
     default:
-      return role;
+      return t("Unknown");
   }
 }
 
@@ -112,6 +113,7 @@ function UserAvatar({
   size?: string;
 }) {
   const t = useT();
+  const errorText = useErrorText();
   const src = useEmployeePhoto(photoFileId);
   if (src) {
     return (
@@ -138,6 +140,7 @@ function UserAvatar({
 function UsersPage() {
   const session = useSession();
   const t = useT();
+  const errorText = useErrorText();
   if (session?.role !== "school_admin") {
     return (
       <PageShell module="users">
@@ -167,6 +170,7 @@ function UsersPage() {
  *  its hash is stored — so copy it and share it with the new staff member. */
 function InviteStaffCard() {
   const t = useT();
+  const errorText = useErrorText();
   const [role, setRole] = useState<"teacher" | "cashier">("teacher");
   const [link, setLink] = useState("");
   const [message, setMessage] = useState("");
@@ -199,7 +203,7 @@ function InviteStaffCard() {
       setLink(result.invitationUrl);
       await loadPending();
     } catch (err) {
-      setMessage(err instanceof Error ? err.message : t("Could not create the invitation."));
+      setMessage(errorText(err, "Could not create the invitation."));
     } finally {
       setBusy(false);
     }
@@ -213,7 +217,7 @@ function InviteStaffCard() {
       toast.success(t("Invitation cancelled"));
       await loadPending();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t("Could not cancel the invitation."));
+      toast.error(errorText(err, "Could not cancel the invitation."));
     } finally {
       setBusy(false);
     }
@@ -271,7 +275,7 @@ function InviteStaffCard() {
                 <div className="min-w-0">
                   <div className="font-semibold">{roleLabel(invite.role, t)}</div>
                   <div className="text-xs text-muted-foreground">
-                    {t("Expires")} {new Date(invite.expires_at).toLocaleDateString()}
+                    {t("Expires")} {formatDate(invite.expires_at)}
                   </div>
                 </div>
                 <Button
@@ -294,6 +298,7 @@ function InviteStaffCard() {
 
 function UsersTable() {
   const t = useT();
+  const errorText = useErrorText();
   const session = useSession();
   const state = useAppState();
   const [rows, setRows] = useState<SchoolUserRow[]>([]);
@@ -314,11 +319,11 @@ function UsersTable() {
     try {
       setRows(await listSchoolUsers());
     } catch (e) {
-      setError(e instanceof Error ? e.message : t("Could not load users."));
+      setError(errorText(e, "Could not load users."));
     } finally {
       setLoading(false);
     }
-  }, [t]);
+  }, [errorText]);
   useEffect(() => {
     if (session?.role === "school_admin") void load();
   }, [session?.role, load]);
@@ -365,9 +370,9 @@ function UsersTable() {
       </CardTitle>
       <div className="mb-3 flex flex-wrap gap-2">
         <div className="relative min-w-52 flex-1">
-          <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Search className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
-            className="h-10 pl-9"
+            className="h-10 ps-9"
             placeholder={t("Search name, username or email")}
             value={q}
             onChange={(e) => setQ(e.target.value)}
@@ -522,6 +527,7 @@ function UserDetailsDialog({
   onClose: () => void;
 }) {
   const t = useT();
+  const errorText = useErrorText();
   const session = useSession();
   const active = user.status === "active";
   return (
@@ -571,7 +577,7 @@ function UserDetailsDialog({
             )}
             <div>
               <dt className="font-semibold text-muted-foreground">{t("Joined")}</dt>
-              <dd>{new Date(user.createdAt).toLocaleDateString()}</dd>
+              <dd>{formatDate(user.createdAt)}</dd>
             </div>
           </dl>
           <p className="text-xs text-muted-foreground">
@@ -590,6 +596,7 @@ function UserDetailsDialog({
 
 function ResetPasswordDialog({ user, onClose }: { user: SchoolUserRow; onClose: () => void }) {
   const t = useT();
+  const errorText = useErrorText();
   const [newPassword, setNewPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
@@ -624,7 +631,7 @@ function ResetPasswordDialog({ user, onClose }: { user: SchoolUserRow; onClose: 
       setConfirm("");
       toast.success(t("Password reset"));
     } catch (err) {
-      setMessage(err instanceof Error ? err.message : t("Could not reset the password."));
+      setMessage(errorText(err, "Could not reset the password."));
     } finally {
       setBusy(false);
     }
@@ -721,6 +728,7 @@ function RemoveUserDialog({
   onRemoved: () => void;
 }) {
   const t = useT();
+  const errorText = useErrorText();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
 
@@ -729,12 +737,10 @@ function RemoveUserDialog({
     setMessage("");
     try {
       await removeSchoolUser(user.id, user.schoolId || undefined);
-      toast.success(
-        t("{{name}} was removed from the school.").replace("{{name}}", user.fullName),
-      );
+      toast.success(t("{{name}} was removed from the school.").replace("{{name}}", user.fullName));
       onRemoved();
     } catch (err) {
-      setMessage(err instanceof Error ? err.message : t("Could not remove the user."));
+      setMessage(errorText(err, "Could not remove the user."));
       setBusy(false);
     }
   }

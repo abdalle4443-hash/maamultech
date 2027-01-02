@@ -26,7 +26,7 @@ import {
 import { downloadFile, queueHomeworkMessages, uploadFile } from "@/lib/backend";
 import { formatDate, money, todayISO, uid } from "@/lib/format";
 import { pageHead } from "@/lib/head";
-import { useT } from "@/lib/i18n";
+import { useT, useErrorText } from "@/lib/i18n";
 import { compareStudentsByAdmissionNo, isTeacherEmployee } from "@/lib/school";
 import { update, useAppState, useSession } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -116,6 +116,7 @@ function TeacherAvatar({ employee, size }: { employee: Employee; size?: string }
 
 function TeachersPage() {
   const t = useT();
+  const errorText = useErrorText();
   const s = useAppState();
   const [tab, setTab] = useState<Tab>("teachers");
   return (
@@ -140,6 +141,7 @@ function TeachersPage() {
 
 function TeachersTab() {
   const t = useT();
+  const errorText = useErrorText();
   const s = useAppState();
   const session = useSession();
   const isAdmin = session?.role === "school_admin";
@@ -237,12 +239,12 @@ function TeachersTab() {
                     <span className="font-semibold">{teacher.fullName}</span>
                   </div>
                 </td>
-                <td>{teacher.role}</td>
+                <td>{t(teacher.role)}</td>
                 <td>{(teacher.subjects ?? []).map(subjectName).join(", ") || "—"}</td>
                 <td>{(teacher.classIds ?? []).map(className).join(", ") || "—"}</td>
                 <td>{teacher.phone || "—"}</td>
                 {!isMadrasa && <td>{teacher.email || "—"}</td>}
-                <td className="text-right">
+                <td className="text-end">
                   <Button variant="outline" size="sm" onClick={() => setViewing(teacher)}>
                     <Eye className="size-4" /> {t("View")}
                   </Button>
@@ -270,6 +272,7 @@ function TeachersTab() {
  */
 function TeacherDetail({ teacher, isAdmin }: { teacher: Employee; isAdmin: boolean }) {
   const t = useT();
+  const errorText = useErrorText();
   const s = useAppState();
   const ownEmployee = useOwnEmployee(s);
   const [uploading, setUploading] = useState(false);
@@ -344,7 +347,7 @@ function TeacherDetail({ teacher, isAdmin }: { teacher: Employee; isAdmin: boole
         <div className="min-w-0">
           <div className="font-bold">{teacher.fullName}</div>
           <div className="text-sm text-muted-foreground">
-            {teacher.role}
+            {t(teacher.role)}
             {(teacher.classIds ?? []).length > 0 &&
               ` · ${(teacher.classIds ?? []).map(className).join(", ")}`}
           </div>
@@ -370,7 +373,7 @@ function TeacherDetail({ teacher, isAdmin }: { teacher: Employee; isAdmin: boole
         {rows.map(([label, value]) => (
           <div key={label} className="flex justify-between gap-4 border-t pt-2">
             <dt className="text-muted-foreground">{label}</dt>
-            <dd className="text-right font-semibold">{value}</dd>
+            <dd className="text-end font-semibold">{value}</dd>
           </div>
         ))}
       </dl>
@@ -396,6 +399,7 @@ const STATUS_BUTTON_STYLE: Record<StaffAttendanceStatus, string> = {
 
 function TeacherAttendance() {
   const t = useT();
+  const errorText = useErrorText();
   const s = useAppState();
   const session = useSession();
   const isAdmin = session?.role === "school_admin";
@@ -644,7 +648,7 @@ function TeacherAttendance() {
                     <td className="font-semibold">
                       {employee.fullName}
                       <div className="text-xs font-normal text-muted-foreground">
-                        {employee.role}
+                        {t(employee.role)}
                       </div>
                     </td>
                     <td className="text-center font-bold">{present}</td>
@@ -666,6 +670,7 @@ function TeacherAttendance() {
 
 function AssignmentsTab() {
   const t = useT();
+  const errorText = useErrorText();
   const s = useAppState();
   const session = useSession();
   const isAdmin = session?.role === "school_admin";
@@ -777,9 +782,7 @@ function AssignmentsTab() {
           if (result.queued > 0) toast.success(t("Homework message queued for the guardian."));
         })
         .catch((error) => {
-          toast.error(
-            error instanceof Error ? error.message : t("Could not queue homework message."),
-          );
+          toast.error(errorText(error, "Could not queue homework message."));
         });
     }
   }
@@ -937,7 +940,7 @@ function AssignmentsTab() {
                             <tr>
                               <th>{t("Student")}</th>
                               <th>{t("Status")}</th>
-                              <th className="text-right">{t("Submitted?")}</th>
+                              <th className="text-end">{t("Submitted?")}</th>
                             </tr>
                           </thead>
                           <tbody>

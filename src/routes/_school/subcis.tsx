@@ -20,7 +20,7 @@ import { update, useAppState, useSession } from "@/lib/store";
 import {
   formatSubcisPortion,
   formatSubcisRange,
-  surahValue,
+  surahLabel,
   SURAHS,
   validateSubcisRange,
 } from "@/lib/surahs";
@@ -68,7 +68,7 @@ function SubcisPage() {
     if (surah)
       toast.error(
         t("{surah} has {count} ayahs — enter an ayah from 1 to {count}.", {
-          surah: `${surah.arabic} (${surah.somali})`,
+          surah: surah.arabic,
           count: surah.ayahs,
         }),
       );
@@ -157,7 +157,7 @@ function SubcisPage() {
               <option value="">{t("Select surah")}</option>
               {SURAHS.map((surah) => (
                 <option key={surah.number} value={surah.number}>
-                  {surahValue(surah)}
+                  {surahLabel(surah)}
                 </option>
               ))}
             </NativeSelect>
@@ -179,7 +179,7 @@ function SubcisPage() {
               <option value="">{t("Select surah")}</option>
               {SURAHS.map((surah) => (
                 <option key={surah.number} value={surah.number}>
-                  {surahValue(surah)}
+                  {surahLabel(surah)}
                 </option>
               ))}
             </NativeSelect>

@@ -39,13 +39,15 @@ import {
   fillBulkTemplate,
   invoiceMessage,
   monthLabel,
+  MADRASA_BULK_TEMPLATES,
   outstandingGuardians,
+  resolveBulkTemplate,
   senderName,
   studentBalance,
   whatsappLink,
   type BulkMessageKind,
 } from "@/lib/bulk-messages";
-import { useT } from "@/lib/i18n";
+import { useLanguage, useT, useErrorText } from "@/lib/i18n";
 import { examsInSet, examSetNames } from "@/lib/report-card";
 import { round2, summarizeInvoice } from "@/lib/school";
 import { update, useAppState } from "@/lib/store";
@@ -60,6 +62,7 @@ type Tab = "write" | "absent" | "invoices" | "exams" | "templates" | "log";
 
 function MessagesPage() {
   const t = useT();
+  const errorText = useErrorText();
   const [tab, setTab] = useState<Tab>("write");
   // Phase 7 (item 15c): on the 1st of the month, offer invoice reminders.
   const isFirstOfMonth = todayISO().endsWith("-01");
@@ -108,7 +111,7 @@ function MessagesPage() {
 }
 
 /** The existing one-by-one composer (unchanged behaviour, translated). */
-function fillTemplate(body: string, s: AppState, studentId: string): string {
+function fillTemplate(body: string, s: AppState, studentId: string, ar = false): string {
   const st = s.students.find((x) => x.id === studentId);
   if (!st) return body;
   const balance = round2(
@@ -117,14 +120,16 @@ function fillTemplate(body: string, s: AppState, studentId: string): string {
       .reduce((a, i) => a + summarizeInvoice(i, s.payments).balance, 0),
   );
   return body
-    .replaceAll("{guardian}", st.guardianName || "Parent")
+    .replaceAll("{guardian}", st.guardianName || (ar ? "ولي الأمر" : "Parent"))
     .replaceAll("{student}", st.fullName)
     .replaceAll("{balance}", money(balance))
-    .replaceAll("{school}", s.school.name || "the school");
+    .replaceAll("{school}", s.school.name || (ar ? "المدرسة" : "the school"));
 }
 
 function WriteMessage() {
   const t = useT();
+  const { lang } = useLanguage();
+  const errorText = useErrorText();
   const s = useAppState();
   const [studentId, setStudentId] = useState("");
   const [body, setBody] = useState("");
@@ -150,11 +155,12 @@ function WriteMessage() {
     const st = sRef.current;
     const student = st.students.find((x) => x.id === studentId);
     if (!student) return;
-    const template = st.bulkTemplates?.[reason] ?? DEFAULT_BULK_TEMPLATES[reason];
+    const template = resolveBulkTemplate(reason, st.bulkTemplates?.[reason]);
+    const ar = resolveBulkTemplate(reason, undefined) === MADRASA_BULK_TEMPLATES[reason];
     const common = {
-      guardian: student.guardianName || "Parent",
+      guardian: student.guardianName || (ar ? "ولي الأمر" : "Parent"),
       student: student.fullName,
-      school: st.school.name || "the school",
+      school: st.school.name || (ar ? "المدرسة" : "the school"),
       sender: senderName(st),
     };
     let filled = "";
@@ -277,7 +283,7 @@ function WriteMessage() {
                 value=""
                 onChange={(e) => {
                   const found = s.templates.find((x) => x.id === e.target.value);
-                  if (found) setBody(fillTemplate(found.body, s, studentId));
+                  if (found) setBody(fillTemplate(found.body, s, studentId, lang === "ar"));
                 }}
               >
                 <option value="">{t("Choose a template…")}</option>
@@ -498,6 +504,7 @@ function BulkRow({
   onToggle?: (() => void) | undefined;
 }) {
   const t = useT();
+  const errorText = useErrorText();
   const s = useAppState();
   const [editing, setEditing] = useState(false);
   const entry = bulkEntry(s, kind, row.studentId, aboutDate);
@@ -608,6 +615,7 @@ function BulkList({
   ) => Promise<void> | void;
 }) {
   const t = useT();
+  const errorText = useErrorText();
   const s = useAppState();
   // Edited message texts, keyed by student. Remounted (via key) when the list changes.
   const [texts, setTexts] = useState<Record<string, string>>(() =>
@@ -657,10 +665,10 @@ function BulkList({
         {title} ({rows.length})
       </CardTitle>
       <div className="relative mb-3">
-        <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+        <Search className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
         <Input
-          className="h-10 pl-9"
-          placeholder="Search student or guardian"
+          className="h-10 ps-9"
+          placeholder={t("Search student or guardian")}
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
@@ -752,6 +760,7 @@ function BulkList({
 
 function AbsentReport() {
   const t = useT();
+  const errorText = useErrorText();
   const s = useAppState();
   const [date, setDate] = useState(todayISO());
   const [classId, setClassId] = useState("");
@@ -833,6 +842,7 @@ function AbsentReport() {
 
 function InvoiceReminders() {
   const t = useT();
+  const errorText = useErrorText();
   const s = useAppState();
   const [month, setMonth] = useState(todayISO().slice(0, 7));
   const rows = useMemo(() => outstandingGuardians(s), [s]);
@@ -864,7 +874,7 @@ function InvoiceReminders() {
         );
       }
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : t("Could not queue invoice reminders."));
+      toast.error(errorText(error, "Could not queue invoice reminders."));
     }
   };
 
@@ -909,6 +919,7 @@ type ExamMode = "single" | "all";
 
 function ExamMessages() {
   const t = useT();
+  const errorText = useErrorText();
   const s = useAppState();
   const [mode, setMode] = useState<ExamMode>("single");
   const sorted = useMemo(
@@ -982,7 +993,7 @@ function ExamMessages() {
         );
       }
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : t("Could not queue exam result SMS."));
+      toast.error(errorText(error, "Could not queue exam result SMS."));
     }
   };
 
@@ -1078,9 +1089,17 @@ function ExamMessages() {
 
 function BulkTemplates() {
   const t = useT();
+  const errorText = useErrorText();
+  const { lang } = useLanguage();
   const s = useAppState();
   const [sender, setSender] = useState(s.messageSenderName ?? "");
-  const [tpls, setTpls] = useState(s.bulkTemplates ?? DEFAULT_BULK_TEMPLATES);
+  // Phase 37: in a madrasa (Arabic) the untouched Somali defaults show
+  // as the Arabic defaults; saving stores the Arabic text.
+  const [tpls, setTpls] = useState(() => ({
+    absent: resolveBulkTemplate("absent", s.bulkTemplates?.absent),
+    invoice: resolveBulkTemplate("invoice", s.bulkTemplates?.invoice),
+    exam: resolveBulkTemplate("exam", s.bulkTemplates?.exam),
+  }));
 
   function save() {
     update((x) => ({ ...x, bulkTemplates: tpls, messageSenderName: sender.trim() }));
@@ -1132,7 +1151,13 @@ function BulkTemplates() {
                 size="sm"
                 variant="outline"
                 onClick={() =>
-                  setTpls((v) => ({ ...v, [sec.kind]: DEFAULT_BULK_TEMPLATES[sec.kind] }))
+                  setTpls((v) => ({
+                    ...v,
+                    [sec.kind]:
+                      lang === "ar"
+                        ? MADRASA_BULK_TEMPLATES[sec.kind]
+                        : DEFAULT_BULK_TEMPLATES[sec.kind],
+                  }))
                 }
               >
                 {t("Reset to default")}
@@ -1161,6 +1186,7 @@ function BulkTemplates() {
 
 function MessageLog() {
   const t = useT();
+  const errorText = useErrorText();
   const s = useAppState();
   const [filter, setFilter] = useState<"all" | "single" | BulkMessageKind>("all");
   const [q, setQ] = useState("");
@@ -1206,10 +1232,10 @@ function MessageLog() {
         {t("Message log")} ({rows.length})
       </CardTitle>
       <div className="relative mb-3">
-        <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+        <Search className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
         <Input
-          className="h-10 pl-9"
-          placeholder="Search name or phone"
+          className="h-10 ps-9"
+          placeholder={t("Search name or phone")}
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
@@ -1236,7 +1262,7 @@ function MessageLog() {
                     </span>
                   ) : null}
                   <span>
-                    {m.channel} · {formatDate(m.createdAt.slice(0, 10))}
+                    {t(m.channel)} · {formatDate(m.createdAt.slice(0, 10))}
                   </span>
                 </span>
               </div>
