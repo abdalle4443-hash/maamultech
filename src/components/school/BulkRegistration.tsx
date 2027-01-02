@@ -15,12 +15,15 @@ import {
 } from "@/lib/bulk-import";
 import { useT } from "@/lib/i18n";
 import { issueNumber } from "@/lib/school";
-import { update, useAppState } from "@/lib/store";
+import { normalizeOrgType } from "@/lib/madrasa";
+import { update, useAppState, useSession } from "@/lib/store";
 
 /** Bulk student registration from a CSV file (§10). */
 export function BulkImportDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const t = useT();
   const s = useAppState();
+  const session = useSession();
+  const isMadrasa = normalizeOrgType(session?.orgType) === "madrasa";
   const [parsed, setParsed] = useState<ParsedStudentRow[] | null>(null);
   const [fileName, setFileName] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -101,6 +104,9 @@ export function BulkImportDialog({ open, onClose }: { open: boolean; onClose: ()
             {t("Columns:")} fullName, gender, class, scholarship, sponsor, guardianName, phone,
             address, boarding, employeeSponsored.{" "}
             {t("The template includes 2 example students — replace them with your own.")}
+            {isMadrasa
+              ? ` ${t("Optional madrasa column: juz (or xifdiJuz), the memorised juz count 0–30.")}`
+              : ""}
           </p>
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" onClick={downloadTemplate}>
