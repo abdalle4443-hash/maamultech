@@ -5,6 +5,8 @@ import type { AppState, Gender, Scholarship, Student } from "./types";
  *
  * Columns (header row, case-insensitive): fullName, gender, class, scholarship,
  * sponsor, guardianName, phone, address, boarding, employeeSponsored.
+ * Phase 35 madrasa: an optional juz (or xifdiJuz / xifdi) column carries the
+ * memorised juz count 0–30. School files without it import exactly as before.
  * - class and sponsor are matched by NAME (case-insensitive).
  * - gender: Male / Female. scholarship: None / Half / Full / Free (empty = None).
  * - boarding / employeeSponsored: yes / no (empty = no).
@@ -87,6 +89,8 @@ export interface ValidStudentRow {
   address: string;
   boarding: boolean;
   employeeSponsored: boolean;
+  /** Phase 35 madrasa: memorised juz 0–30, only when the column is present. */
+  xifdiJuz?: number;
 }
 
 export interface ParsedStudentRow {
@@ -144,6 +148,15 @@ export function parseStudentsCSV(text: string, s: AppState): ParsedStudentRow[] 
       ? (s.sponsors.find((x) => x.name.toLowerCase() === sponsorName.toLowerCase())?.id ?? "")
       : null;
     if (sponsorName && !sponsorId) errors.push(`Sponsor "${sponsorName}" does not exist.`);
+    // Phase 35: optional madrasa xifdi column (juz / xifdiJuz / xifdi).
+    const juzRaw = get(row, "juz") || get(row, "xifdiJuz") || get(row, "xifdi");
+    let xifdiJuz: number | undefined;
+    if (juzRaw !== "") {
+      const n = Number(juzRaw);
+      if (!Number.isInteger(n) || n < 0 || n > 30)
+        errors.push(`Juz (xifdi) must be a whole number from 0 to 30 (got "${juzRaw}").`);
+      else xifdiJuz = n;
+    }
     const guardianName = get(row, "guardianName");
     if (!guardianName) errors.push("Guardian name is required.");
     const phone = get(row, "phone");
@@ -182,6 +195,7 @@ export function parseStudentsCSV(text: string, s: AppState): ParsedStudentRow[] 
               address: get(row, "address"),
               boarding: parseYesNo(get(row, "boarding")),
               employeeSponsored: parseYesNo(get(row, "employeeSponsored")),
+              ...(xifdiJuz !== undefined ? { xifdiJuz } : {}),
             }
           : null,
     });

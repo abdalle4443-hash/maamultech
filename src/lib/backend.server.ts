@@ -603,6 +603,7 @@ const READABLE_KEYS: Record<string, readonly string[]> = {
     "quranLessonMarks",
     "subcis",
     "subcisMarks",
+    "xifdiRecords",
     "smsProvider",
     "textbeeDeviceId",
   ],
@@ -714,6 +715,7 @@ function projectWorkspaceForRole(
       quranLessonMarks: (state.quranLessonMarks ?? []).filter((m) => classIds.has(m.classId)),
       subcis: (state.subcis ?? []).filter((x) => classIds.has(x.classId)),
       subcisMarks: (state.subcisMarks ?? []).filter((m) => studentIds.has(m.studentId)),
+      xifdiRecords: (state.xifdiRecords ?? []).filter((r) => studentIds.has(r.studentId)),
     };
   }
   if (role === "parent") {
@@ -760,6 +762,7 @@ function projectWorkspaceForRole(
       quranLessonMarks: (state.quranLessonMarks ?? []).filter((m) => ids.has(m.studentId)),
       subcis: (state.subcis ?? []).filter((x) => linkedClasses.has(x.classId)),
       subcisMarks: (state.subcisMarks ?? []).filter((m) => ids.has(m.studentId)),
+      xifdiRecords: (state.xifdiRecords ?? []).filter((r) => ids.has(r.studentId)),
       extraPayments: (state.extraPayments ?? []).filter(
         (p) => p.kind === "Customer Advance" && p.studentId !== null && ids.has(p.studentId),
       ),
@@ -798,7 +801,8 @@ function preserveRestrictedWorkspace(
         key === "assignmentSubmissions" ||
         key === "quranLessonMarks" ||
         key === "subcis" ||
-        key === "subcisMarks")
+        key === "subcisMarks" ||
+        key === "xifdiRecords")
     )
       continue;
     merged[key] = (submitted as unknown as Record<string, unknown>)[key];
@@ -882,6 +886,11 @@ function preserveRestrictedWorkspace(
     merged["subcisMarks"] = [
       ...(previous.subcisMarks ?? []).filter((m) => !assignedStudentIds.has(m.studentId)),
       ...(submitted.subcisMarks ?? []).filter((m) => assignedStudentIds.has(m.studentId)),
+    ];
+    // Phase 35: teacher updates xifdi only for assigned-class students.
+    merged["xifdiRecords"] = [
+      ...(previous.xifdiRecords ?? []).filter((r) => !assignedStudentIds.has(r.studentId)),
+      ...(submitted.xifdiRecords ?? []).filter((r) => assignedStudentIds.has(r.studentId)),
     ];
   }
   return merged as unknown as AppState;

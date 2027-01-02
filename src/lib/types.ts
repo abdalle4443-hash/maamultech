@@ -37,6 +37,10 @@ export interface Student {
   /** Madrasa (Phase 33): the surah the student is currently on
    *  ("Suuradda hadda"). Replaces juz/last-lesson fields. */
   currentSurah?: string;
+  /** Madrasa (Phase 35): juz of the Qur'aan memorised (xifdi), 0–30,
+   *  as registered/imported. Later teacher updates live in
+   *  AppState.xifdiRecords and override this starting value. */
+  xifdiJuz?: number;
   /** Bus the student rides (§11), if any. */
   busId?: string | null;
   /** Lives in school boarding (shown in the sponsored-students view). */
@@ -688,6 +692,18 @@ export interface SubcisMark {
   knew: boolean;
 }
 
+/** Phase 35 madrasa: one dated xifdi update — the student's memorised
+ *  juz count (0–30) as recorded by a teacher/admin on that date. The
+ *  latest record is the student's current xifdi; the list is the history. */
+export interface XifdiRecord {
+  id: string;
+  studentId: string;
+  classId: string;
+  juz: number;
+  date: string;
+  createdAt: string;
+}
+
 export interface AppState {
   version: 1;
   school: SchoolInfo;
@@ -785,6 +801,8 @@ export interface AppState {
   quranLessonMarks: QuranLessonMark[];
   subcis: Subcis[];
   subcisMarks: SubcisMark[];
+  /** Phase 35 madrasa xifdi updates (empty for schools). */
+  xifdiRecords: XifdiRecord[];
   /** Payments made to suppliers (Phase 3). */
   supplierPayments: SupplierPayment[];
   /** Highest number ever issued per prefix (INV, PAY, PO, S). Numbers are never

@@ -32,6 +32,7 @@ export const WRITABLE_KEYS: Record<SchoolRole, readonly string[]> = {
     "quranLessonMarks",
     "subcis",
     "subcisMarks",
+    "xifdiRecords",
   ],
   parent: [],
   student: [],

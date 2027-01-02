@@ -46,5 +46,7 @@ export function projectStudentWorkspace(state: AppState, linkedStudentIds: strin
     exams,
     invoices,
     payments,
+    // Phase 35: the student's own xifdi history only.
+    xifdiRecords: (state.xifdiRecords ?? []).filter((r) => studentIds.has(r.studentId)),
   };
 }

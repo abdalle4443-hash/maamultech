@@ -24,6 +24,7 @@ import {
   ScrollText,
   Wallet,
   BookMarked,
+  BookCheck,
   Repeat2,
 } from "lucide-react";
 
@@ -99,6 +100,16 @@ export const MODULES = [
     to: "/subcis",
     icon: Repeat2,
     tone: "bg-tile-4/12 text-tile-4",
+    status: "ready",
+  },
+  {
+    key: "xifdi",
+    title: "Qur'aan Memorisation",
+    arabic: "حفظ القرآن",
+    somali: "Xifdiga Qur'aanka",
+    to: "/xifdi",
+    icon: BookCheck,
+    tone: "bg-tile-2/12 text-tile-2",
     status: "ready",
   },
   {
