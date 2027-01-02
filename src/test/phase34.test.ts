@@ -73,12 +73,12 @@ describe("Phase 34 madrasa Arabic grade levels", () => {
     expect(madrasaGradeLevel((7 / 20) * 100).arabic).toBe("راسب");
   });
 
-  it("Somali UI shows the Somali label alongside the Arabic level", () => {
-    expect(madrasaGradeLabel(95, "so")).toBe("ممتاز (Aad u fiican)");
-    expect(madrasaGradeLabel(85, "so")).toBe("جيد جدا (Aad u wanaagsan)");
-    expect(madrasaGradeLabel(75, "so")).toBe("جيد (Wanaagsan)");
-    expect(madrasaGradeLabel(55, "so")).toBe("مقبول (La aqbalay)");
-    expect(madrasaGradeLabel(30, "so")).toBe("راسب (Dhacay)");
+  it("Phase 37: Arabic level only, no Somali parenthetical in any language", () => {
+    expect(madrasaGradeLabel(95, "so")).toBe("ممتاز");
+    expect(madrasaGradeLabel(85, "so")).toBe("جيد جدا");
+    expect(madrasaGradeLabel(75, "so")).toBe("جيد");
+    expect(madrasaGradeLabel(55, "so")).toBe("مقبول");
+    expect(madrasaGradeLabel(30, "so")).toBe("راسب");
     expect(madrasaGradeLabel(95, "ar")).toBe("ممتاز");
   });
 
@@ -130,19 +130,21 @@ describe("Phase 34 madrasa Arabic grade levels", () => {
   });
 });
 
-describe("Phase 34 madrasa languages Arabic + Somali only", () => {
+describe("Phase 37 madrasa is Arabic only (supersedes Phase 34)", () => {
   it("picker languages per org", () => {
-    expect(languagesForOrg("madrasa")).toEqual(["ar", "so"]);
+    expect(languagesForOrg("madrasa")).toEqual(["ar"]);
     expect(languagesForOrg("school")).toEqual(["so", "en", "ar"]);
   });
 
-  it("English falls back to Somali, or Arabic if previously chosen", () => {
-    expect(languageForOrg("en", "madrasa")).toBe("so");
-    expect(languageForOrg("en", "madrasa", null)).toBe("so");
+  it("entering a madrasa forces Arabic whatever was active; school unchanged", () => {
+    expect(languageForOrg("en", "madrasa")).toBe("ar");
+    expect(languageForOrg("en", "madrasa", null)).toBe("ar");
     expect(languageForOrg("en", "madrasa", "ar")).toBe("ar");
-    expect(languageForOrg("en", "madrasa", "so")).toBe("so");
+    expect(languageForOrg("en", "madrasa", "so")).toBe("ar");
     expect(languageForOrg("ar", "madrasa")).toBe("ar");
-    expect(languageForOrg("so", "madrasa")).toBe("so");
+    expect(languageForOrg("so", "madrasa")).toBe("ar");
     expect(languageForOrg("en", "school")).toBe("en");
+    expect(languageForOrg("so", "school")).toBe("so");
+    expect(languageForOrg("ar", "school")).toBe("ar");
   });
 });
