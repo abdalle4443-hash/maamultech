@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { addDaysISO, money, todayISO, uid } from "@/lib/format";
 import { pageHead } from "@/lib/head";
+import { useT } from "@/lib/i18n";
 import {
   invoiceTotals,
   issueNumber,
@@ -40,6 +41,7 @@ const blankLine = (): InvoiceLine => ({
 });
 
 function NewInvoicePage() {
+  const t = useT();
   const s = useAppState();
   const navigate = useNavigate();
   const { edit } = Route.useSearch();
@@ -94,7 +96,7 @@ function NewInvoicePage() {
     const errs = validateInvoice(draft);
     setErrors(errs);
     if (errs.length) {
-      toast.error("Please fix the highlighted problems.");
+      toast.error(t("Please fix the highlighted problems."));
       return;
     }
     const cleanLines = lines
@@ -134,7 +136,7 @@ function NewInvoicePage() {
             : i,
         ),
       }));
-      toast.success(`Invoice ${editing.number} updated`);
+      toast.success(t("Invoice {number} updated", { number: editing.number }));
       navigate({ to: "/invoices/$invoiceId", params: { invoiceId: editing.id } });
       return;
     }
@@ -170,23 +172,23 @@ function NewInvoicePage() {
         ],
       };
     });
-    toast.success(`Invoice ${number} saved`);
+    toast.success(t("Invoice {number} saved", { number }));
     navigate({ to: "/invoices/$invoiceId", params: { invoiceId: id } });
   }
 
   function discard() {
-    if (dirty && !window.confirm("Discard this invoice? Your changes will be lost.")) return;
+    if (dirty && !window.confirm(t("Discard this invoice? Your changes will be lost."))) return;
     navigate({ to: "/invoices" });
   }
 
   if (edit && !editing) {
     return (
-      <PageShell module="invoices" title="Invoice not found" backTo="invoices">
+      <PageShell module="invoices" title={t("Invoice not found")} backTo="invoices">
         <Card>
           <p className="text-sm text-muted-foreground">
-            This invoice does not exist (it may have been deleted).{" "}
+            {t("This invoice does not exist (it may have been deleted).")}{" "}
             <Link to="/invoices" className="font-semibold text-primary">
-              Back to invoices
+              {t("Back to invoices")}
             </Link>
           </p>
         </Card>
@@ -197,25 +199,25 @@ function NewInvoicePage() {
   return (
     <PageShell
       module="invoices"
-      title={editing ? `Edit ${editing.number}` : "New Invoice"}
+      title={editing ? t("Edit {number}", { number: editing.number }) : t("New Invoice")}
       backTo="invoices"
       description={
         editing
-          ? "Changes keep the same invoice number and payments."
-          : `Will be saved as ${nextNo}.`
+          ? t("Changes keep the same invoice number and payments.")
+          : t("Will be saved as {number}.", { number: nextNo })
       }
       actions={
         <Button variant="outline" onClick={() => window.print()}>
-          <Printer /> Print
+          <Printer /> {t("Print")}
         </Button>
       }
     >
       <Card>
-        <CardTitle>Invoice details</CardTitle>
+        <CardTitle>{t("Invoice details")}</CardTitle>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <Field label="Student" required>
             <NativeSelect value={studentId} onChange={(e) => chooseStudent(e.target.value)}>
-              <option value="">Choose a student</option>
+              <option value="">{t("Choose a student")}</option>
               {s.students
                 .slice()
                 .sort((a, b) => a.fullName.localeCompare(b.fullName))
@@ -288,21 +290,21 @@ function NewInvoicePage() {
           right={
             s.services.length === 0 ? (
               <Link to="/services" className="text-sm font-semibold text-primary">
-                Add services
+                {t("Add services")}
               </Link>
             ) : undefined
           }
         >
-          Invoice Lines
+          {t("Invoice Lines")}
         </CardTitle>
         <div className="hidden grid-cols-[1.3fr_1.6fr_0.7fr_0.6fr_0.8fr_0.6fr_0.8fr_auto] gap-2 border-b pb-2 text-xs font-bold uppercase tracking-wide text-muted-foreground lg:grid">
-          <span>Service</span>
-          <span>Description</span>
-          <span>Unit</span>
-          <span>Quantity</span>
-          <span>Unit Price</span>
-          <span>Tax %</span>
-          <span className="text-right">Amount</span>
+          <span>{t("Service")}</span>
+          <span>{t("Description")}</span>
+          <span>{t("Unit")}</span>
+          <span>{t("Quantity")}</span>
+          <span>{t("Unit Price")}</span>
+          <span>{t("Tax %")}</span>
+          <span className="text-end">{t("Amount")}</span>
           <span className="w-9" />
         </div>
         <div className="divide-y">
@@ -312,14 +314,16 @@ function NewInvoicePage() {
               className="grid grid-cols-2 gap-2 py-3 lg:grid-cols-[1.3fr_1.6fr_0.7fr_0.6fr_0.8fr_0.6fr_0.8fr_auto] lg:items-center"
             >
               <div className="col-span-2 flex items-center justify-between lg:hidden">
-                <span className="text-xs font-bold text-muted-foreground">Line {i + 1}</span>
+                <span className="text-xs font-bold text-muted-foreground">
+                  {t("Line {index}", { index: i + 1 })}
+                </span>
               </div>
               <LineCell label="Service" className="col-span-2 lg:col-span-1">
                 <NativeSelect
                   value={l.serviceId ?? ""}
                   onChange={(e) => chooseService(l.id, e.target.value)}
                 >
-                  <option value="">— Custom —</option>
+                  <option value="">{t("— Custom —")}</option>
                   {s.services.map((sv) => (
                     <option key={sv.id} value={sv.id}>
                       {sv.name}
@@ -375,7 +379,7 @@ function NewInvoicePage() {
                   onChange={(e) => setLine(l.id, { taxPct: Number(e.target.value) })}
                 />
               </LineCell>
-              <LineCell label="Amount" className="lg:text-right">
+              <LineCell label="Amount" className="lg:text-end">
                 <div className="flex h-10 items-center font-bold lg:justify-end">
                   {money(lineAmount(l))}
                 </div>
@@ -386,7 +390,7 @@ function NewInvoicePage() {
                   size="icon"
                   variant="ghost"
                   className="text-destructive"
-                  aria-label={`Remove line ${i + 1}`}
+                  aria-label={t("Remove line {index}", { index: i + 1 })}
                   disabled={lines.length === 1}
                   onClick={() => {
                     setDirty(true);
@@ -405,15 +409,15 @@ function NewInvoicePage() {
           className="mt-2"
           onClick={() => setLines((ls) => [...ls, blankLine()])}
         >
-          <Plus /> Add Line
+          <Plus /> {t("Add Line")}
         </Button>
 
-        <div className="mt-5 ml-auto max-w-xs space-y-2 text-sm">
+        <div className="mt-5 ms-auto max-w-xs space-y-2 text-sm">
           <Row label="Sub Total" value={money(totals.subTotal)} />
           <div className="flex items-center justify-between gap-3">
-            <span className="text-muted-foreground">Discount</span>
+            <span className="text-muted-foreground">{t("Discount")}</span>
             <Input
-              className="h-9 w-28 text-right"
+              className="h-9 w-28 text-end"
               type="number"
               inputMode="decimal"
               min="0"
@@ -427,7 +431,7 @@ function NewInvoicePage() {
           </div>
           <Row label="Tax" value={money(totals.tax)} />
           <div className="flex justify-between border-t pt-2 text-base font-extrabold">
-            <span>Total</span>
+            <span>{t("Total")}</span>
             <span>{money(totals.total)}</span>
           </div>
         </div>
@@ -438,7 +442,7 @@ function NewInvoicePage() {
           className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive"
           role="alert"
         >
-          <ul className="list-disc pl-5">
+          <ul className="list-disc ps-5">
             {errors.map((e) => (
               <li key={e}>{e}</li>
             ))}
@@ -448,10 +452,10 @@ function NewInvoicePage() {
 
       <div className="sticky bottom-0 -mx-3 flex justify-end gap-2 border-t bg-background/95 px-3 py-3 backdrop-blur sm:static sm:mx-0 sm:border-0 sm:bg-transparent sm:p-0">
         <Button variant="outline" className="h-10" onClick={discard}>
-          Discard
+          {t("Discard")}
         </Button>
         <Button className="h-10 px-8" onClick={save}>
-          Save
+          {t("Save")}
         </Button>
       </div>
     </PageShell>
@@ -467,10 +471,11 @@ function LineCell({
   children: ReactNode;
   className?: string;
 }) {
+  const t = useT();
   return (
     <label className={className}>
       <span className="mb-1 block text-xs font-semibold text-muted-foreground lg:hidden">
-        {label}
+        {t(label)}
       </span>
       {children}
     </label>
@@ -478,9 +483,10 @@ function LineCell({
 }
 
 function Row({ label, value }: { label: string; value: string }) {
+  const t = useT();
   return (
     <div className="flex justify-between">
-      <span className="text-muted-foreground">{label}</span>
+      <span className="text-muted-foreground">{t(label)}</span>
       <span className="font-semibold">{value}</span>
     </div>
   );

@@ -2,12 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Printer } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 
-import {
-  Card,
-  CardTitle,
-  Field,
-  PageShell,
-} from "@/components/school/ui";
+import { Card, CardTitle, Field, PageShell } from "@/components/school/ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { money, todayISO } from "@/lib/format";
@@ -35,7 +30,7 @@ function InvoicingDashboardPage() {
   return (
     <PageShell
       module="invoices"
-      title="Invoicing dashboard"
+      title={t("Invoicing dashboard")}
       backTo="invoices"
       description={t("Monthly invoicing totals for this school.")}
       actions={
@@ -109,11 +104,12 @@ function Stat({
   hint?: string;
   tone?: string;
 }) {
+  const t = useT();
   return (
     <div className="block rounded-xl border bg-card p-3 shadow-card sm:p-4">
-      <div className="text-xs font-semibold text-muted-foreground">{label}</div>
+      <div className="text-xs font-semibold text-muted-foreground">{t(label)}</div>
       <div className={cn("mt-1 text-xl font-extrabold sm:text-2xl", tone)}>{value}</div>
-      {hint && <div className="text-xs text-muted-foreground">{hint}</div>}
+      {hint && <div className="text-xs text-muted-foreground">{t(hint)}</div>}
     </div>
   );
 }

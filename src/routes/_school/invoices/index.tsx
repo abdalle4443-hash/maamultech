@@ -57,7 +57,7 @@ function InvoicesPage() {
         return {
           inv,
           sum: summarizeInvoice(inv, s.payments),
-          student: st?.fullName ?? "Unknown student",
+          student: st?.fullName ?? t("Unknown student"),
           className: s.classes.find((c) => c.id === st?.classId)?.name ?? "—",
         };
       })
@@ -70,13 +70,22 @@ function InvoicesPage() {
           r.inv.number.toLowerCase().includes(term),
       )
       .sort((a, b) => b.inv.number.localeCompare(a.inv.number));
-  }, [s, view, q, status]);
+  }, [s, view, q, status, t]);
 
   const totalShown = round2(
     rows.reduce((a, r) => a + (view === "outstanding" ? r.sum.balance : r.sum.total), 0),
   );
 
-  const exportColumns = ["Number", "Date", "Student", "Class", "Total", "Paid", "Balance", "Status"];
+  const exportColumns = [
+    "Number",
+    "Date",
+    "Student",
+    "Class",
+    "Total",
+    "Paid",
+    "Balance",
+    "Status",
+  ].map((c) => t(c));
   const exportRows = rows.map((r) => [
     r.inv.number,
     r.inv.date,
@@ -85,7 +94,7 @@ function InvoicesPage() {
     r.sum.total,
     r.sum.paid,
     r.sum.balance,
-    r.sum.status,
+    t(r.sum.status),
   ]);
 
   return (
@@ -100,14 +109,14 @@ function InvoicesPage() {
             </Link>
           </Button>
           <Button variant="outline" asChild>
-            <Link to="/batch-invoices">Batch invoices</Link>
+            <Link to="/batch-invoices">{t("Batch invoices")}</Link>
           </Button>
           <Button variant="outline" onClick={() => window.print()}>
             <Printer /> {t("Print")}
           </Button>
           <Button asChild>
             <Link to="/invoices/new">
-              <Plus /> New Invoice
+              <Plus /> {t("New Invoice")}
             </Link>
           </Button>
         </>
@@ -126,10 +135,10 @@ function InvoicesPage() {
       <Card>
         <div className="mb-4 grid gap-2 sm:grid-cols-[2fr_1fr_auto] sm:items-center">
           <div className="relative">
-            <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Search className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
-              className="h-10 pl-9"
-              placeholder="Search student or invoice no."
+              className="h-10 ps-9"
+              placeholder={t("Search student or invoice no.")}
               value={q}
               onChange={(e) => setQ(e.target.value)}
             />
@@ -137,18 +146,20 @@ function InvoicesPage() {
           <NativeSelect
             value={status}
             onChange={(e) => setStatus(e.target.value)}
-            aria-label="Filter by status"
+            aria-label={t("Filter by status")}
           >
-            <option value="">All statuses</option>
+            <option value="">{t("All statuses")}</option>
             {(view === "outstanding" ? ["Unpaid", "Partial"] : ["Unpaid", "Partial", "Paid"]).map(
               (x) => (
-                <option key={x}>{x}</option>
+                <option key={x} value={x}>
+                  {t(x)}
+                </option>
               ),
             )}
           </NativeSelect>
-          <div className="text-sm text-muted-foreground sm:text-right">
-            {rows.length} invoice{rows.length === 1 ? "" : "s"} ·{" "}
-            {view === "outstanding" ? "Balance" : "Total"}{" "}
+          <div className="text-sm text-muted-foreground sm:text-end">
+            {t("{count} invoice(s)", { count: rows.length })} ·{" "}
+            {view === "outstanding" ? t("Balance") : t("Total")}{" "}
             <strong className="text-foreground">{money(totalShown)}</strong>
           </div>
         </div>
@@ -175,7 +186,7 @@ function InvoicesPage() {
             size="sm"
             variant="outline"
             onClick={() =>
-              downloadPDF("invoices.pdf", "Invoices", exportColumns, exportRows, {
+              downloadPDF("invoices.pdf", t("Invoices"), exportColumns, exportRows, {
                 schoolName: s.school.name,
                 logoDataUrl,
               })
@@ -189,18 +200,18 @@ function InvoicesPage() {
         </div>
         {rows.length === 0 ? (
           <EmptyState>
-            {view === "outstanding" ? "No outstanding invoices." : "No invoices yet."}
+            {view === "outstanding" ? t("No outstanding invoices.") : t("No invoices yet.")}
           </EmptyState>
         ) : (
           <TableWrap>
             <thead>
               <tr>
-                <th>Number</th>
-                <th className="hidden sm:table-cell">Date</th>
-                <th>Student</th>
-                <th className="hidden md:table-cell">Class</th>
-                <th className="text-right">{view === "outstanding" ? "Balance" : "Amount"}</th>
-                <th>Status</th>
+                <th>{t("Number")}</th>
+                <th className="hidden sm:table-cell">{t("Date")}</th>
+                <th>{t("Student")}</th>
+                <th className="hidden md:table-cell">{t("Class")}</th>
+                <th className="text-end">{view === "outstanding" ? t("Balance") : t("Amount")}</th>
+                <th>{t("Status")}</th>
                 <th />
               </tr>
             </thead>
@@ -213,7 +224,7 @@ function InvoicesPage() {
                   </td>
                   <td>{r.student}</td>
                   <td className="hidden md:table-cell">{r.className}</td>
-                  <td className="whitespace-nowrap text-right font-semibold">
+                  <td className="whitespace-nowrap text-end font-semibold">
                     {money(view === "outstanding" ? r.sum.balance : r.sum.total)}
                   </td>
                   <td>
@@ -222,7 +233,7 @@ function InvoicesPage() {
                   <td>
                     <Button size="sm" variant="outline" asChild>
                       <Link to="/invoices/$invoiceId" params={{ invoiceId: r.inv.id }}>
-                        View
+                        {t("View")}
                       </Link>
                     </Button>
                   </td>
