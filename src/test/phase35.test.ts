@@ -227,7 +227,7 @@ describe("Phase 35 parent view", () => {
       bracketSomali: "15-ka juz (11–15)",
       bracketArabic: "15 جزءاً (11–15)",
       pct: 50,
-      currentSurah: "Yusuf",
+      currentSurah: "12. يوسف (Yuusuf)", // Phase 36: legacy free text shown canonically
       updatedAt: "2027-01-02",
     });
     const app = readFileSync("src/routes/_school/application.tsx", "utf8");
