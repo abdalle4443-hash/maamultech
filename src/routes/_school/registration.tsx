@@ -34,6 +34,7 @@ import {
   xifdiBracketForJuz,
   xifdiBracketLabel,
 } from "@/lib/madrasa";
+import { formatCurrentSurah, surahOptions } from "@/lib/surahs";
 import { cn } from "@/lib/utils";
 import {
   GENDERS,
@@ -567,7 +568,7 @@ function StudentDetail({
     [t("Status"), active ? t("Active") : t("Inactive")],
     ...(isMadrasa
       ? ([
-          [t("Current surah"), student.currentSurah || "—"],
+          [t("Current surah"), formatCurrentSurah(student.currentSurah) || "—"],
           [
             t("Juz memorised (xifdi)"),
             `${t("{juz} of 30 juz", { juz: studentXifdiJuz(student, s.xifdiRecords) })} · ${xifdiBracketLabel(xifdiBracketForJuz(studentXifdiJuz(student, s.xifdiRecords)), lang)}`,
@@ -647,7 +648,8 @@ function StudentForm({ student, onDone }: { student: Student | null; onDone: () 
     guardianName: student?.guardianName ?? "",
     phone: student?.phone ?? "",
     address: student?.address ?? "",
-    currentSurah: student?.currentSurah ?? "",
+    // Phase 36: preselect the surah a legacy free-text value refers to.
+    currentSurah: formatCurrentSurah(student?.currentSurah),
     xifdiJuz: String(student ? studentXifdiJuz(student, s.xifdiRecords) : 0),
   });
   const [error, setError] = useState("");
@@ -828,12 +830,17 @@ function StudentForm({ student, onDone }: { student: Student | null; onDone: () 
       {isMadrasa ? (
         <>
           <Field label={t("Current surah")}>
-            <Input
-              className="h-10"
+            <NativeSelect
               value={f.currentSurah}
               onChange={(e) => set("currentSurah", e.target.value)}
-              placeholder={t("e.g. Al-Mulk")}
-            />
+            >
+              <option value="">{t("Select surah")}</option>
+              {surahOptions(f.currentSurah).map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </NativeSelect>
           </Field>
           <Field label={t("Juz memorised (xifdi)")}>
             <Input

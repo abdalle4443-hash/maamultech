@@ -34,6 +34,7 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
     ar: "الدرس / السورة (اختياري)",
   },
   "Current surah": { so: "Suuradda hadda", ar: "السورة الحالية" },
+  "Select surah": { so: "Dooro suuradda", ar: "اختر السورة" },
   "e.g. Al-Mulk": { so: "tusaale Al-Mulk", ar: "مثال: الملك" },
   "Knew it": { so: "Wuu gartay", ar: "عرفه" },
   "Did not know": { so: "Ma uusan garan", ar: "لم يعرفه" },
@@ -61,6 +62,23 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
   "Choose a class and write the subcis portion.": {
     so: "Fasal dooro oo qor qaybta subciska.",
     ar: "اختر فصلاً واكتب جزء السبع.",
+  },
+  // ---- Phase 36 subcis from–to ----
+  "From surah": { so: "Suuradda laga bilaabayo", ar: "سورة البداية" },
+  "From ayah": { so: "Aayadda laga bilaabayo", ar: "آية البداية" },
+  "To surah": { so: "Suuradda lagu joojinayo", ar: "سورة النهاية" },
+  "To ayah": { so: "Aayadda lagu joojinayo", ar: "آية النهاية" },
+  "Choose a class and the subcis start and end surahs.": {
+    so: "Fasal dooro, iyo suuradda laga bilaabayo iyo tan lagu joojinayo.",
+    ar: "اختر فصلاً وسورة بداية السبع وسورة نهايته.",
+  },
+  "{surah} has {count} ayahs — enter an ayah from 1 to {count}.": {
+    so: "{surah} waxay leedahay {count} aayadood — geli aayad 1 ilaa {count}.",
+    ar: "سورة {surah} فيها {count} آية — أدخل آية من 1 إلى {count}.",
+  },
+  "The subcis end must be at or after its start.": {
+    so: "Meesha lagu joojinayo waa inay la mid noqotaa ama ka dambaysaa meesha laga bilaabayo.",
+    ar: "نهاية السبع يجب أن تكون عند البداية أو بعدها.",
   },
   "No subcis for this class yet — add one above.": {
     so: "Fasalkan subcis weli ma leh — kor ku dar.",

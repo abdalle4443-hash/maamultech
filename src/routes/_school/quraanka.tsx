@@ -19,6 +19,7 @@ import { todayISO, uid } from "@/lib/format";
 import { pageHead } from "@/lib/head";
 import { useT } from "@/lib/i18n";
 import { update, useAppState } from "@/lib/store";
+import { formatCurrentSurah } from "@/lib/surahs";
 
 export const Route = createFileRoute("/_school/quraanka")({
   head: () => pageHead("Qur'aanka", "Daily Qur'aan lesson marks."),
@@ -114,7 +115,9 @@ function QuraankaPage() {
                     <div className="font-semibold">{st.fullName}</div>
                     <div className="text-xs text-muted-foreground">
                       {st.admissionNo}
-                      {st.currentSurah ? ` · ${t("Current surah")}: ${st.currentSurah}` : ""}
+                      {st.currentSurah
+                        ? ` · ${t("Current surah")}: ${formatCurrentSurah(st.currentSurah)}`
+                        : ""}
                     </div>
                   </div>
                   <div className="flex gap-2">

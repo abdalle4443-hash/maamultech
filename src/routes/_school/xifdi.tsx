@@ -26,6 +26,7 @@ import {
   xifdiBracketLabel,
 } from "@/lib/madrasa";
 import { isTeacherEmployee } from "@/lib/school";
+import { formatCurrentSurah } from "@/lib/surahs";
 import { update, useAppState } from "@/lib/store";
 import type { Student } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -210,7 +211,9 @@ function XifdiRow({ student, onRecord }: { student: Student; onRecord: (juz: num
           <div className="text-xs text-muted-foreground">
             {student.admissionNo} · {t("Class")}: {className}
             {teachers ? ` · ${t("Teacher")}: ${teachers}` : ""}
-            {student.currentSurah ? ` · ${t("Current surah")}: ${student.currentSurah}` : ""}
+            {student.currentSurah
+              ? ` · ${t("Current surah")}: ${formatCurrentSurah(student.currentSurah)}`
+              : ""}
           </div>
           <div className="mt-1 text-sm font-bold">
             {t("{juz} of 30 juz", { juz })} · {xifdiBracketLabel(bracket, lang)}

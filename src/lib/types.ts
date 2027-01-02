@@ -35,7 +35,8 @@ export interface Student {
   phone: string;
   address: string;
   /** Madrasa (Phase 33): the surah the student is currently on
-   *  ("Suuradda hadda"). Replaces juz/last-lesson fields. */
+   *  ("Suuradda hadda"). Phase 36: chosen from the 114 surahs and stored
+   *  as e.g. "67. الملك (Al-Mulk)"; older free-text values still display. */
   currentSurah?: string;
   /** Madrasa (Phase 35): juz of the Qur'aan memorised (xifdi), 0–30,
    *  as registered/imported. Later teacher updates live in
@@ -679,7 +680,15 @@ export interface Subcis {
   id: string;
   classId: string;
   date: string;
+  /** Display text. Phase 36 records store the formatted from–to range
+   *  here too, so older screens/exports keep showing it; pre-Phase-36
+   *  records hold the teacher's free text and have no range fields. */
   portion: string;
+  /** Phase 36: where the subcis starts and ends (surah 1–114 + ayah). */
+  fromSurah?: number;
+  fromAyah?: number;
+  toSurah?: number;
+  toAyah?: number;
   createdBy: string;
   createdAt: string;
 }
