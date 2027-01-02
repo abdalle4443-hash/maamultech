@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { toast } from "sonner";
 
 import { queueQuranLessonMessages } from "@/lib/backend";
+import { LiiskaCasSection } from "@/components/school/LiiskaCas";
 import {
   Card,
   CardTitle,
@@ -139,6 +140,7 @@ function QuraankaPage() {
           </ul>
         )}
       </Card>
+      <LiiskaCasSection />
     </PageShell>
   );
 }

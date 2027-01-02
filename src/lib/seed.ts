@@ -66,6 +66,7 @@ export function createEmptyState(): AppState {
     quranLessonMarks: [],
     subcis: [],
     subcisMarks: [],
+    xifdiRecords: [],
     supplierPayments: [],
     counters: {},
   };

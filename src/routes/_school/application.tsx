@@ -213,6 +213,36 @@ function ApplicationPage() {
                 <Card className="lg:col-span-2">
                   <CardTitle>{t("Qur'aanka & Subcis")}</CardTitle>
                   <ul className="divide-y text-sm">
+                    <li className="py-2">
+                      <div className="flex justify-between">
+                        <span>{t("Xifdiga Qur'aanka")}</span>
+                        <span className="font-bold">
+                          {t("{juz} of 30 juz", { juz: view.xifdi.juz })} ·{" "}
+                          {lang === "ar" ? view.xifdi.bracketArabic : view.xifdi.bracketSomali}
+                          {view.xifdi.currentSurah
+                            ? ` · ${t("Current surah")}: ${view.xifdi.currentSurah}`
+                            : ""}
+                        </span>
+                      </div>
+                      <div
+                        className="mt-1 h-2 w-full overflow-hidden rounded-full bg-muted"
+                        role="progressbar"
+                        aria-valuenow={view.xifdi.juz}
+                        aria-valuemin={0}
+                        aria-valuemax={30}
+                        aria-label={t("{juz} of 30 juz", { juz: view.xifdi.juz })}
+                      >
+                        <div
+                          className="h-full rounded-full bg-green-600"
+                          style={{ width: `${view.xifdi.pct}%` }}
+                        />
+                      </div>
+                      {view.xifdi.updatedAt && (
+                        <div className="mt-1 text-xs text-muted-foreground">
+                          {t("Last updated")}: {formatDate(view.xifdi.updatedAt)}
+                        </div>
+                      )}
+                    </li>
                     <li className="flex justify-between py-2">
                       <span>{t("Qur'aan lesson")}</span>
                       <span className="font-bold">

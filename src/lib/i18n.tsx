@@ -109,6 +109,60 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
   "Add teacher": { so: "Ku dar macallin", ar: "إضافة معلم" },
   "Monthly salary": { so: "Mushaharka bisha", ar: "الراتب الشهري" },
 
+  // ---- Phase 35: madrasa xifdi (Qur'aan memorisation by juz) ----
+  "Xifdiga Qur'aanka": { so: "Xifdiga Qur'aanka", ar: "حفظ القرآن" },
+  "Students grouped by the juz they have memorised: 5, 10, 15, 20, 25, 30.": {
+    so: "Ardayda oo loo kala saaray juz-ka ay xifdiyeen: 5, 10, 15, 20, 25, 30.",
+    ar: "الطلاب مصنّفون حسب الأجزاء التي حفظوها: 5، 10، 15، 20، 25، 30.",
+  },
+  "Juz memorised (xifdi)": { so: "Juz-ka xifdiga", ar: "أجزاء الحفظ" },
+  "Juz memorised, 0 to 30": {
+    so: "Juz-ka la xifdiyay, 0 ilaa 30",
+    ar: "الأجزاء المحفوظة، من 0 إلى 30",
+  },
+  "Enter a whole number from 0 to 30 for the memorised juz.": {
+    so: "Juz-ka xifdiga geli tiro buuxda oo 0 ilaa 30 ah.",
+    ar: "أدخل عدداً صحيحاً من 0 إلى 30 لأجزاء الحفظ.",
+  },
+  "{juz} of 30 juz": { so: "{juz} ka mid ah 30 juz", ar: "{juz} من 30 جزءاً" },
+  "All brackets": { so: "Dhammaan qaybaha", ar: "كل الفئات" },
+  "Search student name": { so: "Raadi magaca ardayga", ar: "ابحث عن اسم الطالب" },
+  "No students in this bracket yet.": {
+    so: "Qaybtan arday weli ma leh.",
+    ar: "لا يوجد طلاب في هذه الفئة بعد.",
+  },
+  "No students match.": { so: "Arday la mid ah ma jiraan.", ar: "لا يوجد طلاب مطابقون." },
+  "+1 juz": { so: "+1 juz", ar: "+1 جزء" },
+  "Xifdi updated": { so: "Xifdigii waa cusboonaaday", ar: "تم تحديث الحفظ" },
+  "Last updated": { so: "Markii ugu dambaysay", ar: "آخر تحديث" },
+  "Memorised the whole Qur'aan (30 juz)": {
+    so: "Qur'aanka oo dhan wuu xifdiyay (30 juz)",
+    ar: "حفظ القرآن كاملاً (30 جزءاً)",
+  },
+  "Optional madrasa column: juz (or xifdiJuz), the memorised juz count 0–30.": {
+    so: "Tiir ikhtiyaari ah oo madrasada ah: juz (ama xifdiJuz), tirada juz-ka la xifdiyay 0–30.",
+    ar: "عمود اختياري للمدرسة: juz (أو xifdiJuz)، عدد الأجزاء المحفوظة 0–30.",
+  },
+
+  // ---- Phase 35: Liiska Cas (red list) ----
+  "Liiska Cas": { so: "Liiska Cas", ar: "القائمة الحمراء" },
+  "Students who did not know the lesson, or were absent, 2 or more days this week (Sabti–Khamiis).":
+    {
+      so: "Ardayda casharka garan waayay, ama maqnaa, 2 maalmood ama ka badan todobaadkan (Sabti–Khamiis).",
+      ar: "الطلاب الذين لم يعرفوا الدرس، أو غابوا، يومين أو أكثر هذا الأسبوع (السبت–الخميس).",
+    },
+  "Casharka garan waayay (2+ maalmood)": {
+    so: "Casharka garan waayay (2+ maalmood)",
+    ar: "لم يعرف الدرس (يومان أو أكثر)",
+  },
+  "Maqnaa (2+ maalmood)": { so: "Maqnaa (2+ maalmood)", ar: "غائب (يومان أو أكثر)" },
+  "{count} maalmood": { so: "{count} maalmood", ar: "{count} أيام" },
+  "Liiska cas cidna kuma jirto todobaadkan.": {
+    so: "Liiska cas cidna kuma jirto todobaadkan.",
+    ar: "لا أحد في القائمة الحمراء هذا الأسبوع.",
+  },
+  Guardian: { so: "Waalid", ar: "ولي الأمر" },
+
   // ---- Phase 34: madrasa services, batch invoices, grade levels ----
   Excellent: { so: "Aad u fiican", ar: "ممتاز" },
   "Very good": { so: "Aad u wanaagsan", ar: "جيد جدا" },

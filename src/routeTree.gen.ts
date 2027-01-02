@@ -42,6 +42,7 @@ import { Route as SchoolSubcisRouteImport } from './routes/_school/subcis'
 import { Route as SchoolTeachersRouteImport } from './routes/_school/teachers'
 import { Route as SchoolTimetableRouteImport } from './routes/_school/timetable'
 import { Route as SchoolUsersRouteImport } from './routes/_school/users'
+import { Route as SchoolXifdiRouteImport } from './routes/_school/xifdi'
 import { Route as InviteTokenRouteImport } from './routes/invite.$token'
 import { Route as SchoolInvoicesIndexRouteImport } from './routes/_school/invoices/index'
 import { Route as SchoolInvoicesInvoiceIdRouteImport } from './routes/_school/invoices/$invoiceId'
@@ -212,6 +213,11 @@ const SchoolUsersRoute = SchoolUsersRouteImport.update({
   path: '/users',
   getParentRoute: () => SchoolRoute,
 } as any)
+const SchoolXifdiRoute = SchoolXifdiRouteImport.update({
+  id: '/xifdi',
+  path: '/xifdi',
+  getParentRoute: () => SchoolRoute,
+} as any)
 const InviteTokenRoute = InviteTokenRouteImport.update({
   id: '/invite/$token',
   path: '/invite/$token',
@@ -271,6 +277,7 @@ export interface FileRoutesByFullPath {
   '/teachers': typeof SchoolTeachersRoute
   '/timetable': typeof SchoolTimetableRoute
   '/users': typeof SchoolUsersRoute
+  '/xifdi': typeof SchoolXifdiRoute
   '/invite/$token': typeof InviteTokenRoute
   '/invoices/$invoiceId': typeof SchoolInvoicesInvoiceIdRoute
   '/invoices/dashboard': typeof SchoolInvoicesDashboardRoute
@@ -310,6 +317,7 @@ export interface FileRoutesByTo {
   '/teachers': typeof SchoolTeachersRoute
   '/timetable': typeof SchoolTimetableRoute
   '/users': typeof SchoolUsersRoute
+  '/xifdi': typeof SchoolXifdiRoute
   '/invite/$token': typeof InviteTokenRoute
   '/invoices/$invoiceId': typeof SchoolInvoicesInvoiceIdRoute
   '/invoices/dashboard': typeof SchoolInvoicesDashboardRoute
@@ -351,6 +359,7 @@ export interface FileRoutesById {
   '/_school/teachers': typeof SchoolTeachersRoute
   '/_school/timetable': typeof SchoolTimetableRoute
   '/_school/users': typeof SchoolUsersRoute
+  '/_school/xifdi': typeof SchoolXifdiRoute
   '/invite/$token': typeof InviteTokenRoute
   '/_school/invoices/$invoiceId': typeof SchoolInvoicesInvoiceIdRoute
   '/_school/invoices/dashboard': typeof SchoolInvoicesDashboardRoute
@@ -392,6 +401,7 @@ export interface FileRouteTypes {
     | '/teachers'
     | '/timetable'
     | '/users'
+    | '/xifdi'
     | '/invite/$token'
     | '/invoices/$invoiceId'
     | '/invoices/dashboard'
@@ -431,6 +441,7 @@ export interface FileRouteTypes {
     | '/teachers'
     | '/timetable'
     | '/users'
+    | '/xifdi'
     | '/invite/$token'
     | '/invoices/$invoiceId'
     | '/invoices/dashboard'
@@ -471,6 +482,7 @@ export interface FileRouteTypes {
     | '/_school/teachers'
     | '/_school/timetable'
     | '/_school/users'
+    | '/_school/xifdi'
     | '/invite/$token'
     | '/_school/invoices/$invoiceId'
     | '/_school/invoices/dashboard'
@@ -722,6 +734,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SchoolUsersRouteImport
       parentRoute: typeof SchoolRoute
     }
+    '/_school/xifdi': {
+      id: '/_school/xifdi'
+      path: '/xifdi'
+      fullPath: '/xifdi'
+      preLoaderRoute: typeof SchoolXifdiRouteImport
+      parentRoute: typeof SchoolRoute
+    }
     '/invite/$token': {
       id: '/invite/$token'
       path: '/invite/$token'
@@ -787,6 +806,7 @@ interface SchoolRouteChildren {
   SchoolTeachersRoute: typeof SchoolTeachersRoute
   SchoolTimetableRoute: typeof SchoolTimetableRoute
   SchoolUsersRoute: typeof SchoolUsersRoute
+  SchoolXifdiRoute: typeof SchoolXifdiRoute
   SchoolInvoicesInvoiceIdRoute: typeof SchoolInvoicesInvoiceIdRoute
   SchoolInvoicesDashboardRoute: typeof SchoolInvoicesDashboardRoute
   SchoolInvoicesNewRoute: typeof SchoolInvoicesNewRoute
@@ -820,6 +840,7 @@ const SchoolRouteChildren: SchoolRouteChildren = {
   SchoolTeachersRoute: SchoolTeachersRoute,
   SchoolTimetableRoute: SchoolTimetableRoute,
   SchoolUsersRoute: SchoolUsersRoute,
+  SchoolXifdiRoute: SchoolXifdiRoute,
   SchoolInvoicesInvoiceIdRoute: SchoolInvoicesInvoiceIdRoute,
   SchoolInvoicesDashboardRoute: SchoolInvoicesDashboardRoute,
   SchoolInvoicesNewRoute: SchoolInvoicesNewRoute,

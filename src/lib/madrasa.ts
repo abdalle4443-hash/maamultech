@@ -6,7 +6,15 @@
  * itself, and role projections in backend.server.ts filter them.
  */
 import { grade } from "./school";
-import type { AppState, AttendanceRecord, ExtraPayment, OrgType, PaymentMethod } from "./types";
+import type {
+  AppState,
+  AttendanceRecord,
+  ExtraPayment,
+  OrgType,
+  PaymentMethod,
+  Student,
+  XifdiRecord,
+} from "./types";
 import { PAYMENT_METHODS } from "./types";
 
 export function normalizeOrgType(value: unknown): OrgType {
@@ -20,6 +28,8 @@ export const MADRASA_MODULE_KEYS = [
   "quraanka",
   "attendance",
   "subcis",
+  // Phase 35: xifdi (Qur'aan memorisation) by juz brackets.
+  "xifdi",
   "exams",
   // Phase 34: a madrasa sets its monthly fee in Services and generates
   // the month's invoices per class in Batch Invoices, like a school.
@@ -49,7 +59,7 @@ export const SCHOOL_ONLY_MODULE_KEYS = [
   "activity",
 ] as const;
 
-export const MADRASA_ONLY_MODULE_KEYS = ["quraanka", "subcis"] as const;
+export const MADRASA_ONLY_MODULE_KEYS = ["quraanka", "subcis", "xifdi"] as const;
 
 export function moduleVisibleForOrg(key: string, orgType: OrgType): boolean {
   if (orgType === "madrasa") return (MADRASA_MODULE_KEYS as readonly string[]).includes(key);
@@ -64,6 +74,7 @@ export const MADRASA_ROUTES = [
   "/quraanka",
   "/attendance",
   "/subcis",
+  "/xifdi",
   "/exams",
   "/services",
   "/batch-invoices",
@@ -80,7 +91,8 @@ export const MADRASA_ROUTES = [
 ] as const;
 
 export function routeAllowedForOrg(pathname: string, orgType: OrgType): boolean {
-  if (orgType === "school") return pathname !== "/quraanka" && pathname !== "/subcis";
+  if (orgType === "school")
+    return pathname !== "/quraanka" && pathname !== "/subcis" && pathname !== "/xifdi";
   if ((MADRASA_ROUTES as readonly string[]).includes(pathname)) return true;
   // Invoice detail pages live under /invoices/<id>.
   return pathname.startsWith("/invoices/");
@@ -175,6 +187,135 @@ export function paymentMethodsForOrg(orgType: OrgType): PaymentMethod[] {
   return [...PAYMENT_METHODS];
 }
 
+/* ---------------- xifdi: Qur'aan memorisation by juz (Phase 35) ---------------- */
+
+/**
+ * Students are grouped by how many juz they have memorised, in brackets
+ * of five: the lower 5 juz (1–5), then 10 (6–10), 15, 20, 25 and 30
+ * (26–30), plus a starting group for 0 juz.
+ */
+export interface XifdiBracket {
+  key: string;
+  min: number;
+  max: number;
+  somali: string;
+  arabic: string;
+}
+
+export const XIFDI_BRACKETS: readonly XifdiBracket[] = [
+  { key: "bilow", min: 0, max: 0, somali: "Bilow (0 juz)", arabic: "البداية (0 جزء)" },
+  {
+    key: "juz-5",
+    min: 1,
+    max: 5,
+    somali: "5-ta juz ee hoose (1–5)",
+    arabic: "الأجزاء الخمسة الأولى (1–5)",
+  },
+  { key: "juz-10", min: 6, max: 10, somali: "10-ka juz (6–10)", arabic: "10 أجزاء (6–10)" },
+  { key: "juz-15", min: 11, max: 15, somali: "15-ka juz (11–15)", arabic: "15 جزءاً (11–15)" },
+  { key: "juz-20", min: 16, max: 20, somali: "20-ka juz (16–20)", arabic: "20 جزءاً (16–20)" },
+  { key: "juz-25", min: 21, max: 25, somali: "25-ka juz (21–25)", arabic: "25 جزءاً (21–25)" },
+  { key: "juz-30", min: 26, max: 30, somali: "30-ka juz (26–30)", arabic: "30 جزءاً (26–30)" },
+];
+
+/** A juz count is a whole number 0–30; anything else is clamped. */
+export function clampXifdiJuz(value: unknown): number {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.min(30, Math.max(0, Math.round(n)));
+}
+
+export function xifdiBracketForJuz(juz: number): XifdiBracket {
+  const j = clampXifdiJuz(juz);
+  return XIFDI_BRACKETS.find((b) => j >= b.min && j <= b.max) ?? XIFDI_BRACKETS[0]!;
+}
+
+export function xifdiBracketLabel(bracket: XifdiBracket, lang: GradeLabelLang = "so"): string {
+  return lang === "ar" ? bracket.arabic : bracket.somali;
+}
+
+/** Latest xifdi record for one student (date, then creation time). */
+export function latestXifdiRecord(
+  records: XifdiRecord[] | undefined,
+  studentId: string,
+): XifdiRecord | null {
+  let latest: XifdiRecord | null = null;
+  for (const r of records ?? []) {
+    if (r.studentId !== studentId) continue;
+    if (
+      !latest ||
+      r.date > latest.date ||
+      (r.date === latest.date && (r.createdAt ?? "") >= (latest.createdAt ?? ""))
+    )
+      latest = r;
+  }
+  return latest;
+}
+
+/**
+ * The student's current memorised juz count: the latest teacher/admin
+ * update wins; before any update, the value from registration/import.
+ */
+export function studentXifdiJuz(
+  student: Pick<Student, "id" | "xifdiJuz">,
+  records: XifdiRecord[] | undefined,
+): number {
+  const latest = latestXifdiRecord(records, student.id);
+  return clampXifdiJuz(latest ? latest.juz : (student.xifdiJuz ?? 0));
+}
+
+export interface XifdiGroup {
+  bracket: XifdiBracket;
+  students: Student[];
+}
+
+/** Students grouped into the juz brackets, in bracket order. */
+export function groupStudentsByXifdiBracket(
+  students: Student[],
+  records: XifdiRecord[] | undefined,
+): XifdiGroup[] {
+  const groups = XIFDI_BRACKETS.map((bracket) => ({ bracket, students: [] as Student[] }));
+  for (const student of students) {
+    const bracket = xifdiBracketForJuz(studentXifdiJuz(student, records));
+    groups.find((g) => g.bracket.key === bracket.key)!.students.push(student);
+  }
+  for (const group of groups) {
+    group.students.sort(
+      (a, b) =>
+        studentXifdiJuz(b, records) - studentXifdiJuz(a, records) ||
+        a.fullName.localeCompare(b.fullName),
+    );
+  }
+  return groups;
+}
+
+/**
+ * Record a xifdi update (immutable): appends one dated record, so the
+ * history is kept and the latest record becomes the current count.
+ */
+export function applyXifdiUpdate(
+  records: XifdiRecord[] | undefined,
+  update: {
+    id: string;
+    student: Pick<Student, "id" | "classId">;
+    juz: number;
+    date: string;
+    createdAt: string;
+  },
+): XifdiRecord[] {
+  return [
+    ...(records ?? []),
+    {
+      id: update.id,
+      studentId: update.student.id,
+      classId: update.student.classId,
+      juz: clampXifdiJuz(update.juz),
+      date: update.date,
+      createdAt: update.createdAt,
+    },
+  ];
+}
+
 /* ---------------- weekly attendance grid (Sabti–Khamiis) ---------------- */
 
 export interface WeekDay {
@@ -182,16 +323,17 @@ export interface WeekDay {
   /** 6=Sat … 4=Thu in JS getDay() terms, in display order. */
   jsDay: number;
   somali: string;
+  arabic: string;
   english: string;
 }
 
-const WEEK_DAYS: { jsDay: number; somali: string; english: string }[] = [
-  { jsDay: 6, somali: "Sabti", english: "Saturday" },
-  { jsDay: 0, somali: "Axad", english: "Sunday" },
-  { jsDay: 1, somali: "Isniin", english: "Monday" },
-  { jsDay: 2, somali: "Talaado", english: "Tuesday" },
-  { jsDay: 3, somali: "Arbaco", english: "Wednesday" },
-  { jsDay: 4, somali: "Khamiis", english: "Thursday" },
+const WEEK_DAYS: { jsDay: number; somali: string; arabic: string; english: string }[] = [
+  { jsDay: 6, somali: "Sabti", arabic: "السبت", english: "Saturday" },
+  { jsDay: 0, somali: "Axad", arabic: "الأحد", english: "Sunday" },
+  { jsDay: 1, somali: "Isniin", arabic: "الاثنين", english: "Monday" },
+  { jsDay: 2, somali: "Talaado", arabic: "الثلاثاء", english: "Tuesday" },
+  { jsDay: 3, somali: "Arbaco", arabic: "الأربعاء", english: "Wednesday" },
+  { jsDay: 4, somali: "Khamiis", arabic: "الخميس", english: "Thursday" },
 ];
 
 function iso(d: Date): string {
@@ -219,7 +361,7 @@ export function madrasaWeek(anyDateInWeek: string): WeekDay[] {
   return WEEK_DAYS.map((w, i) => {
     const d = new Date(start);
     d.setDate(start.getDate() + i);
-    return { date: iso(d), jsDay: w.jsDay, somali: w.somali, english: w.english };
+    return { date: iso(d), jsDay: w.jsDay, somali: w.somali, arabic: w.arabic, english: w.english };
   });
 }
 
@@ -259,6 +401,70 @@ export function monthAttendanceSummary(
     excused,
     pct: counted === 0 ? 100 : Math.round((present / counted) * 100),
   };
+}
+
+/* ---------------- Liiska Cas: the red list (Phase 35) ---------------- */
+
+/** Days in one madrasa week that put a student on the red list. */
+export const LIISKA_CAS_THRESHOLD = 2;
+
+export interface LiiskaCasEntry {
+  student: Student;
+  /** Distinct dates in the week, in week order. */
+  dates: string[];
+  count: number;
+}
+
+export interface LiiskaCas {
+  week: WeekDay[];
+  /** Did not know the Qur'aan lesson on 2+ days this week. */
+  lesson: LiiskaCasEntry[];
+  /** Absent on 2+ days this week (Excused/Late do not count). */
+  absent: LiiskaCasEntry[];
+}
+
+/**
+ * Liiska Cas for the Sabti–Khamiis week containing `anyDateInWeek`:
+ * a student who did not know the Qur'aan lesson (khalad) on 2 or more
+ * days, or was absent on 2 or more days, is on the red list. Friday
+ * and other weeks never count; the same day twice counts once.
+ */
+export function liiskaCas(
+  state: Pick<AppState, "students" | "attendance" | "quranLessonMarks">,
+  anyDateInWeek: string,
+  threshold: number = LIISKA_CAS_THRESHOLD,
+): LiiskaCas {
+  const week = madrasaWeek(anyDateInWeek);
+  const weekDates = new Set(week.map((d) => d.date));
+  const active = new Map(
+    (state.students ?? []).filter((st) => st.isActive !== false).map((st) => [st.id, st]),
+  );
+  const collect = (datesByStudent: Map<string, Set<string>>): LiiskaCasEntry[] =>
+    [...datesByStudent.entries()]
+      .filter(([, dates]) => dates.size >= threshold)
+      .map(([studentId, dates]) => ({
+        student: active.get(studentId)!,
+        dates: week.filter((d) => dates.has(d.date)).map((d) => d.date),
+        count: dates.size,
+      }))
+      .sort((a, b) => b.count - a.count || a.student.fullName.localeCompare(b.student.fullName));
+
+  const lessonDates = new Map<string, Set<string>>();
+  for (const mark of state.quranLessonMarks ?? []) {
+    if (mark.knew || !weekDates.has(mark.date) || !active.has(mark.studentId)) continue;
+    if (!lessonDates.has(mark.studentId)) lessonDates.set(mark.studentId, new Set());
+    lessonDates.get(mark.studentId)!.add(mark.date);
+  }
+  const absentDates = new Map<string, Set<string>>();
+  for (const record of state.attendance ?? []) {
+    if (!weekDates.has(record.date)) continue;
+    for (const [studentId, status] of Object.entries(record.entries ?? {})) {
+      if (status !== "Absent" || !active.has(studentId)) continue;
+      if (!absentDates.has(studentId)) absentDates.set(studentId, new Set());
+      absentDates.get(studentId)!.add(record.date);
+    }
+  }
+  return { week, lesson: collect(lessonDates), absent: collect(absentDates) };
 }
 
 /* ---------------- Qur'aan lesson parent notice ---------------- */
@@ -349,6 +555,16 @@ export function drawStudentAdvance(
 
 export interface ParentChildMadrasaView {
   studentId: string;
+  /** Phase 35: the child's xifdi — juz count, bracket and progress. */
+  xifdi: {
+    juz: number;
+    bracketKey: string;
+    bracketSomali: string;
+    bracketArabic: string;
+    pct: number;
+    currentSurah: string;
+    updatedAt: string | null;
+  };
   latestQuran: { date: string; knew: boolean; note: string } | null;
   latestSubcis: { date: string; portion: string; knew: boolean } | null;
   advanceBalance: number;
@@ -368,8 +584,20 @@ export function parentChildMadrasaView(state: AppState, studentId: string): Pare
       ),
     )[0];
   const subcis = subcisMark ? subcisById.get(subcisMark.subcisId) : undefined;
+  const student = (state.students ?? []).find((st) => st.id === studentId);
+  const juz = student ? studentXifdiJuz(student, state.xifdiRecords) : 0;
+  const bracket = xifdiBracketForJuz(juz);
   return {
     studentId,
+    xifdi: {
+      juz,
+      bracketKey: bracket.key,
+      bracketSomali: bracket.somali,
+      bracketArabic: bracket.arabic,
+      pct: Math.round((juz / 30) * 100),
+      currentSurah: student?.currentSurah ?? "",
+      updatedAt: latestXifdiRecord(state.xifdiRecords, studentId)?.date ?? null,
+    },
     latestQuran: quran ? { date: quran.date, knew: quran.knew, note: quran.note } : null,
     latestSubcis:
       subcis && subcisMark
