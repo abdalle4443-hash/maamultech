@@ -5,6 +5,7 @@
  * AppState like assignments do — school_id isolation is the workspace
  * itself, and role projections in backend.server.ts filter them.
  */
+import { grade } from "./school";
 import type { AppState, AttendanceRecord, ExtraPayment, OrgType, PaymentMethod } from "./types";
 import { PAYMENT_METHODS } from "./types";
 
@@ -20,6 +21,10 @@ export const MADRASA_MODULE_KEYS = [
   "attendance",
   "subcis",
   "exams",
+  // Phase 34: a madrasa sets its monthly fee in Services and generates
+  // the month's invoices per class in Batch Invoices, like a school.
+  "services",
+  "batch",
   "invoices",
   "payments",
   "mobile-money",
@@ -38,8 +43,6 @@ export const SCHOOL_ONLY_MODULE_KEYS = [
   "banking",
   "library",
   "purchasing",
-  "services",
-  "batch",
   "hr",
   "accounting",
   "files",
@@ -62,6 +65,8 @@ export const MADRASA_ROUTES = [
   "/attendance",
   "/subcis",
   "/exams",
+  "/services",
+  "/batch-invoices",
   "/invoices",
   "/invoices/dashboard",
   "/payments",
@@ -80,6 +85,85 @@ export function routeAllowedForOrg(pathname: string, orgType: OrgType): boolean 
   // Invoice detail pages live under /invoices/<id>.
   return pathname.startsWith("/invoices/");
 }
+
+/** Batch-invoice fee types. A madrasa has no buses, so the Bus Fee and
+ * Combined (school + bus) modes are school-only; Service (per class)
+ * is how a madrasa charges its monthly fee. */
+export type BatchFeeType = "service" | "bus" | "employee" | "combined";
+
+export function batchFeeTypesForOrg(orgType: OrgType): BatchFeeType[] {
+  if (orgType === "madrasa") return ["service", "employee"];
+  return ["service", "bus", "employee", "combined"];
+}
+
+/* ---------------- exam grade levels (Phase 34) ---------------- */
+
+/**
+ * Madrasa exam levels, percent-based so any max-marks total works.
+ * A school keeps its letter grades (grade() in school.ts: A≥90 … F<50);
+ * a madrasa shows the Arabic level, with the Somali label alongside
+ * when the UI language is Somali.
+ */
+export interface MadrasaGradeLevel {
+  minPct: number;
+  english: string;
+  arabic: string;
+  somali: string;
+}
+
+export const MADRASA_GRADE_LEVELS: readonly MadrasaGradeLevel[] = [
+  { minPct: 90, english: "Excellent", arabic: "ممتاز", somali: "Aad u fiican" },
+  { minPct: 80, english: "Very good", arabic: "جيد جدا", somali: "Aad u wanaagsan" },
+  { minPct: 70, english: "Good", arabic: "جيد", somali: "Wanaagsan" },
+  { minPct: 50, english: "Acceptable", arabic: "مقبول", somali: "La aqbalay" },
+  { minPct: 0, english: "Fail", arabic: "راسب", somali: "Dhacay" },
+];
+
+export function madrasaGradeLevel(pct: number): MadrasaGradeLevel {
+  return (
+    MADRASA_GRADE_LEVELS.find((l) => pct >= l.minPct) ??
+    MADRASA_GRADE_LEVELS[MADRASA_GRADE_LEVELS.length - 1]!
+  );
+}
+
+export type GradeLabelLang = "so" | "en" | "ar";
+
+export function madrasaGradeLabel(pct: number, lang: GradeLabelLang = "ar"): string {
+  const level = madrasaGradeLevel(pct);
+  return lang === "so" ? `${level.arabic} (${level.somali})` : level.arabic;
+}
+
+/** Grade shown for a percent: Arabic level in a madrasa, letter in a school. */
+export function gradeLabelForOrg(
+  pct: number,
+  orgType: OrgType,
+  lang: GradeLabelLang = "ar",
+): string {
+  return orgType === "madrasa" ? madrasaGradeLabel(pct, lang) : grade(pct);
+}
+
+/* ---------------- madrasa languages (Phase 34) ---------------- */
+
+/** A madrasa is Arabic + Somali only — no English. A school keeps all three. */
+export function languagesForOrg(orgType: OrgType): GradeLabelLang[] {
+  return orgType === "madrasa" ? ["ar", "so"] : ["so", "en", "ar"];
+}
+
+/**
+ * Language to use on entering an org: English falls back in a madrasa to
+ * the previously chosen madrasa language, else Somali.
+ */
+export function languageForOrg(
+  lang: GradeLabelLang,
+  orgType: OrgType,
+  previousMadrasaLang?: string | null,
+): GradeLabelLang {
+  if (orgType !== "madrasa" || lang !== "en") return lang;
+  return previousMadrasaLang === "ar" ? "ar" : "so";
+}
+
+/** localStorage key remembering the last Arabic/Somali choice in a madrasa. */
+export const MADRASA_LANGUAGE_STORAGE_KEY = "saafi-madrasa-language";
 
 /**
  * Payment methods in a madrasa: EVC Plus / Bank / SOS removed at the

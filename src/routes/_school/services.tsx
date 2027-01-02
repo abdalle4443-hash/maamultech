@@ -16,8 +16,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { money, uid } from "@/lib/format";
 import { pageHead } from "@/lib/head";
+import { useT } from "@/lib/i18n";
+import { normalizeOrgType } from "@/lib/madrasa";
 import { round2 } from "@/lib/school";
-import { update, useAppState } from "@/lib/store";
+import { update, useAppState, useSession } from "@/lib/store";
 
 export const Route = createFileRoute("/_school/services")({
   head: () => pageHead("Services", "Fee items and their default prices used on invoices."),
@@ -26,6 +28,10 @@ export const Route = createFileRoute("/_school/services")({
 
 function ServicesPage() {
   const s = useAppState();
+  const t = useT();
+  const session = useSession();
+  // Phase 34: madrasa sets its monthly fee here; no bus/transport defaults.
+  const isMadrasa = normalizeOrgType(session?.orgType) === "madrasa";
   const [catName, setCatName] = useState("");
   const [form, setForm] = useState({ name: "", categoryId: "", unit: "month", price: "" });
   const [q, setQ] = useState("");
@@ -57,11 +63,11 @@ function ServicesPage() {
     const price = Number(form.price);
     const categoryId = form.categoryId || s.serviceCategories[0]?.id || "";
     if (!form.name.trim() || !categoryId) {
-      toast.error("Enter a name and choose a category.");
+      toast.error(t("Enter a name and choose a category."));
       return;
     }
     if (!(price >= 0) || form.price === "") {
-      toast.error("Enter a price of 0 or more.");
+      toast.error(t("Enter a price of 0 or more."));
       return;
     }
     update((x) => ({
@@ -78,7 +84,7 @@ function ServicesPage() {
       ],
     }));
     setForm({ name: "", categoryId, unit: "month", price: "" });
-    toast.success("Service added");
+    toast.success(t("Service added"));
   }
 
   function setPrice(id: string, value: string) {
@@ -93,31 +99,35 @@ function ServicesPage() {
   return (
     <PageShell
       module="services"
-      description="Fee items (tuition, registration, uniform…) and their default prices."
+      description={
+        isMadrasa
+          ? t("Fee items (monthly fee, registration…) and their default prices.")
+          : t("Fee items (tuition, registration, uniform…) and their default prices.")
+      }
       actions={
         <Button variant="outline" onClick={() => window.print()}>
-          <Printer /> Print
+          <Printer /> {t("Print")}
         </Button>
       }
     >
       <div className="grid gap-4 lg:grid-cols-[1fr_1.5fr]">
         <div className="space-y-4">
           <Card>
-            <CardTitle>Categories</CardTitle>
+            <CardTitle>{t("Categories")}</CardTitle>
             <form onSubmit={addCategory} className="mb-3 flex gap-2">
               <Input
                 className="h-10"
-                placeholder="e.g. Transport"
+                placeholder={isMadrasa ? "e.g. Lacag Bille" : "e.g. Transport"}
                 value={catName}
                 onChange={(e) => setCatName(e.target.value)}
-                aria-label="New category"
+                aria-label={t("New category")}
               />
               <Button type="submit" className="h-10">
-                <Plus /> Add
+                <Plus /> {t("Add")}
               </Button>
             </form>
             {s.serviceCategories.length === 0 ? (
-              <EmptyState>No categories yet.</EmptyState>
+              <EmptyState>{t("No categories yet.")}</EmptyState>
             ) : (
               <ul className="divide-y rounded-lg border">
                 {s.serviceCategories.map((c) => (
@@ -138,19 +148,19 @@ function ServicesPage() {
             )}
           </Card>
           <Card>
-            <CardTitle>New service</CardTitle>
+            <CardTitle>{t("New service")}</CardTitle>
             {s.serviceCategories.length === 0 ? (
-              <EmptyState>Add a category first.</EmptyState>
+              <EmptyState>{t("Add a category first.")}</EmptyState>
             ) : (
               <form onSubmit={addService} className="grid grid-cols-2 gap-3">
-                <Field label="Name" required className="col-span-2">
+                <Field label={t("Name")} required className="col-span-2">
                   <Input
                     className="h-10"
                     value={form.name}
                     onChange={(e) => setForm({ ...form, name: e.target.value })}
                   />
                 </Field>
-                <Field label="Category" required className="col-span-2">
+                <Field label={t("Category")} required className="col-span-2">
                   <NativeSelect
                     value={form.categoryId || s.serviceCategories[0]?.id}
                     onChange={(e) => setForm({ ...form, categoryId: e.target.value })}
@@ -162,14 +172,14 @@ function ServicesPage() {
                     ))}
                   </NativeSelect>
                 </Field>
-                <Field label="Unit">
+                <Field label={t("Unit")}>
                   <Input
                     className="h-10"
                     value={form.unit}
                     onChange={(e) => setForm({ ...form, unit: e.target.value })}
                   />
                 </Field>
-                <Field label="Price (USD)" required>
+                <Field label={t("Price (USD)")} required>
                   <Input
                     className="h-10"
                     type="number"
@@ -181,35 +191,39 @@ function ServicesPage() {
                   />
                 </Field>
                 <Button type="submit" className="col-span-2 h-10">
-                  <Plus /> Add service
+                  <Plus /> {t("Add service")}
                 </Button>
               </form>
             )}
           </Card>
         </div>
         <Card>
-          <CardTitle>Services ({s.services.length})</CardTitle>
+          <CardTitle>
+            {t("Services")} ({s.services.length})
+          </CardTitle>
           <div className="relative mb-3">
             <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               className="h-10 pl-9"
-              placeholder="Search service or category"
+              placeholder={t("Search service or category")}
               value={q}
               onChange={(e) => setQ(e.target.value)}
             />
           </div>
           {services.length === 0 ? (
             <EmptyState>
-              {s.services.length === 0 ? "No services yet." : "No services match your search."}
+              {s.services.length === 0
+                ? t("No services yet.")
+                : t("No services match your search.")}
             </EmptyState>
           ) : (
             <TableWrap>
               <thead>
                 <tr>
-                  <th>Service</th>
-                  <th className="hidden sm:table-cell">Category</th>
-                  <th>Unit</th>
-                  <th>Price</th>
+                  <th>{t("Service")}</th>
+                  <th className="hidden sm:table-cell">{t("Category")}</th>
+                  <th>{t("Unit")}</th>
+                  <th>{t("Price")}</th>
                   <th />
                 </tr>
               </thead>
@@ -262,7 +276,7 @@ function ServicesPage() {
             </TableWrap>
           )}
           <p className="mt-2 text-xs text-muted-foreground">
-            Change a price and tap outside the box to save it. Old invoices are not changed.
+            {t("Change a price and tap outside the box to save it. Old invoices are not changed.")}
           </p>
         </Card>
       </div>

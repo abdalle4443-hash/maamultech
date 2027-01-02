@@ -19,7 +19,8 @@ import { Input } from "@/components/ui/input";
 import { examDeadlineFor, isExamLocked } from "@/lib/attendance-window";
 import { formatDate, todayISO, uid } from "@/lib/format";
 import { pageHead } from "@/lib/head";
-import { useT } from "@/lib/i18n";
+import { useLanguage, useT } from "@/lib/i18n";
+import { gradeLabelForOrg, normalizeOrgType } from "@/lib/madrasa";
 import {
   buildReportCards,
   classAverages,
@@ -30,7 +31,7 @@ import {
   schoolTop10,
   sortMeritCards,
 } from "@/lib/report-card";
-import { compareStudentsByAdmissionNo, grade, round2 } from "@/lib/school";
+import { compareStudentsByAdmissionNo, round2 } from "@/lib/school";
 import { update, useAppState, useSession } from "@/lib/store";
 
 export const Route = createFileRoute("/_school/exams")({
@@ -39,6 +40,13 @@ export const Route = createFileRoute("/_school/exams")({
 });
 
 type ExamsTab = "marks" | "report-cards" | "results" | "merit";
+
+/** Phase 34: madrasa grades are Arabic levels, school grades are letters. */
+function useOrgGrade() {
+  const session = useSession();
+  const { lang } = useLanguage();
+  return { orgType: normalizeOrgType(session?.orgType), lang };
+}
 
 function ExamsPage() {
   const t = useT();
@@ -226,6 +234,7 @@ function NewExam({ onCreated }: { onCreated: (id: string) => void }) {
 
 function MarksEntry({ examId, onDeleted }: { examId: string; onDeleted: () => void }) {
   const t = useT();
+  const { orgType, lang } = useOrgGrade();
   const s = useAppState();
   const session = useSession();
   const isAdmin = session?.role === "school_admin";
@@ -316,9 +325,7 @@ function MarksEntry({ examId, onDeleted }: { examId: string; onDeleted: () => vo
       ),
     }));
     toast.success(
-      reopened
-        ? t("Exam re-opened — teachers can enter marks again.")
-        : t("Exam locked again."),
+      reopened ? t("Exam re-opened — teachers can enter marks again.") : t("Exam locked again."),
     );
   }
 
@@ -360,9 +367,12 @@ function MarksEntry({ examId, onDeleted }: { examId: string; onDeleted: () => vo
       {locked && deadline && (
         <p className="mb-3 flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm font-semibold text-destructive">
           <Lock className="mt-0.5 size-4 shrink-0" />
-          {t("Marks are locked. The submission deadline was {date}. Ask the school admin to re-open this exam.", {
-            date: formatDate(deadline.deadline),
-          })}
+          {t(
+            "Marks are locked. The submission deadline was {date}. Ask the school admin to re-open this exam.",
+            {
+              date: formatDate(deadline.deadline),
+            },
+          )}
         </p>
       )}
       {!locked && deadline && (
@@ -401,7 +411,9 @@ function MarksEntry({ examId, onDeleted }: { examId: string; onDeleted: () => vo
             )}
           </div>
           <p className="mt-2 text-xs text-muted-foreground">
-            {t("After the deadline, teachers cannot enter or edit marks until you re-open the exam.")}
+            {t(
+              "After the deadline, teachers cannot enter or edit marks until you re-open the exam.",
+            )}
           </p>
         </div>
       )}
@@ -422,10 +434,10 @@ function MarksEntry({ examId, onDeleted }: { examId: string; onDeleted: () => vo
           <TableWrap>
             <thead>
               <tr>
-                <th>Student</th>
-                <th>Marks</th>
+                <th>{t("Student")}</th>
+                <th>{t("Marks")}</th>
                 <th className="text-right">%</th>
-                <th className="text-right">Grade</th>
+                <th className="text-right">{t("Grade")}</th>
               </tr>
             </thead>
             <tbody>
@@ -452,14 +464,16 @@ function MarksEntry({ examId, onDeleted }: { examId: string; onDeleted: () => vo
                       />
                     </td>
                     <td className="text-right">{pct === null ? "—" : `${pct}%`}</td>
-                    <td className="text-right font-bold">{pct === null ? "—" : grade(pct)}</td>
+                    <td className="text-right font-bold">
+                      {pct === null ? "—" : gradeLabelForOrg(pct, orgType, lang)}
+                    </td>
                   </tr>
                 );
               })}
             </tbody>
           </TableWrap>
           <Button className="mt-3 h-10" onClick={save} disabled={locked}>
-            Save marks
+            {t("Save marks")}
           </Button>
         </>
       )}
@@ -490,8 +504,9 @@ function useExamSetPicker() {
 
 function ReportCards() {
   const t = useT();
+  const { orgType, lang } = useOrgGrade();
   const { s, classId, setClassId, sets, examName, setExamName } = useExamSetPicker();
-  const cards = examName ? buildReportCards(s, classId, examName) : [];
+  const cards = examName ? buildReportCards(s, classId, examName, orgType, lang) : [];
 
   function commentKey(studentId: string) {
     return `${classId}:${examName}:${studentId}`;
@@ -585,9 +600,7 @@ function ReportCards() {
                   <td className="text-right">
                     {card.total} / {card.maxTotal}
                   </td>
-                  <td className="text-right">
-                    {card.avgPct === null ? "—" : `${card.avgPct}%`}
-                  </td>
+                  <td className="text-right">{card.avgPct === null ? "—" : `${card.avgPct}%`}</td>
                   <td className="text-right">{card.overallGrade ?? "—"}</td>
                 </tr>
               </tbody>
@@ -595,8 +608,7 @@ function ReportCards() {
           )}
           <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-sm">
             <span>
-              {t("Average")}:{" "}
-              <strong>{card.avgPct === null ? "—" : `${card.avgPct}%`}</strong>
+              {t("Average")}: <strong>{card.avgPct === null ? "—" : `${card.avgPct}%`}</strong>
             </span>
             <span>
               {t("Overall grade")}: <strong>{card.overallGrade ?? "—"}</strong>
@@ -631,10 +643,11 @@ function ReportCards() {
  *  single per-student cards (those stay on the Report cards tab). */
 function MeritList() {
   const t = useT();
+  const { orgType, lang } = useOrgGrade();
   const { s, classId, setClassId, sets, examName, setExamName } = useExamSetPicker();
   const [q, setQ] = useState("");
-  const cards = examName ? buildReportCards(s, classId, examName) : [];
-  const summary = examName ? examResultsSummary(s, classId, examName) : null;
+  const cards = examName ? buildReportCards(s, classId, examName, orgType, lang) : [];
+  const summary = examName ? examResultsSummary(s, classId, examName, orgType, lang) : null;
   const mean = classMeanScore(cards);
   const visible = filterMeritCards(sortMeritCards(cards), q);
   const subjects = cards[0]?.subjects ?? [];
@@ -751,15 +764,15 @@ function MeritList() {
   );
 }
 
-
 /* ---------------------------- Results dashboard ---------------------------- */
 
 function ResultsDashboard() {
   const t = useT();
+  const { orgType, lang } = useOrgGrade();
   const { s, classId, setClassId, sets, examName, setExamName } = useExamSetPicker();
-  const summary = examName ? examResultsSummary(s, classId, examName) : null;
+  const summary = examName ? examResultsSummary(s, classId, examName, orgType, lang) : null;
   const averages = examName ? classAverages(s, examName) : [];
-  const top10 = examName ? schoolTop10(s, examName) : [];
+  const top10 = examName ? schoolTop10(s, examName, 10, orgType, lang) : [];
 
   return (
     <div className="space-y-4">
@@ -813,8 +826,7 @@ function ResultsDashboard() {
           </div>
           <Card>
             <CardTitle>
-              {t("Class average")}:{" "}
-              {summary.classAvgPct === null ? "—" : `${summary.classAvgPct}%`}
+              {t("Class average")}: {summary.classAvgPct === null ? "—" : `${summary.classAvgPct}%`}
             </CardTitle>
             <p className="text-sm text-muted-foreground">
               {summary.className} · {summary.examName}

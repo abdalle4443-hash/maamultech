@@ -15,11 +15,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatDate, money } from "@/lib/format";
 import { pageHead } from "@/lib/head";
-import { grade, round2, sortStudentsByAdmissionNo, summarizeInvoice } from "@/lib/school";
+import { round2, sortStudentsByAdmissionNo, summarizeInvoice } from "@/lib/school";
 import { useAppState, useSession } from "@/lib/store";
 import { cn } from "@/lib/utils";
-import { normalizeOrgType, parentChildMadrasaView } from "@/lib/madrasa";
-import { useT } from "@/lib/i18n";
+import { gradeLabelForOrg, normalizeOrgType, parentChildMadrasaView } from "@/lib/madrasa";
+import { useLanguage, useT } from "@/lib/i18n";
 
 export const Route = createFileRoute("/_school/application")({
   head: () =>
@@ -30,6 +30,7 @@ export const Route = createFileRoute("/_school/application")({
 function ApplicationPage() {
   const s = useAppState();
   const t = useT();
+  const { lang } = useLanguage();
   const session = useSession();
   const isParent = session?.role === "parent";
   const [studentId, setStudentId] = useState("");
@@ -197,7 +198,8 @@ function ApplicationPage() {
                       <span className="text-muted-foreground">({formatDate(r.e.date)})</span>
                     </span>
                     <span className="font-bold">
-                      {r.mark}/{r.e.maxMarks} · {grade(r.pct)}
+                      {r.mark}/{r.e.maxMarks} ·{" "}
+                      {gradeLabelForOrg(r.pct, normalizeOrgType(session?.orgType), lang)}
                     </span>
                   </li>
                 ))}
