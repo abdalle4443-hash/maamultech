@@ -134,6 +134,7 @@ function SchoolLayout() {
         "/quraanka",
         "/attendance",
         "/subcis",
+        "/xifdi",
         "/exams",
         "/messages",
         "/timetable",
