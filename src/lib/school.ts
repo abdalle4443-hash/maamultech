@@ -12,6 +12,10 @@ import type {
   Payment,
   Student,
 } from "./types";
+import { getFormatLanguage } from "./format";
+
+/** Phase 37: validation messages in Arabic in the madrasa; English otherwise. */
+const err = (en: string, ar: string) => (getFormatLanguage() === "ar" ? ar : en);
 
 export const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
@@ -90,12 +94,20 @@ export function summarizeInvoice(inv: Invoice, payments: Payment[]): InvoiceSumm
 
 /** Returns an error message, or null when the payment may be recorded. */
 export function validatePayment(amount: number, balance: number): string | null {
-  if (!Number.isFinite(amount) || amount <= 0) return "Enter an amount greater than 0.";
+  if (!Number.isFinite(amount) || amount <= 0)
+    return err("Enter an amount greater than 0.", "أدخل مبلغاً أكبر من 0.");
   if (Math.abs(amount * 100 - Math.round(amount * 100)) > 1e-6)
-    return "Amount can have at most 2 decimal places.";
-  if (balance <= 0) return "This invoice is already fully paid.";
+    return err(
+      "Amount can have at most 2 decimal places.",
+      "يمكن أن يكون للمبلغ منزلتان عشريتان كحد أقصى.",
+    );
+  if (balance <= 0)
+    return err("This invoice is already fully paid.", "هذه الفاتورة مدفوعة بالكامل من قبل.");
   if (round2(amount) > round2(balance))
-    return `Overpayment is not allowed. The remaining balance is $${balance.toFixed(2)}.`;
+    return err(
+      `Overpayment is not allowed. The remaining balance is $${balance.toFixed(2)}.`,
+      `الدفع الزائد غير مسموح. الرصيد المتبقي $${balance.toFixed(2)}.`,
+    );
   return null;
 }
 
@@ -110,23 +122,56 @@ export interface InvoiceDraft {
 
 export function validateInvoice(d: InvoiceDraft): string[] {
   const errors: string[] = [];
-  if (!d.studentId) errors.push("Choose a student.");
-  if (!d.address.trim()) errors.push("Address is required.");
-  if (!d.date) errors.push("Invoice date is required.");
+  if (!d.studentId) errors.push(err("Choose a student.", "اختر طالباً."));
+  if (!d.address.trim()) errors.push(err("Address is required.", "العنوان مطلوب."));
+  if (!d.date) errors.push(err("Invoice date is required.", "تاريخ الفاتورة مطلوب."));
   if (d.requiredDate && d.date && d.requiredDate < d.date)
-    errors.push("Required date cannot be before the invoice date.");
+    errors.push(
+      err(
+        "Required date cannot be before the invoice date.",
+        "لا يمكن أن يكون تاريخ الاستحقاق قبل تاريخ الفاتورة.",
+      ),
+    );
   const lines = d.lines.filter((l) => l.description.trim() || l.serviceId);
-  if (lines.length === 0) errors.push("Add at least one invoice line.");
+  if (lines.length === 0)
+    errors.push(err("Add at least one invoice line.", "أضف بند فاتورة واحداً على الأقل."));
   lines.forEach((l, i) => {
-    if (!(l.quantity > 0)) errors.push(`Line ${i + 1}: quantity must be more than 0.`);
-    if (!(l.unitPrice >= 0)) errors.push(`Line ${i + 1}: unit price cannot be negative.`);
-    if (!(l.taxPct >= 0 && l.taxPct <= 100)) errors.push(`Line ${i + 1}: tax % must be 0–100.`);
+    if (!(l.quantity > 0))
+      errors.push(
+        err(
+          `Line ${i + 1}: quantity must be more than 0.`,
+          `البند ${i + 1}: يجب أن تكون الكمية أكبر من 0.`,
+        ),
+      );
+    if (!(l.unitPrice >= 0))
+      errors.push(
+        err(
+          `Line ${i + 1}: unit price cannot be negative.`,
+          `البند ${i + 1}: لا يمكن أن يكون سعر الوحدة سالباً.`,
+        ),
+      );
+    if (!(l.taxPct >= 0 && l.taxPct <= 100))
+      errors.push(
+        err(
+          `Line ${i + 1}: tax % must be 0–100.`,
+          `البند ${i + 1}: يجب أن تكون الضريبة % بين 0 و100.`,
+        ),
+      );
   });
   const t = invoiceTotals({ lines, discount: d.discount });
-  if (d.discount < 0) errors.push("Discount cannot be negative.");
+  if (d.discount < 0)
+    errors.push(err("Discount cannot be negative.", "لا يمكن أن يكون الخصم سالباً."));
   if (d.discount > t.subTotal + t.tax)
-    errors.push("Discount cannot be more than the invoice amount.");
-  if (lines.length > 0 && t.total <= 0) errors.push("Invoice total must be more than $0.");
+    errors.push(
+      err(
+        "Discount cannot be more than the invoice amount.",
+        "لا يمكن أن يكون الخصم أكثر من مبلغ الفاتورة.",
+      ),
+    );
+  if (lines.length > 0 && t.total <= 0)
+    errors.push(
+      err("Invoice total must be more than $0.", "يجب أن يكون مجموع الفاتورة أكثر من $0."),
+    );
   return errors;
 }
 
@@ -376,19 +421,29 @@ export function validatePaymentEdit(
   invoiceTotal: number,
   paidByOthers: number,
 ): string | null {
-  if (!Number.isFinite(amount) || amount <= 0) return "Enter an amount greater than 0.";
+  if (!Number.isFinite(amount) || amount <= 0)
+    return err("Enter an amount greater than 0.", "أدخل مبلغاً أكبر من 0.");
   if (Math.abs(amount * 100 - Math.round(amount * 100)) > 1e-6)
-    return "Amount can have at most 2 decimal places.";
+    return err(
+      "Amount can have at most 2 decimal places.",
+      "يمكن أن يكون للمبلغ منزلتان عشريتان كحد أقصى.",
+    );
   const room = round2(invoiceTotal - paidByOthers);
   if (round2(amount) > room)
-    return `Overpayment is not allowed. The most this payment can be is $${room.toFixed(2)}.`;
+    return err(
+      `Overpayment is not allowed. The most this payment can be is $${room.toFixed(2)}.`,
+      `الدفع الزائد غير مسموح. أقصى ما يمكن أن تكون هذه الدفعة $${room.toFixed(2)}.`,
+    );
   return null;
 }
 
 /** An invoice that already has payments may not be edited below what was paid. */
 export function validateInvoiceAgainstPayments(total: number, paid: number): string | null {
   if (paid > 0 && round2(total) < round2(paid)) {
-    return `The new total ($${round2(total).toFixed(2)}) is less than the $${round2(paid).toFixed(2)} already paid on this invoice.`;
+    return err(
+      `The new total ($${round2(total).toFixed(2)}) is less than the $${round2(paid).toFixed(2)} already paid on this invoice.`,
+      `المجموع الجديد ($${round2(total).toFixed(2)}) أقل من $${round2(paid).toFixed(2)} المدفوع من قبل في هذه الفاتورة.`,
+    );
   }
   return null;
 }

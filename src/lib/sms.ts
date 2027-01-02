@@ -227,6 +227,7 @@ export function planAbsenceSms(
   date: string,
   classId: string,
   studentIds: string[],
+  orgType?: string,
 ): { candidates: SmsCandidate[]; skippedNoPhone: number } {
   const s = withSmsDefaults(state);
   const wanted = new Set(studentIds);
@@ -241,7 +242,7 @@ export function planAbsenceSms(
     }
     candidates.push({
       to,
-      body: absentMessage(s, row, date),
+      body: absentMessage(s, row, date, orgType),
       dedupeKey: smsDedupeKey("absence", row.student.id, date),
       studentId: row.student.id,
       invoiceId: null,
@@ -346,6 +347,7 @@ export function planInvoiceReminders(
   state: AppState,
   month: string,
   existingDedupeKeys: ReadonlySet<string>,
+  orgType?: string,
 ): { candidates: SmsCandidate[]; skippedNoPhone: number; skippedAlreadyQueued: number } {
   const s = withSmsDefaults(state);
   const candidates: SmsCandidate[] = [];
@@ -364,7 +366,7 @@ export function planInvoiceReminders(
     }
     candidates.push({
       to,
-      body: invoiceMessage(s, row, month),
+      body: invoiceMessage(s, row, month, orgType),
       dedupeKey: key,
       studentId: row.student.id,
       invoiceId: null,

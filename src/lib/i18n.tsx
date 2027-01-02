@@ -1,4 +1,6 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+
+import { setFormatLanguage } from "./format";
 
 export type Language = "so" | "en" | "ar";
 
@@ -1489,7 +1491,7 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
     ar: "اختياري — اتركه فارغاً لدفعة عامة.",
   },
   Outstanding: { so: "Lacag la sugayo", ar: "المستحق" },
-  Paid: { so: "La bixiyay", ar: "المدفوع" },
+  Paid: { so: "La bixiyay", ar: "مدفوع" },
   "Paid (total)": { so: "La bixiyay (wadar)", ar: "المدفوع (الإجمالي)" },
   "Paid for student": { so: "Loo bixiyay ardayga", ar: "المدفوع عن الطالب" },
   "Pay by sponsor": { so: "Ku bixi sponsor", ar: "الدفع بواسطة كفيل" },
@@ -2486,6 +2488,671 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
       so: "Fariimaha maqnaanshaha, natiijada imtixaanka iyo lacagta SMS iskood ugu dir, adoo isticmaalaya telefoon Android oo duug ah (textbee). Demi haddii aad rabto inaad gacanta ku dirto WhatsApp.",
       ar: "أرسل رسائل الغياب ونتائج الامتحانات والفواتير عبر الرسائل النصية تلقائيًا، باستخدام هاتف أندرويد قديم كبوابة (textbee). أوقفها للاستمرار في الإرسال يدويًا عبر واتساب.",
     },
+  // ---- Phase 37: madrasa fully Arabic — every label/status/header ----
+  Partial: { so: "Qayb ahaan la bixiyay", ar: "جزئي" },
+  Cash: { so: "Kaash", ar: "نقداً" },
+  Bank: { so: "Bangiga", ar: "بنك" },
+  Others: { so: "Kuwa kale", ar: "أخرى" },
+  None: { so: "Midna", ar: "لا شيء" },
+  Half: { so: "Bar", ar: "نصف" },
+  Free: { so: "Bilaash", ar: "مجاني" },
+  Community: { so: "Bulsho", ar: "مجتمع" },
+  Individual: { so: "Qof", ar: "فرد" },
+  Company: { so: "Shirkad", ar: "شركة" },
+  Absence: { so: "Maqnaansho", ar: "غياب" },
+  Discipline: { so: "Anshax", ar: "انضباط" },
+  open: { so: "Furan", ar: "مفتوح" },
+  resolved: { so: "La xalliyay", ar: "تم الحل" },
+  Cancelled: { so: "La joojiyay", ar: "ملغي" },
+  Term: { so: "Teeram", ar: "فصل دراسي" },
+  Yearly: { so: "Sanad kasta", ar: "سنوي" },
+  "Employee Advance": { so: "Hormarinta shaqaalaha", ar: "تقديم الموظف" },
+  Dividends: { so: "Saami-qaybsi", ar: "أرباح موزعة" },
+  "Customer Advance": { so: "Hormarinta macmiilka", ar: "تقديم العميل" },
+  "Add sponsor": { so: "Ku dar kafiil", ar: "إضافة كفيل" },
+  "All genders": { so: "Dhammaan jinsiyada", ar: "كل الجنسين" },
+  "All methods": { so: "Dhammaan hababka", ar: "كل الطرق" },
+  "All scholarships": { so: "Dhammaan deeqaha waxbarasho", ar: "كل المنح" },
+  "Batch invoices": { so: "Qaansheegyo badan", ar: "فواتير جماعية" },
+  "By class (invoice totals)": {
+    so: "Fasal ahaan (wadarta qaansheegyada)",
+    ar: "حسب الفصل (مجاميع الفواتير)",
+  },
+  "By payment method": { so: "Habka lacag-bixinta ahaan", ar: "حسب طريقة الدفع" },
+  "By service / item (before discount and tax)": {
+    so: "Adeeg / shay ahaan (ka hor dhimista iyo canshuurta)",
+    ar: "حسب الخدمة / البند (قبل الخصم والضريبة)",
+  },
+  Check: { so: "Hubi", ar: "تحقق" },
+  "Choose a student": { so: "Dooro arday", ar: "اختر طالباً" },
+  "Choose a student to see their records.": {
+    so: "Dooro arday si aad u aragto diiwaankiisa.",
+    ar: "اختر طالباً لعرض سجلاته.",
+  },
+  "Choose a student…": { so: "Dooro arday…", ar: "اختر طالباً…" },
+  "Choose a supplier.": { so: "Dooro alaab-qaybiye.", ar: "اختر مورّداً." },
+  "Collected (recorded)": { so: "La ururiyay (la diiwaan geliyay)", ar: "المحصّل (المسجل)" },
+  Count: { so: "Tirada", ar: "العدد" },
+  "Daabac rasiidhka": { so: "Daabac rasiidhka", ar: "طباعة الإيصال" },
+  "Delete this sponsor?": { so: "Ma tirtirtaa kafiilkan?", ar: "هل تريد حذف هذا الكفيل؟" },
+  Description: { so: "Sharaxaadda", ar: "الوصف" },
+  "Discard this invoice? Your changes will be lost.": {
+    so: "Ma tuurtaa qaansheegtan? Isbeddelladaadu way lumin doonaan.",
+    ar: "هل تريد تجاهل هذه الفاتورة؟ ستفقد تغييراتك.",
+  },
+  "Drag and drop the result sheet here": {
+    so: "Warqadda natiijada halkan ku soo jiid oo ku rid",
+    ar: "اسحب ورقة النتائج وأفلتها هنا",
+  },
+  "Enter who the dividend is for.": {
+    so: "Geli qofka saami-qaybsigu u socdo.",
+    ar: "أدخل لمن هذه الأرباح الموزعة.",
+  },
+  "Exam created": { so: "Imtixaanka waa la sameeyay", ar: "تم إنشاء الامتحان" },
+  "Exam name": { so: "Magaca imtixaanka", ar: "اسم الامتحان" },
+  Fees: { so: "Lacagaha", ar: "الرسوم" },
+  "Fill in all exam fields.": {
+    so: "Buuxi dhammaan meelaha imtixaanka.",
+    ar: "املأ جميع حقول الامتحان.",
+  },
+  "Filter by gender": { so: "Ku kala saar jinsiga", ar: "التصفية حسب الجنس" },
+  "Filter by method": { so: "Ku kala saar habka", ar: "التصفية حسب الطريقة" },
+  "Filter by scholarship": {
+    so: "Ku kala saar deeqda waxbarasho",
+    ar: "التصفية حسب المنحة",
+  },
+  For: { so: "U socda", ar: "لـ" },
+  ID: { so: "Aqoonsiga", ar: "الرقم" },
+  "Import method": { so: "Habka soo gelinta", ar: "طريقة الاستيراد" },
+  "Invoice Date": { so: "Taariikhda qaansheegta", ar: "تاريخ الفاتورة" },
+  "Invoice deleted": { so: "Qaansheegta waa la tirtiray", ar: "تم حذف الفاتورة" },
+  "Invoice details": { so: "Faahfaahinta qaansheegta", ar: "تفاصيل الفاتورة" },
+  "Invoice not found": { so: "Qaansheegta lama helin", ar: "الفاتورة غير موجودة" },
+  "Invoiced amount": { so: "Qaddarka la qaansheegay", ar: "المبلغ المفوتر" },
+  "Invoices issued": { so: "Qaansheegyada la soo saaray", ar: "الفواتير الصادرة" },
+  Location: { so: "Goobta", ar: "الموقع" },
+  "Marks saved": { so: "Dhibcaha waa la kaydiyay", ar: "تم حفظ الدرجات" },
+  "Max marks": { so: "Dhibcaha ugu badan", ar: "الدرجة القصوى" },
+  "Maximum marks must be more than 0.": {
+    so: "Dhibcaha ugu badan waa inay ka badnaadaan 0.",
+    ar: "يجب أن تكون الدرجة القصوى أكبر من 0.",
+  },
+  "Mulkiilaha guriga": { so: "Mulkiilaha guriga", ar: "صاحب المنزل" },
+  "New exam": { so: "Imtixaan cusub", ar: "امتحان جديد" },
+  "No attendance recorded.": {
+    so: "Xaadiris lama diiwaan gelin.",
+    ar: "لم يتم تسجيل حضور.",
+  },
+  "No bus": { so: "Bas ma jiro", ar: "لا حافلة" },
+  "No exams yet. Create one above.": {
+    so: "Imtixaanno weli ma jiraan. Kor ka samee mid.",
+    ar: "لا توجد امتحانات بعد. أنشئ واحداً أعلاه.",
+  },
+  "No invoices yet.": { so: "Qaansheegyo weli ma jiraan.", ar: "لا توجد فواتير بعد." },
+  "No invoices.": { so: "Qaansheegyo ma jiraan.", ar: "لا توجد فواتير." },
+  "No other payments recorded.": {
+    so: "Lacag-bixinno kale lama diiwaan gelin.",
+    ar: "لم يتم تسجيل مدفوعات أخرى.",
+  },
+  "No payments in this range.": {
+    so: "Lacag-bixinno ma jiraan muddadan.",
+    ar: "لا توجد مدفوعات في هذه الفترة.",
+  },
+  "No payments recorded for this invoice.": {
+    so: "Qaansheegtan lacag-bixin looma diiwaan gelin.",
+    ar: "لم يتم تسجيل مدفوعات لهذه الفاتورة.",
+  },
+  "No payments recorded.": {
+    so: "Lacag-bixinno lama diiwaan gelin.",
+    ar: "لم يتم تسجيل مدفوعات.",
+  },
+  "No sponsor": { so: "Kafiil ma jiro", ar: "لا كفيل" },
+  "No suppliers yet.": { so: "Alaab-qaybiyeyaal weli ma jiraan.", ar: "لا يوجد مورّدون بعد." },
+  "No.": { so: "Lambarka", ar: "الرقم" },
+  "Nothing was created — every student already has this invoice for the month.": {
+    so: "Waxba lama abuurin — arday kastaa hore ayuu u leeyahay qaansheegtan bishan.",
+    ar: "لم يتم إنشاء شيء — كل طالب لديه هذه الفاتورة لهذا الشهر من قبل.",
+  },
+  Number: { so: "Lambarka", ar: "الرقم" },
+  "On the sheet": { so: "Warqadda ku qoran", ar: "في الورقة" },
+  Ordered: { so: "La dalbaday", ar: "تم الطلب" },
+  "Other payment": { so: "Lacag-bixin kale", ar: "دفعة أخرى" },
+  "Paid to": { so: "Loo bixiyay", ar: "دُفع إلى" },
+  "Payment record deleted": {
+    so: "Diiwaanka lacag-bixinta waa la tirtiray",
+    ar: "تم حذف سجل الدفعة",
+  },
+  "Payment recorded": { so: "Lacag-bixinta waa la diiwaan geliyay", ar: "تم تسجيل الدفعة" },
+  Payments: { so: "Lacag-bixinno", ar: "المدفوعات" },
+  "Payments recorded": { so: "Lacag-bixinnada la diiwaan geliyay", ar: "المدفوعات المسجلة" },
+  "Please fix the highlighted problems.": {
+    so: "Fadlan hagaaji dhibaatooyinka la calaamadeeyay.",
+    ar: "يرجى إصلاح المشكلات المميزة.",
+  },
+  "Qaddarka la Bixiyey": { so: "Qaddarka la Bixiyey", ar: "المبلغ المدفوع" },
+  Qty: { so: "Tirada", ar: "الكمية" },
+  "Reading the result sheet…": {
+    so: "Warqadda natiijada waa la akhrinayaa…",
+    ar: "جارٍ قراءة ورقة النتائج…",
+  },
+  Received: { so: "La helay", ar: "تم الاستلام" },
+  "Record a payment": { so: "Diiwaan geli lacag-bixin", ar: "تسجيل دفعة" },
+  "Record payment": { so: "Diiwaan geli lacag-bixin", ar: "تسجيل دفعة" },
+  Ref: { so: "Tixraac", ar: "المرجع" },
+  Reference: { so: "Tixraaca", ar: "المرجع" },
+  "Required Date": { so: "Taariikhda loo baahan yahay", ar: "تاريخ الاستحقاق" },
+  "Search class, date or student": {
+    so: "Raadi fasal, taariikh ama arday",
+    ar: "ابحث عن فصل أو تاريخ أو طالب",
+  },
+  "Search name, guardian or phone": {
+    so: "Raadi magac, waalid ama telefoon",
+    ar: "ابحث عن اسم أو ولي أمر أو هاتف",
+  },
+  "Search sponsor name or phone": {
+    so: "Raadi magaca kafiilka ama telefoon",
+    ar: "ابحث عن اسم الكفيل أو الهاتف",
+  },
+  "Search student by name, guardian, admission no. or phone": {
+    so: "Raadi arday magac, waalid, lambar diiwaan ama telefoon",
+    ar: "ابحث عن طالب بالاسم أو ولي الأمر أو رقم القبول أو الهاتف",
+  },
+  "Search student or guardian": {
+    so: "Raadi arday ama waalid",
+    ar: "ابحث عن طالب أو ولي أمر",
+  },
+  "Search student or invoice no.": {
+    so: "Raadi arday ama lambar qaansheeg",
+    ar: "ابحث عن طالب أو رقم فاتورة",
+  },
+  "Search student, invoice no. or payment no.": {
+    so: "Raadi arday, lambar qaansheeg ama lambar lacag-bixin",
+    ar: "ابحث عن طالب أو رقم فاتورة أو رقم دفعة",
+  },
+  "Select an exam to enter or view marks.": {
+    so: "Dooro imtixaan si aad u geliso ama u aragto dhibcaha.",
+    ar: "اختر امتحاناً لإدخال الدرجات أو عرضها.",
+  },
+  "Shaabadda Dugsiga": { so: "Shaabadda Dugsiga", ar: "ختم المدرسة" },
+  "Some invoices in this batch already have payments, so it can't be deleted.": {
+    so: "Qaansheegyada qaar ee kooxdan hore ayaa lacag loogu bixiyay, sidaas darteed lama tirtiri karo.",
+    ar: "بعض فواتير هذه الدفعة لديها مدفوعات من قبل، فلا يمكن حذفها.",
+  },
+  "Sponsor added": { so: "Kafiilka waa la ku daray", ar: "تمت إضافة الكفيل" },
+  "Sponsor name and phone are required.": {
+    so: "Magaca kafiilka iyo telefoonku waa loo baahan yahay.",
+    ar: "اسم الكفيل والهاتف مطلوبان.",
+  },
+  "Student added": { so: "Ardayga waa la ku daray", ar: "تمت إضافة الطالب" },
+  "Student in system": { so: "Ardayga nidaamka ku jira", ar: "الطالب في النظام" },
+  "Student updated": { so: "Ardayga waa la cusboonaysiiyay", ar: "تم تحديث الطالب" },
+  "Sub Total": { so: "Wadarta hoose", ar: "المجموع الفرعي" },
+  Supplier: { so: "Alaab-qaybiye", ar: "المورّد" },
+  "Supplier balances": { so: "Haraaga alaab-qaybiyeyaasha", ar: "أرصدة المورّدين" },
+  "Taleefanka dugsiga": { so: "Taleefanka dugsiga", ar: "هاتف المدرسة" },
+  Tax: { so: "Canshuurta", ar: "الضريبة" },
+  "Tax %": { so: "Canshuurta %", ar: "الضريبة %" },
+  "The invoice for this payment no longer exists.": {
+    so: "Qaansheegta lacag-bixintan mar dambe ma jirto.",
+    ar: "فاتورة هذه الدفعة لم تعد موجودة.",
+  },
+  "There are no marks to save.": {
+    so: "Dhibco la kaydiyaa ma jiraan.",
+    ar: "لا توجد درجات لحفظها.",
+  },
+  "This can take up to a minute.": {
+    so: "Tani waxay qaadan kartaa ilaa daqiiqad.",
+    ar: "قد يستغرق هذا حتى دقيقة.",
+  },
+  "This invoice has payments recorded. Delete those payments first.": {
+    so: "Qaansheegtan lacag-bixinno ayaa loo diiwaan geliyay. Marka hore tirtir lacag-bixinnadaas.",
+    ar: "هذه الفاتورة لديها مدفوعات مسجلة. احذف تلك المدفوعات أولاً.",
+  },
+  "To pay": { so: "La bixinayo", ar: "المستحق" },
+  "Unit Price": { so: "Qiimaha cutubka", ar: "سعر الوحدة" },
+  "Upload a CSV file with the marks": {
+    so: "Soo geli file CSV ah oo dhibcaha leh",
+    ar: "ارفع ملف CSV فيه الدرجات",
+  },
+  "Uploaded result sheet": {
+    so: "Warqadda natiijada la soo geliyay",
+    ar: "ورقة النتائج المرفوعة",
+  },
+  "e.g. E-Dahab/Zaad transaction ID or receipt no.": {
+    so: "tusaale aqoonsiga macaamilka E-Dahab/Zaad ama lambar rasiidh",
+    ar: "مثال: رقم معاملة eDahab/Zaad أو رقم الإيصال",
+  },
+  "e.g. Grade 10": { so: "tusaale Fasalka 10", ar: "مثال: الصف 10" },
+  "e.g. History": { so: "tusaale Taariikh", ar: "مثال: التاريخ" },
+  "e.g. Midterm": { so: "tusaale Dhexe", ar: "مثال: منتصف الفصل" },
+  "e.g. School owner": { so: "tusaale Mulkiilaha dugsiga", ar: "مثال: صاحب المدرسة" },
+  "— Choose student —": { so: "— Dooro arday —", ar: "— اختر طالباً —" },
+  "— Custom —": { so: "— Gaar ah —", ar: "— مخصص —" },
+
+  "Print receipt {number}": { so: "Daabac rasiidhka {number}", ar: "طباعة الإيصال {number}" },
+  "Rasiidka Lacag Bixinta": { so: "Rasiidka Lacag Bixinta", ar: "إيصال الدفع" },
+  "Magaca Ardayga": { so: "Magaca Ardayga", ar: "اسم الطالب" },
+  "Aqoonsiga (ID)": { so: "Aqoonsiga (ID)", ar: "الرقم" },
+  Fasalka: { so: "Fasalka", ar: "الفصل" },
+  Bisha: { so: "Bisha", ar: "الشهر" },
+  "Taariikhda Bixinta": { so: "Taariikhda Bixinta", ar: "تاريخ الدفع" },
+  Xaaladda: { so: "Xaaladda", ar: "الحالة" },
+  Hadhaaga: { so: "Hadhaaga", ar: "الرصيد المتبقي" },
+  "Saxeexa Maamulka": { so: "Saxeexa Maamulka", ar: "توقيع الإدارة" },
+  "End of Day": { so: "Dhammaadka Maalinta", ar: "نهاية اليوم" },
+  "End of Month": { so: "Dhammaadka Bisha", ar: "نهاية الشهر" },
+  "Sales Summary": { so: "Koobidda Iibka", ar: "ملخص المبيعات" },
+  "Payments Detail": { so: "Faahfaahinta Lacag-bixinnada", ar: "تفاصيل المدفوعات" },
+  Sponsors: { so: "Kafiillada", ar: "الكفلاء" },
+  "Students, sponsors and classes.": {
+    so: "Ardayda, kafiillada iyo fasallada.",
+    ar: "الطلاب والكفلاء والفصول.",
+  },
+  "Create an exam, then enter marks for each student.": {
+    so: "Samee imtixaan, kadibna geli dhibcaha arday kasta.",
+    ar: "أنشئ امتحاناً، ثم أدخل درجات كل طالب.",
+  },
+  "Create at least one class in Settings before registering a student.": {
+    so: "Marka hore hal fasal ka samee Dejinta ka hor inta aadan arday diiwaan gelin.",
+    ar: "أنشئ فصلاً واحداً على الأقل في الإعدادات قبل تسجيل طالب.",
+  },
+  "Add student": { so: "Ku dar arday", ar: "إضافة طالب" },
+  "Edit student": { so: "Beddel ardayga", ar: "تعديل الطالب" },
+  "Add a class in Settings before adding students.": {
+    so: "Fasal ka ku dar Dejinta ka hor inta aadan arday ku darin.",
+    ar: "أضف فصلاً في الإعدادات قبل إضافة الطلاب.",
+  },
+  "Students ({shown} of {total})": {
+    so: "Ardayda ({shown} ka mid ah {total})",
+    ar: "الطلاب ({shown} من {total})",
+  },
+  "Full name, class, guardian name and phone are required.": {
+    so: "Magaca oo buuxa, fasalka, magaca waalidka iyo telefoonku waa loo baahan yahay.",
+    ar: "الاسم الكامل والفصل واسم ولي الأمر والهاتف مطلوبة.",
+  },
+  "This sponsor supports {count} student(s). Remove them from those students first.": {
+    so: "Kafiilkani wuxuu taageeraa {count} arday. Marka hore ka saar ardaydaas.",
+    ar: "هذا الكفيل يدعم {count} طالباً. أزله من أولئك الطلاب أولاً.",
+  },
+  "Sponsors ({count})": { so: "Kafiillada ({count})", ar: "الكفلاء ({count})" },
+  "No sponsors match your search.": {
+    so: "Kafiillo raadinataada la mid ah ma jiraan.",
+    ar: "لا يوجد كفلاء يطابقون بحثك.",
+  },
+  "{count} student(s)": { so: "{count} arday", ar: "{count} طالباً" },
+  "Sponsored students ({count})": {
+    so: "Ardayda la kafaalo qaaday ({count})",
+    ar: "الطلاب المكفولون ({count})",
+  },
+  "None yet. Assign this sponsor to a student in the student form.": {
+    so: "Weli midna ma jiro. Kafiilkan u qoondee arday foomka ardayga.",
+    ar: "لا أحد بعد. عيّن هذا الكفيل لطالب في نموذج الطالب.",
+  },
+  "Manage classes": { so: "Maaree fasallada", ar: "إدارة الفصول" },
+  "Classes ({count})": { so: "Fasallada ({count})", ar: "الفصول ({count})" },
+  "{count} students · {male} male · {female} female": {
+    so: "{count} arday · {male} wiil · {female} gabdho",
+    ar: "{count} طالباً · {male} ذكر · {female} أنثى",
+  },
+  "Exams ({count})": { so: "Imtixaannada ({count})", ar: "الامتحانات ({count})" },
+  "out of {max} · {count} marks entered": {
+    so: "ka mid ah {max} · {count} dhibcood la geliyay",
+    ar: "من {max} · تم إدخال {count} درجة",
+  },
+  "out of {max}": { so: "ka mid ah {max}", ar: "من {max}" },
+  "Create exam": { so: "Samee imtixaan", ar: "إنشاء امتحان" },
+  "{name}: marks must be between 0 and {max}.": {
+    so: "{name}: dhibcuhu waa inay u dhexeeyaan 0 iyo {max}.",
+    ar: "{name}: يجب أن تكون الدرجات بين 0 و{max}.",
+  },
+  'Delete exam "{name}" and all its marks?': {
+    so: 'Ma tirtirtaa imtixaanka "{name}" iyo dhammaan dhibcihiisa?',
+    ar: 'هل تريد حذف الامتحان "{name}" وكل درجاته؟',
+  },
+  "Import Results": { so: "Soo geli Natiijooyinka", ar: "استيراد النتائج" },
+  "Delete exam": { so: "Tirtir imtixaanka", ar: "حذف الامتحان" },
+  "Class average {avg}%": { so: "Celceliska fasalka {avg}%", ar: "متوسط الفصل {avg}%" },
+  "Absent {count} days in a row ({dates})": {
+    so: "Maqnaa {count} maalmood oo isku xigta ({dates})",
+    ar: "غائب {count} أيام متتالية ({dates})",
+  },
+  "Attendance {pct}%": { so: "Xaadiriska {pct}%", ar: "الحضور {pct}%" },
+  "{count} open case(s)": { so: "{count} kiis oo furan", ar: "{count} حالة مفتوحة" },
+  "Scholarship:": { so: "Deeqda waxbarasho:", ar: "المنحة:" },
+  "Admission No": { so: "Lambarka Diiwaanka", ar: "رقم القبول" },
+
+  "This sponsor supports {count} student(s). Remove the sponsor from those students first.": {
+    so: "Kafiilkani wuxuu taageeraa {count} arday. Marka hore kafiilka ka saar ardaydaas.",
+    ar: "هذا الكفيل يدعم {count} طالباً. أزل الكفيل من أولئك الطلاب أولاً.",
+  },
+  "None yet. Assign this sponsor when adding or editing a student.": {
+    so: "Weli midna ma jiro. Kafiilkan qoondee marka aad arday ku darayso ama beddelayso.",
+    ar: "لا أحد بعد. عيّن هذا الكفيل عند إضافة طالب أو تعديله.",
+  },
+
+  "Could not load announcements.": {
+    so: "Ogeysiisyada lama soo dejin karin.",
+    ar: "تعذر تحميل الإعلانات.",
+  },
+  "Could not publish.": { so: "Lama daabici karin.", ar: "تعذر النشر." },
+  "Could not delete.": { so: "Lama tirtiri karin.", ar: "تعذر الحذف." },
+  "Could not load mobile money.": {
+    so: "Lacagta moobilka lama soo dejin karin.",
+    ar: "تعذر تحميل الأموال عبر الهاتف.",
+  },
+  "Could not create the phone code.": {
+    so: "Koodhka telefoonka lama abuuri karin.",
+    ar: "تعذر إنشاء رمز الهاتف.",
+  },
+  "Could not revoke the phone.": { so: "Telefoonka lama joojin karin.", ar: "تعذر إلغاء الهاتف." },
+  "Could not confirm.": { so: "Lama xaqiijin karin.", ar: "تعذر التأكيد." },
+  "Could not ignore.": { so: "Lama iska indho tiri karin.", ar: "تعذر التجاهل." },
+  "Could not save the category.": { so: "Qaybta lama kaydin karin.", ar: "تعذر حفظ الفئة." },
+  "Could not save.": { so: "Lama kaydin karin.", ar: "تعذر الحفظ." },
+  "Could not classify.": { so: "Lama kala saari karin.", ar: "تعذر التصنيف." },
+  "Could not dismiss.": { so: "Lama tuuri karin.", ar: "تعذر الرفض." },
+  "Could not save the payee.": {
+    so: "Qofka la siinayo lama kaydin karin.",
+    ar: "تعذر حفظ المستلم.",
+  },
+  "Could not remove the payee.": {
+    so: "Qofka la siinayo lama saari karin.",
+    ar: "تعذر إزالة المستلم.",
+  },
+  "Something went wrong.": { so: "Wax baa khaldamay.", ar: "حدث خطأ ما." },
+  "Your session ended. Sign in again — unsaved changes are kept on this device.": {
+    so: "Fadhigaagu wuu dhammaaday. Mar kale gal — isbeddellada aan la kaydin waa ku jiraan aaladdan.",
+    ar: "انتهت جلستك. سجّل الدخول مرة أخرى — التغييرات غير المحفوظة محفوظة على هذا الجهاز.",
+  },
+  "Not allowed.": { so: "Lama oggola.", ar: "غير مسموح." },
+
+  "What a parent would see for their child.": {
+    so: "Waxa waalidku u arki lahaa ilmihiisa.",
+    ar: "ما يراه ولي الأمر لطفله.",
+  },
+  "Parent portal: this account can only view the child records linked by the school administrator.":
+    {
+      so: "Bogga waalidka: akoonkani wuxuu arki karaa oo keliya diiwaanka ilmaha ee maamulku isku xidhay.",
+      ar: "بوابة ولي الأمر: هذا الحساب يعرض فقط سجلات الطفل التي ربطتها الإدارة.",
+    },
+  "Parent portal preview. A school administrator can invite a parent and link the account to one or more students.":
+    {
+      so: "Hordhaca bogga waalidka. Maamulku wuu casuumi karaa waalid oo akoonka ku xidhi karaa hal arday ama ka badan.",
+      ar: "معاينة بوابة ولي الأمر. يمكن للإدارة دعوة ولي أمر وربط الحساب بطالب واحد أو أكثر.",
+    },
+  "Selected:": { so: "La doortay:", ar: "المحدد:" },
+  Clear: { so: "Nadiifi", ar: "مسح" },
+  "Balance due": { so: "Haraaga la bixinayo", ar: "الرصيد المستحق" },
+  "Record payments made by Cash, E-Dahab, Zaad, Bank or Others.": {
+    so: "Diiwaan geli lacag-bixinnada Kaash, E-Dahab, Zaad, Bangi ama kuwa kale.",
+    ar: "سجّل المدفوعات نقداً أو eDahab أو Zaad أو بنك أو أخرى.",
+  },
+  "Built from the invoices and payment records in this app.": {
+    so: "Waxaa laga sameeyay qaansheegyada iyo diiwaanka lacag-bixinta ee abkan.",
+    ar: "مبني من الفواتير وسجلات المدفوعات في هذا التطبيق.",
+  },
+  "e.g. Lacag Bille": { so: "tusaale Lacag Bille", ar: "مثال: الرسوم الشهرية" },
+  "e.g. Transport": { so: "tusaale Gaadiid", ar: "مثال: النقل" },
+  "Class / Bus": { so: "Fasalka / Baska", ar: "الفصل / الحافلة" },
+
+  item: { so: "shay", ar: "بند" },
+
+  "Import results": { so: "Soo geli natiijooyinka", ar: "استيراد النتائج" },
+  "CSV file": { so: "File CSV ah", ar: "ملف CSV" },
+  "Photo (OCR)": { so: "Sawir (OCR)", ar: "صورة (OCR)" },
+  "Download the template — every student in {className} is already listed. Fill in the marks column, save the file, and upload it here. No API key needed, and the marks are exact.":
+    {
+      so: "Soo deji template-ka — arday kasta oo {className} ku jira hore ayaa loo qoray. Buuxi tiirka dhibcaha, kaydi file-ka, halkan ku soo geli. API key looma baahna, dhibcuhuna waa sax.",
+      ar: "نزّل القالب — كل طالب في {className} مدرج من قبل. املأ عمود الدرجات، احفظ الملف، وارفعه هنا. لا حاجة لمفتاح API، والدرجات دقيقة.",
+    },
+  "Choose CSV file": { so: "Dooro file CSV ah", ar: "اختر ملف CSV" },
+  "Columns: admissionNo, name, marks. Rows with an empty marks cell are skipped.": {
+    so: "Tiirarka: admissionNo, name, marks. Safafka unugga dhibcuhu madhan yahay waa la dhaafaa.",
+    ar: "الأعمدة: admissionNo, name, marks. يتم تخطي الصفوف ذات خلية الدرجات الفارغة.",
+  },
+  "JPG, PNG or PDF · up to 6 MB. A straight, well-lit photo works best.": {
+    so: "JPG, PNG ama PDF · ilaa 6 MB. Sawir toosan oo iftiin fiican leh ayaa ugu wanaagsan.",
+    ar: "JPG أو PNG أو PDF · حتى 6 ميغابايت. الصورة المستقيمة جيدة الإضاءة تعمل بشكل أفضل.",
+  },
+  "Choose file": { so: "Dooro file", ar: "اختر ملفاً" },
+  "Marks come straight from your file — no automatic reading. Nothing is saved until you review and confirm the marks.":
+    {
+      so: "Dhibcuhu waxay si toos ah uga yimaadaan file-kaaga — akhris otomaatig ah ma jiro. Waxba lama kaydinayo ilaa aad dib u eegto oo xaqiijiso dhibcaha.",
+      ar: "تأتي الدرجات مباشرة من ملفك — لا قراءة تلقائية. لا يُحفظ شيء حتى تراجع الدرجات وتؤكدها.",
+    },
+  "The sheet is read automatically (OCR) and nothing is saved until you review and confirm the marks.":
+    {
+      so: "Warqadda si otomaatig ah ayaa loo akhriyaa (OCR) waxbana lama kaydinayo ilaa aad dib u eegto oo xaqiijiso dhibcaha.",
+      ar: "تُقرأ الورقة تلقائياً (OCR) ولا يُحفظ شيء حتى تراجع الدرجات وتؤكدها.",
+    },
+  "{count} rows read": { so: "{count} saf oo la akhriyay", ar: "تمت قراءة {count} صفاً" },
+  "{count} ready": { so: "{count} diyaar ah", ar: "{count} جاهز" },
+  "{count} need fixing": { so: "{count} u baahan hagaajin", ar: "{count} يحتاج إصلاحاً" },
+  "{count} unmatched": { so: "{count} aan la waafajin", ar: "{count} غير مطابق" },
+  "Check every mark before saving. Nothing is saved until you confirm below.": {
+    so: "Hubi dhibic kasta ka hor kaydinta. Waxba lama kaydinayo ilaa aad hoos ku xaqiijiso.",
+    ar: "تحقق من كل درجة قبل الحفظ. لا يُحفظ شيء حتى تؤكد أدناه.",
+  },
+  "Automatic reading can misread handwriting. Check every mark against the document before saving.":
+    {
+      so: "Akhriska otomaatig ah wuu khaldi karaa qoraalka gacanta. Hubi dhibic kasta adigoo barbar dhigaya dukumeentiga ka hor kaydinta.",
+      ar: "قد تخطئ القراءة التلقائية في خط اليد. تحقق من كل درجة مقابل المستند قبل الحفظ.",
+    },
+  "Hide document": { so: "Qari dukumeentiga", ar: "إخفاء المستند" },
+  "Show document": { so: "Muuji dukumeentiga", ar: "عرض المستند" },
+  "Marks typed by the teacher — no automatic reading.": {
+    so: "Dhibcaha macallinku qoray — akhris otomaatig ah ma jiro.",
+    ar: "درجات كتبها المعلم — لا قراءة تلقائية.",
+  },
+  "Show only rows that need attention": {
+    so: "Muuji oo keliya safafka u baahan feejignaan",
+    ar: "عرض الصفوف التي تحتاج انتباهاً فقط",
+  },
+  "Name on row {index}": { so: "Magaca safka {index}", ar: "الاسم في الصف {index}" },
+  "Student ID on row {index}": {
+    so: "Aqoonsiga ardayga safka {index}",
+    ar: "رقم الطالب في الصف {index}",
+  },
+  "Student for row {index}": { so: "Ardayga safka {index}", ar: "الطالب للصف {index}" },
+  "Marks for row {index}": { so: "Dhibcaha safka {index}", ar: "درجات الصف {index}" },
+  "Remove row {index}": { so: "Ka saar safka {index}", ar: "إزالة الصف {index}" },
+  Ready: { so: "Diyaar", ar: "جاهز" },
+  "All rows were removed.": { so: "Dhammaan safafkii waa la saaray.", ar: "تمت إزالة كل الصفوف." },
+  "No rows need attention.": {
+    so: "Safaf u baahan feejignaan ma jiraan.",
+    ar: "لا توجد صفوف تحتاج انتباهاً.",
+  },
+  "{count} student(s) in this class are not on the sheet; their marks stay as they are.": {
+    so: "{count} arday oo fasalkan ku jira warqadda kuma jiraan; dhibcahoodu sidii hore ayay ahaanayaan.",
+    ar: "{count} طالباً في هذا الفصل ليسوا في الورقة؛ تبقى درجاتهم كما هي.",
+  },
+  "Choose another file": { so: "Dooro file kale", ar: "اختر ملفاً آخر" },
+  "Save Results ({count})": { so: "Kaydi Natiijooyinka ({count})", ar: "حفظ النتائج ({count})" },
+  "No marks were found in this document. Try a clearer, straighter photo.": {
+    so: "Dhibco lagama helin dukumeentigan. Isku day sawir ka cad oo ka toosan.",
+    ar: "لم يتم العثور على درجات في هذا المستند. جرّب صورة أوضح وأكثر استقامة.",
+  },
+  "Upload a CSV file (ends with .csv).": {
+    so: "Soo geli file CSV ah (ku dhammaada .csv).",
+    ar: "ارفع ملف CSV (ينتهي بـ .csv).",
+  },
+  "The CSV is too large. Use one under 6 MB.": {
+    so: "CSV-gu waa weyn yahay. Isticmaal mid ka yar 6 MB.",
+    ar: "ملف CSV كبير جداً. استخدم ملفاً أقل من 6 ميغابايت.",
+  },
+  "The file could not be read.": { so: "File-ka lama akhrin karin.", ar: "تعذرت قراءة الملف." },
+  "Could not read the document.": {
+    so: "Dukumeentiga lama akhrin karin.",
+    ar: "تعذرت قراءة المستند.",
+  },
+  "No marks were found in this file. Fill in the marks column and try again.": {
+    so: "Dhibco lagama helin file-kan. Buuxi tiirka dhibcaha oo mar kale isku day.",
+    ar: "لم يتم العثور على درجات في هذا الملف. املأ عمود الدرجات وحاول مرة أخرى.",
+  },
+  "{count} row(s) had no marks and were skipped.": {
+    so: "{count} saf oo aan dhibco lahayn waa la dhaafay.",
+    ar: "{count} صفاً بلا درجات تم تخطيه.",
+  },
+  "Fix the rows marked in red first.": {
+    so: "Marka hore hagaaji safafka casaan ku calaamadsan.",
+    ar: "أصلح الصفوف المميزة بالأحمر أولاً.",
+  },
+  "{count} mark(s) saved from the imported sheet": {
+    so: "{count} dhibcood oo ka yimid warqadda la soo geliyay waa la kaydiyay",
+    ar: "تم حفظ {count} درجة من الورقة المستوردة",
+  },
+
+  '"{name}" still has services. Delete them first.': {
+    so: '"{name}" weli adeegyo ayay leedahay. Marka hore tirtir.',
+    ar: '"{name}" ما زالت لديها خدمات. احذفها أولاً.',
+  },
+  "Price for {name} (now {price})": {
+    so: "Qiimaha {name} (hadda {price})",
+    ar: "سعر {name} (الآن {price})",
+  },
+  'Create {count} invoice(s) for "{itemName}"?': {
+    so: 'Ma abuurtaa {count} qaansheeg oo "{itemName}" ah?',
+    ar: 'هل تنشئ {count} فاتورة لـ "{itemName}"؟',
+  },
+  "{count} invoice(s) created": {
+    so: "{count} qaansheeg oo la abuuray",
+    ar: "تم إنشاء {count} فاتورة",
+  },
+  "Delete all {count} invoices in this batch?": {
+    so: "Ma tirtirtaa dhammaan {count} qaansheeg ee kooxdan?",
+    ar: "هل تحذف كل {count} فواتير في هذه الدفعة؟",
+  },
+  "Delete payment record {number}? The invoice balance will go back up.": {
+    so: "Ma tirtirtaa diiwaanka lacag-bixinta {number}? Haraaga qaansheegtu kor ayuu u kacayaa.",
+    ar: "هل تحذف سجل الدفعة {number}؟ سيعود رصيد الفاتورة إلى الارتفاع.",
+  },
+  "Edit {number}": { so: "Beddel {number}", ar: "تعديل {number}" },
+  "Delete {number}": { so: "Tirtir {number}", ar: "حذف {number}" },
+  "Payment {number} updated": {
+    so: "Lacag-bixinta {number} waa la cusboonaysiiyay",
+    ar: "تم تحديث الدفعة {number}",
+  },
+  "Delete payment record {number}?": {
+    so: "Ma tirtirtaa diiwaanka lacag-bixinta {number}?",
+    ar: "هل تحذف سجل الدفعة {number}؟",
+  },
+  "That is more than the {amount} owed to {name}.": {
+    so: "Taasi waxay ka badan tahay {amount} ee {name} lagu leeyahay.",
+    ar: "هذا أكثر من {amount} المستحقة لـ {name}.",
+  },
+  "Payment of {amount} recorded for {name}": {
+    so: "Lacag-bixin {amount} ah oo {name} loo diiwaan geliyay",
+    ar: "تم تسجيل دفعة {amount} لـ {name}",
+  },
+  "Invoice status updates automatically: Unpaid → Partial → Paid. Payments larger than the remaining balance are blocked.":
+    {
+      so: "Xaaladda qaansheegtu si otomaatig ah ayay isu cusboonaysiisaa: Lama bixin → Qayb ahaan → La bixiyay. Lacag-bixinno ka badan haraaga waa la xannibaa.",
+      ar: "تتحدث حالة الفاتورة تلقائياً: غير مدفوع ← جزئي ← مدفوع. المدفوعات الأكبر من الرصيد المتبقي محظورة.",
+    },
+  "Advances and dividends are records only — no money is moved. An employee advance is taken from a future salary; a customer advance is money a family pays ahead.":
+    {
+      so: "Hormarinta iyo saami-qaybsigu waa diiwaan oo keliya — lacag lama dhaqaajiyo. Hormarinta shaqaalaha waxaa laga jaraa mushahar mustaqbal; hormarinta macmiilku waa lacag qoysku hore u bixiyo.",
+      ar: "التقديمات والأرباح الموزعة سجلات فقط — لا تُنقل أموال. تقديم الموظف يُخصم من راتب مستقبلي؛ وتقديم العميل مال تدفعه الأسرة مقدماً.",
+    },
+  "Other payments ({count})": { so: "Lacag-bixinno kale ({count})", ar: "مدفوعات أخرى ({count})" },
+  "Employee advances": { so: "Hormarinta shaqaalaha", ar: "تقديمات الموظفين" },
+  "Customer advances": { so: "Hormarinta macaamiisha", ar: "تقديمات العملاء" },
+  "Delete invoice {number}?": {
+    so: "Ma tirtirtaa qaansheegta {number}?",
+    ar: "هل تحذف الفاتورة {number}؟",
+  },
+  "Invoice {number}": { so: "Qaansheegta {number}", ar: "الفاتورة {number}" },
+  "Invoice {number} updated": {
+    so: "Qaansheegta {number} waa la cusboonaysiiyay",
+    ar: "تم تحديث الفاتورة {number}",
+  },
+  "Invoice {number} saved": {
+    so: "Qaansheegta {number} waa la kaydiyay",
+    ar: "تم حفظ الفاتورة {number}",
+  },
+  "Remove line {index}": { so: "Ka saar safka {index}", ar: "إزالة البند {index}" },
+  "This invoice does not exist (it may have been deleted).": {
+    so: "Qaansheegtan ma jirto (waxaa laga yaabaa in la tirtiray).",
+    ar: "هذه الفاتورة غير موجودة (ربما حُذفت).",
+  },
+  "Back to invoices": { so: "Ku noqo qaansheegyada", ar: "العودة إلى الفواتير" },
+  "New Invoice": { so: "Qaansheeg cusub", ar: "فاتورة جديدة" },
+  "Changes keep the same invoice number and payments.": {
+    so: "Isbeddelladu waxay ilaalinayaan isla lambarka qaansheegta iyo lacag-bixinnada.",
+    ar: "التغييرات تبقي رقم الفاتورة والمدفوعات نفسها.",
+  },
+  "Will be saved as {number}.": {
+    so: "Waxaa loo kaydin doonaa {number}.",
+    ar: "ستُحفظ برقم {number}.",
+  },
+  "Add services": { so: "Ku dar adeegyo", ar: "إضافة خدمات" },
+  "Invoice Lines": { so: "Safafka qaansheegta", ar: "بنود الفاتورة" },
+  "Line {index}": { so: "Safka {index}", ar: "البند {index}" },
+  "Add Line": { so: "Ku dar saf", ar: "إضافة بند" },
+  Discard: { so: "Tuur", ar: "تجاهل" },
+  "Payments ({count})": { so: "Lacag-bixinno ({count})", ar: "المدفوعات ({count})" },
+  "Invoices for school fees and services.": {
+    so: "Qaansheegyo lacagta dugsiga iyo adeegyada.",
+    ar: "فواتير رسوم المدرسة والخدمات.",
+  },
+  "All Invoices": { so: "Dhammaan qaansheegyada", ar: "كل الفواتير" },
+  "Outstanding Invoices": { so: "Qaansheegyada hadhay", ar: "الفواتير المستحقة" },
+  "{count} invoice(s)": { so: "{count} qaansheeg", ar: "{count} فاتورة" },
+  "No outstanding invoices.": { so: "Qaansheegyo hadhay ma jiraan.", ar: "لا توجد فواتير مستحقة." },
+
+  "{number} recorded: {amount} ({method}).": {
+    so: "{number} waa la diiwaan geliyay: {amount} ({method}).",
+    ar: "تم تسجيل {number}: {amount} ({method}).",
+  },
+  "Remaining balance {amount}.": { so: "Haraaga hadhay {amount}.", ar: "الرصيد المتبقي {amount}." },
+  "Invoice is now Paid.": { so: "Qaansheegtu hadda waa la bixiyay.", ar: "الفاتورة مدفوعة الآن." },
+  "This invoice is fully paid. No balance remains.": {
+    so: "Qaansheegtan si buuxda ayaa loo bixiyay. Haraa ma jiro.",
+    ar: "هذه الفاتورة مدفوعة بالكامل. لا يتبقى رصيد.",
+  },
+  "Choose an outstanding invoice": { so: "Dooro qaansheeg hadhay", ar: "اختر فاتورة مستحقة" },
+  "No outstanding invoices": { so: "Qaansheegyo hadhay ma jiraan", ar: "لا توجد فواتير مستحقة" },
+  "Maximum {amount}": { so: "Ugu badnaan {amount}", ar: "الحد الأقصى {amount}" },
+  "Pay supplier": { so: "Bixi alaab-qeybiyaha", ar: "الدفع للمورد" },
+  "SCHOOL MANAGEMENT": { so: "MAAMULKA DUGSIGA", ar: "إدارة المدرسة" },
+
+  "Choose an invoice.": { so: "Dooro qaansheeg.", ar: "اختر فاتورة." },
+  Unknown: { so: "Aan la aqoon", ar: "غير معروف" },
+
+  "Mobile money": { so: "Lacagta moobilka", ar: "الأموال عبر الهاتف" },
+  "School phone": { so: "Taleefanka dugsiga", ar: "هاتف المدرسة" },
+  Zaad: { so: "Zaad", ar: "Zaad" },
+  eDahab: { so: "eDahab", ar: "eDahab" },
+  "EVC Plus": { so: "EVC Plus", ar: "EVC Plus" },
+
+  Untitled: { so: "Aan cinwaan lahayn", ar: "بدون عنوان" },
+
+  "Full waiver (100%)": { so: "Cafis buuxa (100%)", ar: "إعفاء كامل (100%)" },
+  "No waiver (pays in full)": {
+    so: "Cafis ma jiro (wuu bixinayaa oo dhan)",
+    ar: "بدون إعفاء (يدفع كاملاً)",
+  },
+  "Half-fee waiver (50%)": { so: "Cafis badh lacagta (50%)", ar: "إعفاء نصف الرسوم (50%)" },
+  "Scholarship is applied automatically: full waiver students are skipped, half-waiver students pay half, everyone else pays in full.":
+    {
+      so: "Deeqda waxbarasho si otomaatig ah ayaa loo dabaqaa: ardayda cafiska buuxa waa la dhaafaa, kuwa badhka cafiska leh badh ayay bixiyaan, inta kalena si buuxda ayay u bixiyaan.",
+      ar: "تُطبق المنحة تلقائياً: يُعفى طلاب الإعفاء الكامل، ويدفع طلاب إعفاء النصف نصف الرسوم، ويدفع الباقون كاملاً.",
+    },
+  "{count} of {total} student(s) in this class will get an invoice of {amount}.": {
+    so: "{count} ka mid ah {total} arday oo fasalkan ah waxay heli doonaan qaansheeg {amount} ah.",
+    ar: "سيحصل {count} من {total} طالباً في هذا الفصل على فاتورة بقيمة {amount}.",
+  },
+  "{count} of {total} employee-sponsored student(s) will get an invoice of {amount} each.": {
+    so: "{count} ka mid ah {total} arday oo shaqaale kafaalo qaaday waxay heli doonaan qaansheeg {amount} ah midkiiba.",
+    ar: "سيحصل {count} من {total} طالباً مكفولاً من الموظفين على فاتورة بقيمة {amount} لكل واحد.",
+  },
+  "{count} already invoiced for this service this month — skipped.": {
+    so: "{count} hore ayaa loogu qaansheegay adeeggan bishan — waa la dhaafay.",
+    ar: "{count} صدرت لهم فاتورة لهذه الخدمة هذا الشهر من قبل — تم تخطيهم.",
+  },
+  "Show password": { so: "Muuji erayga sirta", ar: "إظهار كلمة المرور" },
+  "Hide password": { so: "Qari erayga sirta", ar: "إخفاء كلمة المرور" },
+  Backup: { so: "Kayd", ar: "نسخة احتياطية" },
 };
 
 export function translate(
@@ -2513,7 +3180,7 @@ const LanguageContext = createContext<{
 }>({
   lang: DEFAULT_LANGUAGE,
   setLang: () => {},
-  t: (text) => text,
+  t: (text, vars) => translate(DEFAULT_LANGUAGE, text, vars),
 });
 
 /** Provides the active language to the whole app and keeps <html> lang/dir in step. */
@@ -2525,6 +3192,7 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   });
 
   useEffect(() => {
+    setFormatLanguage(lang);
     document.documentElement.lang = lang;
     document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
     try {
@@ -2534,7 +3202,10 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
     }
   }, [lang]);
 
-  const t = (text: string, vars?: Record<string, string | number>) => translate(lang, text, vars);
+  const t = useCallback(
+    (text: string, vars?: Record<string, string | number>) => translate(lang, text, vars),
+    [lang],
+  );
 
   return (
     <LanguageContext.Provider value={{ lang, setLang: setLangState, t }}>
@@ -2545,6 +3216,31 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
 
 export function useLanguage() {
   return useContext(LanguageContext);
+}
+
+/**
+ * Phase 37: error text for toasts/notices. Server errors are English;
+ * in Arabic (the madrasa, always) they must not leak — show the Arabic
+ * fallback instead, unless the message is already Arabic (a thrown
+ * t() string). Somali/English keep the server's exact message.
+ */
+export function errorText(lang: Language, error: unknown, fallbackKey: string): string {
+  const message = error instanceof Error ? error.message : "";
+  if (lang === "ar") {
+    const stripped = message.replace(/MaamulTech|WhatsApp|SMS|textbee|Zaad|eDahab|EVC Plus/g, "");
+    if (message && /[\u0600-\u06FF]/.test(message) && !/[A-Za-z]{3,}/.test(stripped))
+      return message;
+    return translate(lang, fallbackKey);
+  }
+  return message || translate(lang, fallbackKey);
+}
+
+export function useErrorText() {
+  const { lang } = useLanguage();
+  return useCallback(
+    (error: unknown, fallbackKey: string) => errorText(lang, error, fallbackKey),
+    [lang],
+  );
 }
 
 /** Short helper: const t = useT(); t("Dashboard") */

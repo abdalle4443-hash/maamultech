@@ -2,7 +2,35 @@
  * Payment receipt print (madrasa receipt style): bordered sheet, circular
  * logo, "RASIIDKA LACAG BIXINTA", label/value rows, green amount,
  * signature + stamp footer. Pure formatting helpers, unit-tested.
+ * Phase 37: in Arabic (the madrasa, always) the weekday, month and
+ * status are Arabic too; Somali/English keep the original receipt.
  */
+import { getFormatLanguage } from "./format";
+
+export const ARABIC_WEEKDAYS = [
+  "الأحد",
+  "الاثنين",
+  "الثلاثاء",
+  "الأربعاء",
+  "الخميس",
+  "الجمعة",
+  "السبت",
+] as const;
+
+export const ARABIC_MONTHS = [
+  "يناير",
+  "فبراير",
+  "مارس",
+  "أبريل",
+  "مايو",
+  "يونيو",
+  "يوليو",
+  "أغسطس",
+  "سبتمبر",
+  "أكتوبر",
+  "نوفمبر",
+  "ديسمبر",
+] as const;
 
 export const SOMALI_WEEKDAYS = [
   "Axad",
@@ -41,6 +69,8 @@ export function receiptHeaderDate(iso: string): string {
   const d = parseIsoDate(iso);
   if (!d) return iso ?? "";
   const day = String(d.getUTCDate()).padStart(2, "0");
+  if (getFormatLanguage() === "ar")
+    return `${ARABIC_WEEKDAYS[d.getUTCDay()]}، ${day} ${ARABIC_MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
   return `${SOMALI_WEEKDAYS[d.getUTCDay()]}, ${day} ${RECEIPT_MONTHS[d.getUTCMonth()]!.slice(0, 3)} ${d.getUTCFullYear()}`;
 }
 
@@ -48,6 +78,8 @@ export function receiptHeaderDate(iso: string): string {
 export function receiptMonth(iso: string): string {
   const d = parseIsoDate(iso);
   if (!d) return "";
+  if (getFormatLanguage() === "ar")
+    return `${ARABIC_MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
   return `${RECEIPT_MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 }
 
@@ -59,5 +91,6 @@ export function receiptAmount(amount: number): string {
 
 /** Xaaladda row: fully paid, or partly paid when a balance remains. */
 export function receiptStatus(balanceAfter: number): string {
+  if (getFormatLanguage() === "ar") return balanceAfter > 0 ? "جزئي" : "✓ مدفوع";
   return balanceAfter > 0 ? "Qayb ahaan la bixiyey" : "✓ La bixiyey";
 }
