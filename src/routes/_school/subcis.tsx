@@ -17,6 +17,13 @@ import { todayISO, uid } from "@/lib/format";
 import { pageHead } from "@/lib/head";
 import { useT } from "@/lib/i18n";
 import { update, useAppState, useSession } from "@/lib/store";
+import {
+  formatSubcisPortion,
+  formatSubcisRange,
+  surahValue,
+  SURAHS,
+  validateSubcisRange,
+} from "@/lib/surahs";
 
 export const Route = createFileRoute("/_school/subcis")({
   head: () => pageHead("Subcis", "Class subcis portions and marks."),
@@ -30,7 +37,11 @@ function SubcisPage() {
   const t = useT();
   const [classId, setClassId] = useState(s.classes[0]?.id ?? "");
   const [date, setDate] = useState(todayISO());
-  const [portion, setPortion] = useState("");
+  // Phase 36: subcis from–to — start surah/ayah and end surah/ayah.
+  const [fromSurah, setFromSurah] = useState("");
+  const [fromAyah, setFromAyah] = useState("1");
+  const [toSurah, setToSurah] = useState("");
+  const [toAyah, setToAyah] = useState("");
 
   const subcis = useMemo(
     () =>
@@ -52,10 +63,34 @@ function SubcisPage() {
     return map;
   }, [s.subcisMarks, current]);
 
+  function ayahError(surahNumber: string) {
+    const surah = SURAHS[Number(surahNumber) - 1];
+    if (surah)
+      toast.error(
+        t("{surah} has {count} ayahs — enter an ayah from 1 to {count}.", {
+          surah: `${surah.arabic} (${surah.somali})`,
+          count: surah.ayahs,
+        }),
+      );
+  }
+
   function addSubcis(e: FormEvent) {
     e.preventDefault();
-    if (!classId || !portion.trim()) {
-      toast.error(t("Choose a class and write the subcis portion."));
+    const range = {
+      fromSurah: Number(fromSurah),
+      fromAyah: Number(fromAyah),
+      toSurah: Number(toSurah),
+      toAyah: Number(toAyah),
+    };
+    if (!classId || !fromSurah || !toSurah) {
+      toast.error(t("Choose a class and the subcis start and end surahs."));
+      return;
+    }
+    const error = validateSubcisRange(range);
+    if (error === "from-ayah") return ayahError(fromSurah);
+    if (error === "to-ayah") return ayahError(toSurah);
+    if (error) {
+      toast.error(t("The subcis end must be at or after its start."));
       return;
     }
     update((x) => ({
@@ -66,15 +101,20 @@ function SubcisPage() {
           id: uid(),
           classId,
           date,
-          portion: portion.trim(),
+          // Display string kept for older screens/exports; the range
+          // fields are the structured record.
+          portion: formatSubcisRange(range),
+          ...range,
           createdBy: session?.username ?? "",
           createdAt: new Date().toISOString(),
         },
       ],
     }));
-    setPortion("");
     toast.success(t("Subcis saved"));
   }
+
+  const fromSurahInfo = SURAHS[Number(fromSurah) - 1];
+  const toSurahInfo = SURAHS[Number(toSurah) - 1];
 
   function mark(studentId: string, knew: boolean) {
     if (!current) return;
@@ -93,7 +133,7 @@ function SubcisPage() {
     <PageShell module="subcis" description={t("Class subcis: who knew it, who did not.")}>
       <Card>
         <CardTitle>{t("Subcis")}</CardTitle>
-        <form onSubmit={addSubcis} className="mb-4 grid gap-3 sm:grid-cols-4">
+        <form onSubmit={addSubcis} className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Field label={t("Class / level")}>
             <NativeSelect value={classId} onChange={(e) => setClassId(e.target.value)}>
               {s.classes.map((c) => (
@@ -106,12 +146,55 @@ function SubcisPage() {
           <Field label={t("Date")}>
             <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
           </Field>
-          <Field label={t("Subcis portion")} className="sm:col-span-2">
+          <Field label={t("From surah")}>
+            <NativeSelect
+              value={fromSurah}
+              onChange={(e) => {
+                setFromSurah(e.target.value);
+                if (!toSurah) setToSurah(e.target.value);
+              }}
+            >
+              <option value="">{t("Select surah")}</option>
+              {SURAHS.map((surah) => (
+                <option key={surah.number} value={surah.number}>
+                  {surahValue(surah)}
+                </option>
+              ))}
+            </NativeSelect>
+          </Field>
+          <Field label={t("From ayah")}>
+            <Input
+              type="number"
+              min={1}
+              max={fromSurahInfo?.ayahs}
+              step={1}
+              inputMode="numeric"
+              value={fromAyah}
+              onChange={(e) => setFromAyah(e.target.value)}
+              placeholder={fromSurahInfo ? `1–${fromSurahInfo.ayahs}` : "1"}
+            />
+          </Field>
+          <Field label={t("To surah")}>
+            <NativeSelect value={toSurah} onChange={(e) => setToSurah(e.target.value)}>
+              <option value="">{t("Select surah")}</option>
+              {SURAHS.map((surah) => (
+                <option key={surah.number} value={surah.number}>
+                  {surahValue(surah)}
+                </option>
+              ))}
+            </NativeSelect>
+          </Field>
+          <Field label={t("To ayah")}>
             <div className="flex gap-2">
               <Input
-                value={portion}
-                onChange={(e) => setPortion(e.target.value)}
-                placeholder={t("e.g. Al-Mulk 1–10")}
+                type="number"
+                min={1}
+                max={toSurahInfo?.ayahs}
+                step={1}
+                inputMode="numeric"
+                value={toAyah}
+                onChange={(e) => setToAyah(e.target.value)}
+                placeholder={toSurahInfo ? `1–${toSurahInfo.ayahs}` : ""}
               />
               <Button type="submit">{t("Save subcis")}</Button>
             </div>
@@ -121,7 +204,7 @@ function SubcisPage() {
         {current ? (
           <>
             <p className="mb-3 text-sm">
-              <span className="font-bold">{current.date}</span> · {current.portion}
+              <span className="font-bold">{current.date}</span> · {formatSubcisPortion(current)}
             </p>
             {students.length === 0 ? (
               <EmptyState>{t("No students in this class yet.")}</EmptyState>
@@ -166,7 +249,7 @@ function SubcisPage() {
           <div className="mt-4 border-t pt-3 text-sm text-muted-foreground">
             {subcis.slice(0, 10).map((x) => (
               <div key={x.id}>
-                {x.date} · {x.portion}
+                {x.date} · {formatSubcisPortion(x)}
               </div>
             ))}
           </div>
