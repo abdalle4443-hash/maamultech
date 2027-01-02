@@ -211,7 +211,10 @@ function LoginPage() {
         await uploadPendingLogo();
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("Something went wrong. Please try again."));
+      // t() translates known server messages (e.g. Phase 38 locked account).
+      setError(
+        err instanceof Error ? t(err.message) : t("Something went wrong. Please try again."),
+      );
     } finally {
       setBusy(false);
     }
