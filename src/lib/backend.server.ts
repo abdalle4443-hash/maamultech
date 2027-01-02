@@ -16,17 +16,20 @@ import {
   ERR_FORBIDDEN_PREFIX,
   ERR_NO_SESSION,
   ERR_SESSION_EXPIRED,
+  ERR_USER_LOCKED,
 } from "./errors";
 import {
   assertRoleIn,
   assertSchoolAdmin,
   assertWritable,
   canReadWorkspace,
+  validateLockUser,
   validateRemoveUser,
   WRITABLE_KEYS,
 } from "./permissions";
 import { LIST_KEYS, VALUE_KEYS } from "./sync";
 import { normalizeOrgType, QURAN_NOT_KNOWN_MESSAGE } from "./madrasa";
+import { applyAutoDeactivation } from "./auto-deactivate";
 import { validateState } from "./state-validation";
 import { createEmptyState } from "./seed";
 import { projectStudentWorkspace } from "./role-projections";
@@ -292,6 +295,24 @@ async function ensurePhase33(): Promise<void> {
   }
 }
 
+/** Phase 38: membership-level user lock. Lazy column add so deploying
+ *  before database/phase38.sql cannot break login. locked_at null = not
+ *  locked; a timestamp = locked since then, in that school only. */
+let phase38Ready: Promise<void> | undefined;
+async function ensurePhase38(): Promise<void> {
+  phase38Ready ??= (async () => {
+    await db().query(
+      `alter table public.school_memberships add column if not exists locked_at timestamptz`,
+    );
+  })();
+  try {
+    await phase38Ready;
+  } catch (e) {
+    phase38Ready = undefined;
+    throw e;
+  }
+}
+
 /** Phase 19 activity log: one school_audit_log row. Never blocks the real
  *  operation — a missing audit table must not stop login/save/etc. */
 async function writeAuditLog(
@@ -527,11 +548,16 @@ interface SessionUser {
   school_type: string | null;
 }
 
-/** The signed-in person, with their active school if they have one. */
+/** The signed-in person, with their active school if they have one.
+ *  Phase 38: a locked membership (locked_at set) never resolves to a
+ *  school here, so every server request re-checks the lock — an existing
+ *  session loses that school at once, while another school's membership
+ *  still resolves normally. Sessions themselves are not deleted. */
 async function sessionUser(): Promise<SessionUser & { token_hash: string }> {
   const token = getCookie(COOKIE_NAME);
   if (!token) throw new Error(ERR_NO_SESSION);
   await ensurePhase33();
+  await ensurePhase38();
   const tokenHash = hashToken(token);
   const result = await db().query(
     `select u.id, u.email, u.username, u.full_name, u.platform_role, sm.school_id, sm.role, sc.name as school_name, sc.type as school_type
@@ -541,6 +567,7 @@ async function sessionUser(): Promise<SessionUser & { token_hash: string }> {
          select m.school_id, m.role from school_memberships m
            join schools c on c.id = m.school_id
           where m.user_id = u.id and m.status = 'active' and c.status = 'active'
+            and m.locked_at is null
             and not coalesce(c.is_locked, false)
           order by m.is_primary desc, m.created_at asc limit 1
        ) sm on true
@@ -574,10 +601,29 @@ async function sessionUser(): Promise<SessionUser & { token_hash: string }> {
   return user;
 }
 
+/** Phase 38: true when the person has a membership that would be usable
+ *  (active membership, active unlocked school) except that it is locked.
+ *  Only checked when sessionUser resolved no school, to tell "locked"
+ *  apart from "awaiting approval". */
+async function isLockedOut(userId: string): Promise<boolean> {
+  const r = await db().query(
+    `select 1 from school_memberships m join schools c on c.id = m.school_id
+      where m.user_id = $1 and m.status = 'active' and c.status = 'active'
+        and m.locked_at is not null and not coalesce(c.is_locked, false)
+      limit 1`,
+    [userId],
+  );
+  return !!r.rowCount;
+}
+
 /** A signed-in person who belongs to an approved school. */
 async function currentUser() {
   const user = await sessionUser();
-  if (!user.school_id || !user.role) throw new Error(ERR_AWAITING_APPROVAL);
+  if (!user.school_id || !user.role) {
+    if (user.platform_role !== "super_admin" && (await isLockedOut(user.id)))
+      throw new Error(ERR_USER_LOCKED);
+    throw new Error(ERR_AWAITING_APPROVAL);
+  }
   return { ...user, school_id: user.school_id, role: user.role };
 }
 
@@ -1043,6 +1089,42 @@ export const postgresSignupStatus = createServerFn({ method: "GET" }).handler(as
   enabled: isSignupEnabled(),
 }));
 
+/** One membership as sign-in sees it (Phase 38 adds locked_at). */
+export interface SignInMembership {
+  school_id: string;
+  role: string;
+  school_name: string;
+  school_status: string;
+  school_type: string;
+  membership_status: string;
+  school_locked: boolean;
+  locked_at: Date | string | null;
+}
+
+export type SignInChoice =
+  | { kind: "usable"; member: SignInMembership }
+  | { kind: "user_locked" }
+  | { kind: "school_locked" }
+  | { kind: "pending" };
+
+/**
+ * Phase 38: which membership sign-in lands in. Memberships arrive ordered
+ * primary-first. A usable one (active membership, active school, school
+ * not locked, user not locked in it) wins — so a lock in one school never
+ * blocks another school. With none usable, the refusal names the real
+ * reason: user lock first, then school lock, else pending approval.
+ */
+export function chooseSignInMembership(memberships: SignInMembership[]): SignInChoice {
+  const active = memberships.filter(
+    (m) => m.membership_status === "active" && m.school_status === "active",
+  );
+  const usable = active.find((m) => !m.school_locked && !m.locked_at);
+  if (usable) return { kind: "usable", member: usable };
+  if (active.some((m) => !m.school_locked && m.locked_at)) return { kind: "user_locked" };
+  if (active.some((m) => m.school_locked)) return { kind: "school_locked" };
+  return { kind: "pending" };
+}
+
 export const postgresSignIn = createServerFn({ method: "POST" })
   .inputValidator((data: { username?: string; email?: string; password: string }) => data)
   .handler(async ({ data }) => {
@@ -1050,6 +1132,7 @@ export const postgresSignIn = createServerFn({ method: "POST" })
     // accepted only as a legacy alias for the same field while old clients
     // are still cached — it is looked up as a username, never as an email.
     await ensurePhase33();
+    await ensurePhase38();
     const login = (data.username ?? data.email ?? "").trim().toLowerCase();
     const ip = clientIp();
     const loginKey = `username:${login}`;
@@ -1084,38 +1167,29 @@ export const postgresSignIn = createServerFn({ method: "POST" })
     // Email verification was removed (2026-11-22): login is username +
     // password only. The school-approval gate below still applies.
 
-    // Prefer a membership that is usable (active school + active membership).
+    // Phase 38: look at every membership — a lock in one school must not
+    // block signing in to another (chooseSignInMembership decides).
     const membership = await db().query(
-      `select sm.school_id, sm.role, sm.status as membership_status,
+      `select sm.school_id, sm.role, sm.status as membership_status, sm.locked_at,
               sc.name as school_name, sc.status as school_status, sc.type as school_type,
               coalesce(sc.is_locked, false) as school_locked
          from school_memberships sm join schools sc on sc.id = sm.school_id
         where sm.user_id = $1
-        order by (sm.status = 'active' and sc.status = 'active') desc, sm.is_primary desc, sm.created_at asc
-        limit 1`,
+        order by sm.is_primary desc, sm.created_at asc`,
       [user.id],
     );
-    const member = membership.rows[0] as
-      | {
-          school_id: string;
-          role: string;
-          school_name: string;
-          school_status: string;
-          school_type: string;
-          membership_status: string;
-          school_locked: boolean;
-        }
-      | undefined;
-    const usable =
-      !!member && member.school_status === "active" && member.membership_status === "active";
+    const choice = chooseSignInMembership(membership.rows as SignInMembership[]);
+    const member = choice.kind === "usable" ? choice.member : undefined;
     const isPlatformAdmin = user.platform_role === "super_admin";
-    // Phase 7 (item 14b): a locked school's users cannot sign in at all.
-    if (!!member && member.school_locked && !isPlatformAdmin) {
-      throw new Error(
-        "This school is locked by MaamulTech. Contact the administrator to unlock it.",
-      );
-    }
-    if (!usable && !isPlatformAdmin) {
+    if (!member && !isPlatformAdmin) {
+      // Phase 38: locked in their only usable school by its admin.
+      if (choice.kind === "user_locked") throw new Error(ERR_USER_LOCKED);
+      // Phase 7 (item 14b): a locked school's users cannot sign in at all.
+      if (choice.kind === "school_locked") {
+        throw new Error(
+          "This school is locked by MaamulTech. Contact the administrator to unlock it.",
+        );
+      }
       throw new Error(
         "Your school registration is pending approval. You can sign in after MaamulTech approves the school.",
       );
@@ -1136,7 +1210,7 @@ export const postgresSignIn = createServerFn({ method: "POST" })
       path: "/",
       expires: expiresAt,
     });
-    if (usable)
+    if (member)
       await writeAuditLog(member.school_id, user.id, "auth.login", "session", null, {
         role: member.role,
       });
@@ -1147,10 +1221,10 @@ export const postgresSignIn = createServerFn({ method: "POST" })
         user_metadata: {
           username: user.username,
           full_name: user.full_name,
-          school_id: usable ? member.school_id : "",
-          school_name: usable ? member.school_name : "",
-          school_type: usable ? normalizeOrgType(member.school_type) : "school",
-          role: usable ? member.role : "",
+          school_id: member ? member.school_id : "",
+          school_name: member ? member.school_name : "",
+          school_type: member ? normalizeOrgType(member.school_type) : "school",
+          role: member ? member.role : "",
           platform_role: user.platform_role,
         },
       },
@@ -1183,6 +1257,11 @@ export const postgresSignOut = createServerFn({ method: "POST" }).handler(async 
  */
 export const postgresCurrentSession = createServerFn({ method: "GET" }).handler(async () => {
   const user = await sessionUser();
+  // Phase 38: locked out of their only usable school — an auth error, so
+  // the layout forgets the local session and clears the cached workspace
+  // instead of painting the school from stale localStorage.
+  if (!user.school_id && user.platform_role !== "super_admin" && (await isLockedOut(user.id)))
+    throw new Error(ERR_USER_LOCKED);
   return {
     user: {
       id: user.id,
@@ -2305,6 +2384,16 @@ async function syncOfficialSchoolName(
   ]);
 }
 
+/** Today in Somalia (school timezone), YYYY-MM-DD — Phase 38 as-of date. */
+function todayMogadishu(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Africa/Mogadishu",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
 export const postgresSaveSchoolData = createServerFn({ method: "POST" })
   .inputValidator((data: { state: AppState; baseVersion: number }) => data)
   .handler(async ({ data }): Promise<SaveResult> => {
@@ -2356,7 +2445,7 @@ export const postgresSaveSchoolData = createServerFn({ method: "POST" })
       // Settings form opened before the logo was uploaded) must not wipe
       // the saved branding. Blank workspace name also inherits the
       // official schools-row name.
-      const next = withOfficialSchoolName(
+      let next = withOfficialSchoolName(
         row
           ? withPreservedBranding(
               row.app_state,
@@ -2387,6 +2476,8 @@ export const postgresSaveSchoolData = createServerFn({ method: "POST" })
         }
         if (user.role !== "school_admin")
           throw new Error(`${ERR_FORBIDDEN_PREFIX} to create the school workspace.`);
+        // Phase 38: 3 fully-absent weeks deactivate, even on first save.
+        next = applyAutoDeactivation(next, user.school_type, todayMogadishu()).state;
         await client.query(
           "insert into school_workspace_data (school_id, app_state, version) values ($1, $2::jsonb, 1)",
           [user.school_id, JSON.stringify(next)],
@@ -2416,7 +2507,13 @@ export const postgresSaveSchoolData = createServerFn({ method: "POST" })
         };
 
       const changed = assertWritable(user.role, row.app_state, next);
-      if (changed.length === 0) return { ok: true, version: row.version };
+      // Phase 38: system deactivation runs AFTER the role check — a
+      // teacher saving the register that completes 3 absent weeks must
+      // not be refused for "changing students"; the system does it.
+      const auto = applyAutoDeactivation(next, user.school_type, todayMogadishu());
+      next = auto.state;
+      if (changed.length === 0 && auto.deactivated.length === 0)
+        return { ok: true, version: row.version };
       if (user.role === "school_admin" && changed.includes("students")) {
         const currentStudentCount = row.app_state?.students?.length ?? 0;
         const nextStudentCount = next.students?.length ?? 0;
@@ -2477,6 +2574,9 @@ export const postgresSaveSchoolData = createServerFn({ method: "POST" })
           JSON.stringify({
             role: user.role,
             changed,
+            ...(auto.deactivated.length
+              ? { autoDeactivated: auto.deactivated.map((st) => st.id) }
+              : {}),
             removed,
             ...diffWorkspace(row.app_state, next),
           }),
@@ -3144,6 +3244,9 @@ export interface SchoolUserRow {
   schoolId: string;
   schoolName: string;
   createdAt: string;
+  /** Phase 38: locked in this school (membership locked_at set). */
+  locked: boolean;
+  lockedAt: string | null;
 }
 
 type SchoolUserDbRow = {
@@ -3156,6 +3259,7 @@ type SchoolUserDbRow = {
   school_id: string;
   school_name: string | null;
   created_at: Date | string;
+  locked_at?: Date | string | null;
 };
 
 /** Maps a snake_case DB row to the camelCase SchoolUserRow the UI uses. */
@@ -3172,6 +3276,12 @@ export function toSchoolUserRow(row: SchoolUserDbRow): SchoolUserRow {
     schoolName: row.school_name ?? "",
     createdAt:
       row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
+    locked: !!row.locked_at,
+    lockedAt: row.locked_at
+      ? row.locked_at instanceof Date
+        ? row.locked_at.toISOString()
+        : String(row.locked_at)
+      : null,
   };
 }
 
@@ -3184,7 +3294,7 @@ export function validateResetPasswordInput(userId: string, newPassword: string):
 }
 
 const SCHOOL_USER_SELECT = `select u.id, coalesce(u.username,'') as username, u.full_name, u.email,
-       m.role, m.status, m.school_id, s.name as school_name, u.created_at
+       m.role, m.status, m.school_id, s.name as school_name, u.created_at, m.locked_at
   from app_users u
   join school_memberships m on m.user_id = u.id
   join schools s on s.id = m.school_id`;
@@ -3362,6 +3472,100 @@ export const postgresRemoveSchoolUser = createServerFn({ method: "POST" })
       role: removed.role,
     });
     return { success: true };
+  });
+
+/**
+ * Phase 38: lock or unlock a user in one school/madrasa. Membership-level
+ * only: sets/clears locked_at on that school's membership row — the
+ * account, its data, and memberships of other schools are untouched, and
+ * sessions are not deleted (sessionUser re-checks locked_at on every
+ * request, so access to this school ends at once and another school keeps
+ * working). Guards (validateLockUser, re-checked in the transaction):
+ * school_admin/super_admin only — teacher/cashier cannot; never yourself,
+ * never the platform super admin, never the last usable school_admin.
+ * Audit-logged as user.locked / user.unlocked. Idempotent: locking an
+ * already-locked user keeps the original locked_at.
+ */
+export const postgresSetSchoolUserLock = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: { userId: string; schoolId?: string | undefined; locked: boolean }) => data,
+  )
+  .handler(async ({ data }) => {
+    const caller = await sessionUser();
+    const isSuperAdmin = caller.platform_role === "super_admin";
+    let schoolId: string;
+    if (isSuperAdmin) {
+      schoolId = (data.schoolId ?? caller.school_id ?? "").trim();
+      if (!schoolId) throw new Error("Select a school first.");
+    } else {
+      const user = await currentUser();
+      assertSchoolAdmin(user, data.locked ? "to lock users" : "to unlock users");
+      schoolId = user.school_id;
+    }
+    if (!data.userId?.trim()) throw new Error("Select a user first.");
+    const locked = data.locked === true;
+
+    const target = await withSchool(schoolId, async (client) => {
+      const found = await client.query(
+        `select u.id, u.full_name, u.username, u.platform_role, m.role, m.locked_at
+           from app_users u
+           join school_memberships m on m.user_id = u.id and m.school_id = $2
+          where u.id = $1 for update of m`,
+        [data.userId, schoolId],
+      );
+      if (!found.rowCount) throw new Error("User not found in this school.");
+      const row = found.rows[0] as {
+        id: string;
+        full_name: string;
+        username: string | null;
+        platform_role: string;
+        role: string;
+        locked_at: Date | string | null;
+      };
+      const admins = await client.query(
+        `select count(*)::int as n from school_memberships
+          where school_id = $1 and role = 'school_admin' and status = 'active'
+            and locked_at is null`,
+        [schoolId],
+      );
+      const guardError = validateLockUser({
+        callerId: caller.id,
+        callerRole: caller.role,
+        callerPlatformRole: caller.platform_role,
+        targetId: row.id,
+        targetRole: row.role,
+        targetPlatformRole: row.platform_role,
+        locked,
+        usableSchoolAdminCount: (admins.rows[0] as { n: number }).n,
+      });
+      if (guardError) throw new Error(guardError);
+      const updated = await client.query(
+        `update school_memberships
+            set locked_at = case when $3 then coalesce(locked_at, now()) else null end
+          where school_id = $1 and user_id = $2
+          returning locked_at`,
+        [schoolId, row.id, locked],
+      );
+      return { ...row, locked_at: (updated.rows[0] as { locked_at: Date | null }).locked_at };
+    });
+
+    await writeAuditLog(
+      schoolId,
+      caller.id,
+      locked ? "user.locked" : "user.unlocked",
+      "user",
+      target.id,
+      {
+        username: target.username ?? "",
+        fullName: target.full_name,
+        role: target.role,
+      },
+    );
+    return {
+      success: true,
+      locked: !!target.locked_at,
+      lockedAt: target.locked_at ? new Date(target.locked_at).toISOString() : null,
+    };
   });
 
 export const postgresAdminUpdateSubscription = createServerFn({ method: "POST" })

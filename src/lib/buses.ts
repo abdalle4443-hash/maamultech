@@ -59,8 +59,11 @@ export function planBusFeeBatch(
   const skipFull = opts?.skipFull ?? true;
   const halfDiscount = opts?.halfDiscount ?? true;
   const onBus = busStudents(s, bus.id);
+  // Phase 38: deactivated/inactive students get no new batch invoices.
   const eligible = onBus.filter(
-    (st) => !(skipFull && (st.scholarship === "Full" || st.scholarship === "Free")),
+    (st) =>
+      st.isActive !== false &&
+      !(skipFull && (st.scholarship === "Full" || st.scholarship === "Free")),
   );
   const duplicates = alreadyInvoiced(
     s.invoices,

@@ -3,12 +3,13 @@ import { Printer } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 
 import { flaggedStudents } from "@/lib/attendance-depth";
+import { autoDeactivatedStudents } from "@/lib/auto-deactivate";
 import { assignmentsDueForStudent } from "@/lib/assignments";
 import { schoolTop10 } from "@/lib/report-card";
 import { newestExamSetName } from "@/lib/visual-reports";
 import { AiReportSection } from "@/components/school/ai-report";
 import { LiiskaCasSection } from "@/components/school/LiiskaCas";
-import { Card, CardTitle, EmptyState } from "@/components/school/ui";
+import { Card, CardTitle, EmptyState, Notice } from "@/components/school/ui";
 import { Button } from "@/components/ui/button";
 import { formatDate, money, todayISO } from "@/lib/format";
 import { pageHead } from "@/lib/head";
@@ -266,8 +267,27 @@ function Dashboard() {
     );
   }
 
+  // Phase 38: students the system deactivated for 3 absent weeks.
+  const autoDeactivated = role === "school_admin" ? autoDeactivatedStudents(s) : [];
+
   return (
     <div className="space-y-5">
+      {autoDeactivated.length > 0 && (
+        <Notice tone="warning">
+          <span className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              {t(
+                "{count} student(s) were deactivated after 3 weeks absent. They are out of attendance lists and new batch invoices; history is kept.",
+                { count: autoDeactivated.length },
+              )}{" "}
+              {autoDeactivated.map((st) => st.fullName).join(", ")}
+            </span>
+            <Link to="/registration" className="font-bold underline">
+              {t("Reactivate")}
+            </Link>
+          </span>
+        </Notice>
+      )}
       <div className="no-print flex justify-end">
         <Button variant="outline" onClick={() => window.print()}>
           <Printer /> {t("Print")}

@@ -52,6 +52,12 @@ export interface Student {
   history?: StudentHistoryEntry[];
   /** Phase 7: false = inactive student (shown in the Inactive tab). Undefined = active. */
   isActive?: boolean;
+  /** Phase 38: date (YYYY-MM-DD) the system deactivated this student for
+   *  3 consecutive fully-absent weeks. Cleared on manual reactivation. */
+  autoDeactivatedAt?: string;
+  /** Phase 38: date an admin last reactivated this student. Only absence
+   *  after this date can auto-deactivate them again. */
+  reactivatedAt?: string;
   /** Phase 7: id of the student's photo in the uploaded-files store, if any. */
   photoFileId?: string | null;
   createdAt: string;

@@ -43,6 +43,8 @@ describe("toSchoolUserRow", () => {
       schoolId: "s-1",
       schoolName: "Al-Nuur School",
       createdAt: "2026-11-01T10:00:00.000Z",
+      locked: false,
+      lockedAt: null,
     });
   });
 

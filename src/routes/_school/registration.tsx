@@ -25,6 +25,7 @@ import { todayISO, uid } from "@/lib/format";
 import { pageHead } from "@/lib/head";
 import { useLanguage, useT } from "@/lib/i18n";
 import { isStudentActive } from "@/lib/report-card";
+import { deactivateStudentManually, reactivateStudent } from "@/lib/auto-deactivate";
 import { compareStudentsByAdmissionNo, issueNumber } from "@/lib/school";
 import { update, useAppState, useSession } from "@/lib/store";
 import {
@@ -54,6 +55,12 @@ export const Route = createFileRoute("/_school/registration")({
 });
 
 type Tab = "students" | "sponsors" | "classes" | "balances";
+
+/** Phase 38: auto-deactivated (3 absent weeks) reads "Deactivated". */
+function studentStatusLabel(st: Student): string {
+  if (isStudentActive(st)) return "Active";
+  return st.autoDeactivatedAt ? "Deactivated" : "Inactive";
+}
 
 function RegistrationPage() {
   const [tab, setTab] = useState<Tab>("students");
@@ -179,6 +186,15 @@ function StudentsTab() {
   }, [s.students, s.sponsors, q, classId, gender, scholarship, sponsored, isMadrasa]);
 
   const activeCount = base.filter(isStudentActive).length;
+  // Phase 38: manual reactivation from the list (clears the auto
+  // deactivation; only absence after today can deactivate again).
+  function reactivate(st: Student) {
+    update((x) => ({
+      ...x,
+      students: x.students.map((y) => (y.id === st.id ? reactivateStudent(y, todayISO()) : y)),
+    }));
+    toast.success(t("Student reactivated"));
+  }
   const list = useMemo(
     () =>
       statusFilter === "all"
@@ -327,7 +343,7 @@ function StudentsTab() {
                           ·{" "}
                         </>
                       )}
-                      {isStudentActive(st) ? t("Active") : t("Inactive")}
+                      {t(studentStatusLabel(st))}
                     </div>
                   </div>
                 </div>
@@ -337,6 +353,7 @@ function StudentsTab() {
                     setEditing(st);
                     setOpen(true);
                   }}
+                  {...(!isStudentActive(st) ? { onReactivate: () => reactivate(st) } : {})}
                 />
               </li>
             ))}
@@ -430,7 +447,7 @@ function StudentsTab() {
                             : "bg-muted text-muted-foreground"
                         }`}
                       >
-                        {isStudentActive(st) ? t("Active") : t("Inactive")}
+                        {t(studentStatusLabel(st))}
                       </span>
                     </td>
                     <td>
@@ -440,6 +457,7 @@ function StudentsTab() {
                           setEditing(st);
                           setOpen(true);
                         }}
+                        {...(!isStudentActive(st) ? { onReactivate: () => reactivate(st) } : {})}
                       />
                     </td>
                   </tr>
@@ -488,10 +506,24 @@ function StudentsTab() {
   );
 }
 
-function RowActions({ onView, onEdit }: { onView: () => void; onEdit: () => void }) {
+function RowActions({
+  onView,
+  onEdit,
+  onReactivate,
+}: {
+  onView: () => void;
+  onEdit: () => void;
+  /** Phase 38: shown for deactivated/inactive students. */
+  onReactivate?: () => void;
+}) {
   const t = useT();
   return (
     <div className="flex shrink-0 gap-1">
+      {onReactivate && (
+        <Button size="sm" variant="outline" onClick={onReactivate}>
+          {t("Reactivate")}
+        </Button>
+      )}
       <Button size="icon" variant="ghost" aria-label={t("View")} onClick={onView}>
         <Eye />
       </Button>
@@ -566,7 +598,13 @@ function StudentDetail({
   function toggleActive() {
     update((x) => ({
       ...x,
-      students: x.students.map((y) => (y.id === student.id ? { ...y, isActive: !active } : y)),
+      students: x.students.map((y) =>
+        y.id === student.id
+          ? active
+            ? deactivateStudentManually(y)
+            : reactivateStudent(y, todayISO())
+          : y,
+      ),
     }));
     toast.success(active ? t("Student deactivated") : t("Student reactivated"));
   }
@@ -592,7 +630,7 @@ function StudentDetail({
           [t("Boarding"), student.boarding ? t("Yes") : t("No")],
           [t("Employee sponsored"), student.employeeSponsored ? t("Yes") : t("No")],
         ] as [string, string][])),
-    [t("Status"), active ? t("Active") : t("Inactive")],
+    [t("Status"), t(studentStatusLabel(student))],
     ...(isMadrasa
       ? ([
           [t("Current surah"), formatCurrentSurah(student.currentSurah) || "—"],

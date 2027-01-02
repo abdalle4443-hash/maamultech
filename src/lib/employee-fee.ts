@@ -28,8 +28,11 @@ export function planEmployeeFeeBatch(
 } {
   const skipFull = opts.skipFull ?? true;
   const halfDiscount = opts.halfDiscount ?? true;
+  // Phase 38: deactivated/inactive students get no new batch invoices.
   const eligible = employeeSponsoredStudents(s).filter(
-    (st) => !(skipFull && (st.scholarship === "Full" || st.scholarship === "Free")),
+    (st) =>
+      st.isActive !== false &&
+      !(skipFull && (st.scholarship === "Full" || st.scholarship === "Free")),
   );
   const duplicates = alreadyInvoiced(
     s.invoices,

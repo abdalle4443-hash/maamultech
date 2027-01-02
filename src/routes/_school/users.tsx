@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Copy, Eye, KeyRound, Printer, Search, Trash2 } from "lucide-react";
+import { Copy, Eye, KeyRound, Lock, LockOpen, Printer, Search, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 
@@ -27,6 +27,7 @@ import {
   listSchoolUsers,
   removeSchoolUser,
   revokeInvite,
+  setSchoolUserLock,
   type InviteRow,
   type SchoolUserRow,
 } from "@/lib/backend";
@@ -310,6 +311,7 @@ function UsersTable() {
   const [viewing, setViewing] = useState<SchoolUserRow | null>(null);
   const [resetting, setResetting] = useState<SchoolUserRow | null>(null);
   const [removing, setRemoving] = useState<SchoolUserRow | null>(null);
+  const [locking, setLocking] = useState<SchoolUserRow | null>(null);
 
   const isSuperAdmin = session?.platformRole === "super_admin";
 
@@ -350,9 +352,10 @@ function UsersTable() {
     return rows.filter((row) => {
       if (roleFilter !== "all" && row.role !== roleFilter) return false;
       if (statusFilter !== "all") {
-        const active = row.status === "active";
+        const active = row.status === "active" && !row.locked;
         if (statusFilter === "active" && !active) return false;
-        if (statusFilter === "inactive" && active) return false;
+        if (statusFilter === "inactive" && (active || row.locked)) return false;
+        if (statusFilter === "locked" && !row.locked) return false;
       }
       if (!needle) return true;
       return (
@@ -400,6 +403,7 @@ function UsersTable() {
           <option value="all">{t("All statuses")}</option>
           <option value="active">{t("Active")}</option>
           <option value="inactive">{t("Inactive")}</option>
+          <option value="locked">{t("Locked")}</option>
         </NativeSelect>
       </div>
       {loading ? (
@@ -443,15 +447,22 @@ function UsersTable() {
                   <td>{employee?.phone || "—"}</td>
                   <td>{roleLabel(row.role, t)}</td>
                   <td>
-                    <span
-                      className={cn(
-                        "inline-flex rounded-full px-2 py-0.5 text-xs font-bold",
-                        active
-                          ? "bg-success/15 text-success"
-                          : "bg-destructive/12 text-destructive",
+                    <span className="inline-flex flex-wrap gap-1">
+                      <span
+                        className={cn(
+                          "inline-flex rounded-full px-2 py-0.5 text-xs font-bold",
+                          active && !row.locked
+                            ? "bg-success/15 text-success"
+                            : "bg-destructive/12 text-destructive",
+                        )}
+                      >
+                        {active ? t("Active") : t("Inactive")}
+                      </span>
+                      {row.locked && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-destructive/12 px-2 py-0.5 text-xs font-bold text-destructive">
+                          <Lock className="size-3" /> {t("Locked")}
+                        </span>
                       )}
-                    >
-                      {active ? t("Active") : t("Inactive")}
                     </span>
                   </td>
                   {isSuperAdmin && <td>{row.schoolName || "—"}</td>}
@@ -473,6 +484,22 @@ function UsersTable() {
                       >
                         <KeyRound className="size-4" /> {t("Reset password")}
                       </Button>
+                      {session?.userId !== row.id && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setLocking(row)}
+                          title={row.locked ? t("Unlock user") : t("Lock user")}
+                          className={row.locked ? "" : "text-destructive"}
+                        >
+                          {row.locked ? (
+                            <LockOpen className="size-4" />
+                          ) : (
+                            <Lock className="size-4" />
+                          )}{" "}
+                          {row.locked ? t("Unlock") : t("Lock")}
+                        </Button>
+                      )}
                       {session?.userId !== row.id && (
                         <Button
                           variant="outline"
@@ -501,6 +528,16 @@ function UsersTable() {
         />
       )}
       {resetting && <ResetPasswordDialog user={resetting} onClose={() => setResetting(null)} />}
+      {locking && (
+        <LockUserDialog
+          user={locking}
+          onClose={() => setLocking(null)}
+          onDone={() => {
+            setLocking(null);
+            void load();
+          }}
+        />
+      )}
       {removing && (
         <RemoveUserDialog
           user={removing}
@@ -567,7 +604,10 @@ function UserDetailsDialog({
             </div>
             <div>
               <dt className="font-semibold text-muted-foreground">{t("Status")}</dt>
-              <dd>{active ? t("Active") : t("Inactive")}</dd>
+              <dd>
+                {active ? t("Active") : t("Inactive")}
+                {user.locked ? ` · ${t("Locked")}` : ""}
+              </dd>
             </div>
             {session?.platformRole === "super_admin" && (
               <div>
@@ -766,6 +806,82 @@ function RemoveUserDialog({
             </Button>
             <Button variant="destructive" onClick={() => void confirm()} disabled={busy}>
               <Trash2 /> {busy ? t("Please wait…") : t("Remove user")}
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Phase 38: lock/unlock a user in this school only. Locked: cannot sign
+ *  in to this school and any existing session loses it at once (server
+ *  re-checks every request). Data and other schools are untouched;
+ *  unlocking restores access. The server enforces who may do this. */
+function LockUserDialog({
+  user,
+  onClose,
+  onDone,
+}: {
+  user: SchoolUserRow;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const t = useT();
+  const errorText = useErrorText();
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const locking = !user.locked;
+
+  async function confirm() {
+    setBusy(true);
+    setMessage("");
+    try {
+      await setSchoolUserLock(user.id, locking, user.schoolId || undefined);
+      toast.success(
+        locking
+          ? t("{{name}} was locked.").replace("{{name}}", user.fullName)
+          : t("{{name}} was unlocked.").replace("{{name}}", user.fullName),
+      );
+      onDone();
+    } catch (err) {
+      setMessage(
+        errorText(err, locking ? "Could not lock the user." : "Could not unlock the user."),
+      );
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>
+            {locking
+              ? t("Lock {{name}}?").replace("{{name}}", user.fullName)
+              : t("Unlock {{name}}?").replace("{{name}}", user.fullName)}
+          </DialogTitle>
+        </DialogHeader>
+        <div className="space-y-3">
+          <p className="text-sm text-muted-foreground">
+            {locking
+              ? t(
+                  "They will lose access to this school at once and cannot sign in to it until you unlock them. Their data is kept, and other schools are not affected.",
+                )
+              : t("They will be able to sign in to this school again.")}
+          </p>
+          {message && <Notice tone="warning">{message}</Notice>}
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={onClose} disabled={busy}>
+              {t("Cancel")}
+            </Button>
+            <Button
+              variant={locking ? "destructive" : "default"}
+              onClick={() => void confirm()}
+              disabled={busy}
+            >
+              {locking ? <Lock /> : <LockOpen />}{" "}
+              {busy ? t("Please wait…") : locking ? t("Lock") : t("Unlock")}
             </Button>
           </div>
         </div>

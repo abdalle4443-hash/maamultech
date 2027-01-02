@@ -38,6 +38,7 @@ import type { AttendanceCaseKind, AttendanceStatus } from "@/lib/types";
 import { ATTENDANCE_CASE_KINDS } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { madrasaWeek, monthAttendanceSummary, normalizeOrgType, shiftWeek } from "@/lib/madrasa";
+import { applyAutoDeactivation } from "@/lib/auto-deactivate";
 
 export const Route = createFileRoute("/_school/attendance")({
   head: () => pageHead("Attendance", "Mark daily attendance by class and view past records."),
@@ -146,8 +147,13 @@ function TakeAttendance() {
     // Reload when class/date changes or a record is saved.
   }, [classId, date, existing?.id, existing?.savedAt]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Phase 38: deactivated/inactive students leave the attendance list
+  // (their past records stay in History untouched).
   const students = useMemo(
-    () => s.students.filter((st) => st.classId === classId).sort(compareStudentsByAdmissionNo),
+    () =>
+      s.students
+        .filter((st) => st.classId === classId && st.isActive !== false)
+        .sort(compareStudentsByAdmissionNo),
     [s.students, classId],
   );
   // Search filters only the rows shown; saving still uses the full class list.
@@ -271,16 +277,24 @@ function TakeAttendance() {
       if (v) cleanArrived[st.id] = v;
     }
     const savedAt = new Date().toISOString();
+    // Entries for students no longer on the list (deactivated since) are
+    // kept when an old record is re-saved — history is not rewritten.
+    const listedIds = new Set(students.map((st) => st.id));
+    const preserved = Object.fromEntries(
+      Object.entries(existing?.entries ?? {}).filter(([id]) => !listedIds.has(id)),
+    );
+    const entriesToSave = { ...preserved, ...clean };
+    let deactivatedNames: string[] = [];
     update((x) => {
       const found = x.attendance.find((r) => r.classId === classId && r.date === date);
-      return {
+      const next = {
         ...x,
         attendance: found
           ? x.attendance.map((r) =>
               r.id === found.id
                 ? {
                     ...r,
-                    entries: clean,
+                    entries: entriesToSave,
                     reasons: cleanReasonMap,
                     arrivedAt: cleanArrived,
                     savedAt,
@@ -296,7 +310,7 @@ function TakeAttendance() {
                 id: uid(),
                 classId,
                 date,
-                entries: clean,
+                entries: entriesToSave,
                 reasons: cleanReasonMap,
                 arrivedAt: cleanArrived,
                 savedAt,
@@ -305,8 +319,20 @@ function TakeAttendance() {
               },
             ],
       };
+      // Phase 38: completing 3 fully-absent weeks deactivates at once
+      // (the server applies the same rule on save as the authority).
+      const auto = applyAutoDeactivation(next, "school", todayISO());
+      deactivatedNames = auto.deactivated.map((st) => st.fullName);
+      return auto.state;
     });
     toast.success(existing ? t("Attendance record updated") : t("Attendance saved"));
+    for (const name of deactivatedNames) {
+      toast.warning(
+        t("{name} was deactivated after 3 weeks absent. An admin can reactivate them.", {
+          name,
+        }),
+      );
+    }
     // Phase 13: automatic SMS — queue one message per absent guardian
     // (textbee only; with the manual provider this is a no-op and the
     // existing WhatsApp queue is used instead). The queue dedupes by
@@ -987,7 +1013,9 @@ function ExamAttendance() {
   const students = useMemo(
     () =>
       exam
-        ? s.students.filter((st) => st.classId === exam.classId).sort(compareStudentsByAdmissionNo)
+        ? s.students
+            .filter((st) => st.classId === exam.classId && st.isActive !== false)
+            .sort(compareStudentsByAdmissionNo)
         : [],
     [s.students, exam],
   );
@@ -1004,11 +1032,18 @@ function ExamAttendance() {
     const savedAt = new Date().toISOString();
     update((x) => {
       const found = x.examAttendance.find((r) => r.examId === exam.id && r.date === date);
+      const listedIds = new Set(students.map((st) => st.id));
       const record = {
         id: found?.id ?? uid(),
         examId: exam.id,
         date,
-        entries: { ...entries },
+        // Keep marks of students deactivated since (history untouched).
+        entries: {
+          ...Object.fromEntries(
+            Object.entries(found?.entries ?? {}).filter(([id]) => !listedIds.has(id)),
+          ),
+          ...entries,
+        },
         savedAt,
       };
       return {
@@ -1141,6 +1176,7 @@ function MadrasaWeekAttendance() {
     s.attendance.find((r) => r.classId === classId && r.date === date)?.entries[studentId];
 
   function setStatus(studentId: string, date: string, status: AttendanceStatus | null) {
+    let deactivatedNames: string[] = [];
     update((x) => {
       const existing = x.attendance.find((r) => r.classId === classId && r.date === date);
       const entries = { ...(existing?.entries ?? {}) };
@@ -1154,13 +1190,25 @@ function MadrasaWeekAttendance() {
         savedAt: new Date().toISOString(),
         submittedAt: new Date().toISOString(),
       };
-      return {
+      const next = {
         ...x,
         attendance: existing
           ? x.attendance.map((r) => (r.id === existing.id ? { ...r, ...record } : r))
           : [...x.attendance, record],
       };
+      // Phase 38: completing 3 fully-absent weeks (Sat–Thu) deactivates
+      // at once; the server applies the same rule on save.
+      const auto = applyAutoDeactivation(next, "madrasa", todayISO());
+      deactivatedNames = auto.deactivated.map((st) => st.fullName);
+      return auto.state;
     });
+    for (const name of deactivatedNames) {
+      toast.warning(
+        t("{name} was deactivated after 3 weeks absent. An admin can reactivate them.", {
+          name,
+        }),
+      );
+    }
     if (status === "Absent") {
       const absentIds = students
         .filter((st) => st.id === studentId || statusOf(st.id, date) === "Absent")
