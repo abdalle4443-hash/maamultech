@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import { useT } from "@/lib/i18n";
 import { getSchoolLogoDataUrl } from "@/lib/school-logo";
 
 /**
@@ -21,6 +22,7 @@ export function SchoolLogoBadge({
   logoFileId: string | null | undefined;
   schoolName: string;
 }) {
+  const t = useT();
   const [logo, setLogo] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
@@ -66,7 +68,7 @@ export function SchoolLogoBadge({
           {name}
         </span>
         <span className="mt-1 block text-[9px] font-bold tracking-[0.32em] text-header-muted">
-          SCHOOL MANAGEMENT
+          {t("SCHOOL MANAGEMENT")}
         </span>
       </span>
     </span>

@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { receiptAmount, receiptHeaderDate, receiptMonth, receiptStatus } from "@/lib/receipt";
 import { getSchoolLogoDataUrl } from "@/lib/school-logo";
+import { useT } from "@/lib/i18n";
 
 export interface PaymentReceiptData {
   schoolName: string;
@@ -31,6 +32,7 @@ export interface PaymentReceiptData {
  * Printing shows only this sheet (see .receipt-sheet in styles.css).
  */
 export function PrintReceiptButton({ data }: { data: PaymentReceiptData }) {
+  const t = useT();
   const sheetRef = useRef<HTMLDivElement>(null);
   const [logo, setLogo] = useState<string | null>(null);
 
@@ -74,8 +76,8 @@ export function PrintReceiptButton({ data }: { data: PaymentReceiptData }) {
         type="button"
         size="icon"
         variant="ghost"
-        aria-label={`Print receipt ${data.receiptNumber}`}
-        title="Daabac rasiidhka"
+        aria-label={t("Print receipt {number}", { number: data.receiptNumber })}
+        title={t("Daabac rasiidhka")}
         onClick={print}
       >
         <Printer />
@@ -112,11 +114,9 @@ export function PrintReceiptButton({ data }: { data: PaymentReceiptData }) {
                     )}
                   </div>
                 </div>
-                <div className="text-right">
+                <div className="text-end">
                   <div className="text-xl font-extrabold uppercase leading-tight text-[#1e3a6e]">
-                    Rasiidka Lacag
-                    <br />
-                    Bixinta
+                    {t("Rasiidka Lacag Bixinta")}
                   </div>
                   <div className="mt-1 text-sm font-semibold">{data.receiptNumber}</div>
                   <div className="text-sm text-slate-700">
@@ -128,20 +128,23 @@ export function PrintReceiptButton({ data }: { data: PaymentReceiptData }) {
               <div className="mt-5 border-t-2 border-[#1e3a6e]" />
 
               <div className="mt-2 text-[15px]">
-                {row("Magaca Ardayga", data.studentName || "—", true)}
-                {row("Aqoonsiga (ID)", data.studentIdLabel || "—", true)}
-                {row("Fasalka", data.className || "-")}
-                {row("Bisha", receiptMonth(data.invoiceDate || data.paymentDate))}
-                {row("Taariikhda Bixinta", data.paymentDate)}
+                {row(t("Magaca Ardayga"), data.studentName || "—", true)}
+                {row(t("Aqoonsiga (ID)"), data.studentIdLabel || "—", true)}
+                {row(t("Fasalka"), data.className || "-")}
+                {row(t("Bisha"), receiptMonth(data.invoiceDate || data.paymentDate))}
+                {row(t("Taariikhda Bixinta"), data.paymentDate)}
                 {row(
                   "Xaaladda",
                   <span className="font-semibold text-green-600">
                     {receiptStatus(data.balanceAfter)}
                   </span>,
                 )}
-                {data.balanceAfter > 0 && row("Hadhaaga", receiptAmount(data.balanceAfter), true)}
+                {data.balanceAfter > 0 &&
+                  row(t("Hadhaaga"), receiptAmount(data.balanceAfter), true)}
                 <div className="flex items-baseline justify-between gap-6 py-3">
-                  <span className="text-lg font-extrabold text-[#1e3a6e]">Qaddarka la Bixiyey</span>
+                  <span className="text-lg font-extrabold text-[#1e3a6e]">
+                    {t("Qaddarka la Bixiyey")}
+                  </span>
                   <span className="text-2xl font-extrabold text-green-600">
                     {receiptAmount(data.amount)}
                   </span>
@@ -150,9 +153,10 @@ export function PrintReceiptButton({ data }: { data: PaymentReceiptData }) {
 
               <div className="mt-14 flex items-end justify-between gap-6 text-sm text-slate-700">
                 <span>
-                  Saxeexa Maamulka: <span className="inline-block w-44 border-b border-slate-400" />
+                  {t("Saxeexa Maamulka")}:{" "}
+                  <span className="inline-block w-44 border-b border-slate-400" />
                 </span>
-                <span>Shaabadda Dugsiga</span>
+                <span>{t("Shaabadda Dugsiga")}</span>
               </div>
             </div>
           </div>,

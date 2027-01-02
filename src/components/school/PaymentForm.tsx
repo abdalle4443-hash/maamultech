@@ -9,6 +9,7 @@ import { issueNumber, round2, summarizeInvoice, validatePayment } from "@/lib/sc
 import { getState, update, useAppState, useSession } from "@/lib/store";
 import { PAYMENT_METHODS, type PaymentMethod } from "@/lib/types";
 import { normalizeOrgType, paymentMethodsForOrg } from "@/lib/madrasa";
+import { useT } from "@/lib/i18n";
 
 /** Records a payment against an invoice. Records only — no money moves. */
 export function PaymentForm({
@@ -18,6 +19,7 @@ export function PaymentForm({
   invoiceId?: string;
   onRecorded?: () => void;
 }) {
+  const t = useT();
   const s = useAppState();
   const session = useSession();
   const outstanding = useMemo(
@@ -37,18 +39,19 @@ export function PaymentForm({
   const [error, setError] = useState("");
 
   const current = outstanding.find((x) => x.inv.id === selected);
-  const studentName = (id: string) => s.students.find((st) => st.id === id)?.fullName ?? "Unknown";
+  const studentName = (id: string) =>
+    s.students.find((st) => st.id === id)?.fullName ?? t("Unknown");
 
   function submit(e: FormEvent) {
     e.preventDefault();
     setError("");
-    if (!selected) return setError("Choose an invoice.");
-    if (!date) return setError("Payment date is required.");
+    if (!selected) return setError(t("Choose an invoice."));
+    if (!date) return setError(t("Payment date is required."));
     const value = Number(amount);
     // Re-check against the freshest stored data to prevent overpayment.
     const fresh = getState();
     const inv = fresh.invoices.find((i) => i.id === selected);
-    if (!inv) return setError("Invoice not found.");
+    if (!inv) return setError(t("Invoice not found."));
     const { balance } = summarizeInvoice(inv, fresh.payments);
     const err = validatePayment(value, balance);
     if (err) return setError(err);
@@ -81,7 +84,15 @@ export function PaymentForm({
     });
     const after = round2(balance - value);
     toast.success(
-      `${number} recorded: ${money(value)} (${method}). ${after > 0 ? `Remaining balance ${money(after)}.` : "Invoice is now Paid."}`,
+      t("{number} recorded: {amount} ({method}).", {
+        number,
+        amount: money(value),
+        method: t(method),
+      }) +
+        " " +
+        (after > 0
+          ? t("Remaining balance {amount}.", { amount: money(after) })
+          : t("Invoice is now Paid.")),
     );
     setAmount("");
     setReference("");
@@ -93,7 +104,7 @@ export function PaymentForm({
   if (invoiceId && !current) {
     return (
       <p className="text-sm font-semibold text-success">
-        This invoice is fully paid. No balance remains.
+        {t("This invoice is fully paid. No balance remains.")}
       </p>
     );
   }
@@ -104,11 +115,13 @@ export function PaymentForm({
         <Field label="Invoice" required className="sm:col-span-2">
           <NativeSelect value={selected} onChange={(e) => setSelected(e.target.value)}>
             <option value="">
-              {outstanding.length ? "Choose an outstanding invoice" : "No outstanding invoices"}
+              {outstanding.length
+                ? t("Choose an outstanding invoice")
+                : t("No outstanding invoices")}
             </option>
             {outstanding.map(({ inv, sum }) => (
               <option key={inv.id} value={inv.id}>
-                {inv.number} — {studentName(inv.studentId)} — balance {money(sum.balance)}
+                {inv.number} — {studentName(inv.studentId)} — {t("Balance")} {money(sum.balance)}
               </option>
             ))}
           </NativeSelect>
@@ -117,15 +130,15 @@ export function PaymentForm({
       {current && (
         <div className="grid grid-cols-3 gap-2 rounded-lg bg-muted p-3 text-sm sm:col-span-2">
           <div>
-            <div className="text-xs text-muted-foreground">Total</div>
+            <div className="text-xs text-muted-foreground">{t("Total")}</div>
             <div className="font-bold">{money(current.sum.total)}</div>
           </div>
           <div>
-            <div className="text-xs text-muted-foreground">Paid</div>
+            <div className="text-xs text-muted-foreground">{t("Paid")}</div>
             <div className="font-bold">{money(current.sum.paid)}</div>
           </div>
           <div>
-            <div className="text-xs text-muted-foreground">Balance</div>
+            <div className="text-xs text-muted-foreground">{t("Balance")}</div>
             <div className="font-bold text-destructive">{money(current.sum.balance)}</div>
           </div>
         </div>
@@ -133,7 +146,7 @@ export function PaymentForm({
       <Field
         label="Amount (USD)"
         required
-        hint={current ? `Maximum ${money(current.sum.balance)}` : undefined}
+        hint={current ? t("Maximum {amount}", { amount: money(current.sum.balance) }) : undefined}
       >
         <div className="flex gap-2">
           <Input
@@ -152,7 +165,7 @@ export function PaymentForm({
               className="h-10"
               onClick={() => setAmount(String(current.sum.balance))}
             >
-              Full
+              {t("Full")}
             </Button>
           )}
         </div>
@@ -160,7 +173,9 @@ export function PaymentForm({
       <Field label="Method" required>
         <NativeSelect value={method} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
           {paymentMethodsForOrg(normalizeOrgType(session?.orgType)).map((m) => (
-            <option key={m}>{m}</option>
+            <option key={m} value={m}>
+              {t(m)}
+            </option>
           ))}
         </NativeSelect>
       </Field>
@@ -185,7 +200,7 @@ export function PaymentForm({
       )}
       <div className="sm:col-span-2">
         <Button type="submit" className="h-10 w-full sm:w-auto" disabled={!outstanding.length}>
-          Record payment
+          {t("Record payment")}
         </Button>
       </div>
     </form>

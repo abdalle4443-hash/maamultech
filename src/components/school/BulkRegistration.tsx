@@ -101,8 +101,10 @@ export function BulkImportDialog({ open, onClose }: { open: boolean; onClose: ()
             )}
           </p>
           <p className="text-sm text-muted-foreground">
-            {t("Columns:")} fullName, gender, class, scholarship, sponsor, guardianName, phone,
-            address, boarding, employeeSponsored.{" "}
+            {t("Columns:")}{" "}
+            {isMadrasa
+              ? "fullName, gender, class, scholarship, sponsor, guardianName, phone, juz."
+              : "fullName, gender, class, scholarship, sponsor, guardianName, phone, address, boarding, employeeSponsored."}{" "}
             {t("The template includes 2 example students — replace them with your own.")}
             {isMadrasa
               ? ` ${t("Optional madrasa column: juz (or xifdiJuz), the memorised juz count 0–30.")}`
@@ -137,7 +139,7 @@ export function BulkImportDialog({ open, onClose }: { open: boolean; onClose: ()
               <div className="max-h-72 overflow-y-auto rounded-lg border">
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="border-b text-left text-xs text-muted-foreground">
+                    <tr className="border-b text-start text-xs text-muted-foreground">
                       <th className="px-3 py-2">{t("Row")}</th>
                       <th className="px-3 py-2">{t("Student")}</th>
                       <th className="px-3 py-2">{t("Status")}</th>

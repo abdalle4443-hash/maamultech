@@ -16,9 +16,9 @@ import {
   sponsorSummary,
   studentSponsorSummary,
 } from "@/lib/sponsor-finances";
-import { getState, update, useAppState } from "@/lib/store";
+import { normalizeOrgType, paymentMethodsForOrg } from "@/lib/madrasa";
+import { getState, update, useAppState, useSession } from "@/lib/store";
 import {
-  PAYMENT_METHODS,
   SPONSOR_PROMISE_PERIODS,
   type PaymentMethod,
   type SponsorPromisePeriod,
@@ -77,7 +77,7 @@ export function SponsorBalances() {
                 <div>
                   <div className="font-semibold">{sponsor.name}</div>
                   <div className="text-xs text-muted-foreground">
-                    {sponsor.type} · {t("Promised")} {money(summary.promised)} · {t("Paid")}{" "}
+                    {t(sponsor.type)} · {t("Promised")} {money(summary.promised)} · {t("Paid")}{" "}
                     {money(summary.paid)}
                   </div>
                 </div>
@@ -96,14 +96,14 @@ export function SponsorBalances() {
           <div className="overflow-x-auto">
             <table className="w-full min-w-[720px] text-sm">
               <thead>
-                <tr className="border-b text-left text-xs text-muted-foreground">
+                <tr className="border-b text-start text-xs text-muted-foreground">
                   <th className="py-2 pr-2">{t("Sponsor")}</th>
                   <th className="py-2 pr-2">{t("Students")}</th>
-                  <th className="py-2 pr-2 text-right">{t("Promised")}</th>
-                  <th className="py-2 pr-2 text-right">{t("Paid")}</th>
-                  <th className="py-2 pr-2 text-right">{t("Outstanding")}</th>
-                  <th className="py-2 pr-2 text-right">{t("Deposited")}</th>
-                  <th className="py-2 text-right">{t("Credit left")}</th>
+                  <th className="py-2 pr-2 text-end">{t("Promised")}</th>
+                  <th className="py-2 pr-2 text-end">{t("Paid")}</th>
+                  <th className="py-2 pr-2 text-end">{t("Outstanding")}</th>
+                  <th className="py-2 pr-2 text-end">{t("Deposited")}</th>
+                  <th className="py-2 text-end">{t("Credit left")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -114,16 +114,16 @@ export function SponsorBalances() {
                     <tr key={sponsor.id} className="border-b last:border-0">
                       <td className="py-2 pr-2">
                         <div className="font-semibold">{sponsor.name}</div>
-                        <div className="text-xs text-muted-foreground">{sponsor.type}</div>
+                        <div className="text-xs text-muted-foreground">{t(sponsor.type)}</div>
                       </td>
                       <td className="py-2 pr-2">{students.length}</td>
-                      <td className="py-2 pr-2 text-right">{money(sum.promised)}</td>
-                      <td className="py-2 pr-2 text-right">{money(sum.paid)}</td>
-                      <td className="py-2 pr-2 text-right font-bold text-destructive">
+                      <td className="py-2 pr-2 text-end">{money(sum.promised)}</td>
+                      <td className="py-2 pr-2 text-end">{money(sum.paid)}</td>
+                      <td className="py-2 pr-2 text-end font-bold text-destructive">
                         {money(sum.outstanding)}
                       </td>
-                      <td className="py-2 pr-2 text-right">{money(sum.deposited)}</td>
-                      <td className="py-2 text-right font-semibold text-success">
+                      <td className="py-2 pr-2 text-end">{money(sum.deposited)}</td>
+                      <td className="py-2 text-end font-semibold text-success">
                         {money(sum.remainingCredit)}
                       </td>
                     </tr>
@@ -170,12 +170,12 @@ export function SponsorBalances() {
           <div className="overflow-x-auto">
             <table className="w-full min-w-[640px] text-sm">
               <thead>
-                <tr className="border-b text-left text-xs text-muted-foreground">
+                <tr className="border-b text-start text-xs text-muted-foreground">
                   <th className="py-2 pr-2">{t("Student")}</th>
                   <th className="py-2 pr-2">{t("Class")}</th>
                   <th className="py-2 pr-2">{t("Sponsor")}</th>
                   <th className="py-2 pr-2">{t("Promise")}</th>
-                  <th className="py-2 text-right">{t("Paid for student")}</th>
+                  <th className="py-2 text-end">{t("Paid for student")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -185,7 +185,7 @@ export function SponsorBalances() {
                     <tr key={st.id} className="border-b last:border-0">
                       <td className="py-2 pr-2 font-semibold">
                         {st.fullName}
-                        <span className="ml-2 text-xs font-normal text-muted-foreground">
+                        <span className="ms-2 text-xs font-normal text-muted-foreground">
                           {st.boarding ? t("Boarding") : ""}
                           {st.boarding && st.employeeSponsored ? " · " : ""}
                           {st.employeeSponsored ? t("Employee sponsored") : ""}
@@ -196,7 +196,7 @@ export function SponsorBalances() {
                       <td className="py-2 pr-2">
                         {v?.promise ? `${money(v.promise.amount)} / ${t(v.promise.period)}` : "—"}
                       </td>
-                      <td className="py-2 text-right">{money(v?.paidForStudent ?? 0)}</td>
+                      <td className="py-2 text-end">{money(v?.paidForStudent ?? 0)}</td>
                     </tr>
                   );
                 })}
@@ -216,9 +216,10 @@ export function SponsorBalances() {
 }
 
 function Stat({ label, value, tone }: { label: string; value: string; tone?: "good" | "bad" }) {
+  const t = useT();
   return (
     <Card>
-      <div className="text-xs font-semibold text-muted-foreground">{label}</div>
+      <div className="text-xs font-semibold text-muted-foreground">{t(label)}</div>
       <div
         className={
           "mt-1 text-xl font-extrabold " +
@@ -404,6 +405,8 @@ function ActivePromises() {
 
 function SponsorPaymentForm() {
   const t = useT();
+  const session = useSession();
+  const methods = paymentMethodsForOrg(normalizeOrgType(session?.orgType));
   const s = useAppState();
   const [sponsorId, setSponsorId] = useState("");
   const [promiseId, setPromiseId] = useState("");
@@ -494,8 +497,10 @@ function SponsorPaymentForm() {
         </Field>
         <Field label={t("Method")} required>
           <NativeSelect value={method} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
-            {PAYMENT_METHODS.map((m) => (
-              <option key={m}>{m}</option>
+            {methods.map((m) => (
+              <option key={m} value={m}>
+                {t(m)}
+              </option>
             ))}
           </NativeSelect>
         </Field>
@@ -517,6 +522,8 @@ function SponsorPaymentForm() {
 
 function DepositForm() {
   const t = useT();
+  const session = useSession();
+  const methods = paymentMethodsForOrg(normalizeOrgType(session?.orgType));
   const s = useAppState();
   const [sponsorId, setSponsorId] = useState("");
   const [date, setDate] = useState(todayISO());
@@ -592,8 +599,10 @@ function DepositForm() {
         </Field>
         <Field label={t("Method")} required>
           <NativeSelect value={method} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
-            {PAYMENT_METHODS.map((m) => (
-              <option key={m}>{m}</option>
+            {methods.map((m) => (
+              <option key={m} value={m}>
+                {t(m)}
+              </option>
             ))}
           </NativeSelect>
         </Field>
