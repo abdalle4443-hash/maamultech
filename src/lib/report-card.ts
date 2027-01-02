@@ -7,8 +7,9 @@
  * Follows the spec in goals/sanabil-style-school-management-system/files/
  * report-card-merit-list-spec.md.
  */
-import { grade, round2, sortStudentsByAdmissionNo } from "./school";
-import type { AppState, Exam, Student } from "./types";
+import { gradeLabelForOrg, type GradeLabelLang } from "./madrasa";
+import { round2, sortStudentsByAdmissionNo } from "./school";
+import type { AppState, Exam, OrgType, Student } from "./types";
 
 /** A student counts as active unless explicitly deactivated (Phase 7). */
 export function isStudentActive(s: Student): boolean {
@@ -108,6 +109,8 @@ export function buildReportCards(
   state: AppState,
   classId: string,
   examName: string,
+  orgType: OrgType = "school",
+  lang: GradeLabelLang = "ar",
 ): ReportCard[] {
   const exams = examsInSet(state, classId, examName);
   const className = state.classes.find((c) => c.id === classId)?.name ?? "";
@@ -125,16 +128,14 @@ export function buildReportCards(
         marks,
         maxMarks: exam.maxMarks,
         pct,
-        grade: pct === null ? null : grade(pct),
+        grade: pct === null ? null : gradeLabelForOrg(pct, orgType, lang),
       };
     });
     const sat = subjects.filter((s) => s.marks !== null);
     const total = round2(sat.reduce((a, s) => a + (s.marks ?? 0), 0));
     const maxTotal = exams.reduce((a, e) => a + e.maxMarks, 0);
     const avgPct =
-      sat.length === 0
-        ? null
-        : round2(sat.reduce((a, s) => a + (s.pct ?? 0), 0) / sat.length);
+      sat.length === 0 ? null : round2(sat.reduce((a, s) => a + (s.pct ?? 0), 0) / sat.length);
     return {
       student,
       className,
@@ -143,7 +144,7 @@ export function buildReportCards(
       total,
       maxTotal,
       avgPct,
-      overallGrade: avgPct === null ? null : grade(avgPct),
+      overallGrade: avgPct === null ? null : gradeLabelForOrg(avgPct, orgType, lang),
       position: 0,
       attendancePct: attendancePctForStudent(state, student.id, classId),
       didNotSit: sat.length === 0,
@@ -155,8 +156,15 @@ export function buildReportCards(
 }
 
 /** Merit list: the class ranked by average, best first (top N). */
-export function meritList(state: AppState, classId: string, examName: string, top = 10): ReportCard[] {
-  return buildReportCards(state, classId, examName)
+export function meritList(
+  state: AppState,
+  classId: string,
+  examName: string,
+  top = 10,
+  orgType: OrgType = "school",
+  lang: GradeLabelLang = "ar",
+): ReportCard[] {
+  return buildReportCards(state, classId, examName, orgType, lang)
     .filter((c) => c.avgPct !== null)
     .sort((a, b) => (b.avgPct ?? 0) - (a.avgPct ?? 0))
     .slice(0, top);
@@ -227,13 +235,13 @@ export function examResultsSummary(
   state: AppState,
   classId: string,
   examName: string,
+  orgType: OrgType = "school",
+  lang: GradeLabelLang = "ar",
 ): ExamResultsSummary {
-  const cards = buildReportCards(state, classId, examName);
+  const cards = buildReportCards(state, classId, examName, orgType, lang);
   const sat = cards.filter((c) => !c.didNotSit);
   const classAvgPct =
-    sat.length === 0
-      ? null
-      : round2(sat.reduce((a, c) => a + (c.avgPct ?? 0), 0) / sat.length);
+    sat.length === 0 ? null : round2(sat.reduce((a, c) => a + (c.avgPct ?? 0), 0) / sat.length);
   return {
     className: cards[0]?.className ?? "",
     examName,
@@ -252,11 +260,17 @@ export function examResultsSummary(
 
 /** School-wide top 10: each class's exam set with this name, ranked by
  *  average across the whole school. */
-export function schoolTop10(state: AppState, examName: string, top = 10): ReportCard[] {
+export function schoolTop10(
+  state: AppState,
+  examName: string,
+  top = 10,
+  orgType: OrgType = "school",
+  lang: GradeLabelLang = "ar",
+): ReportCard[] {
   const all: ReportCard[] = [];
   for (const cls of state.classes) {
     if (examsInSet(state, cls.id, examName).length === 0) continue;
-    all.push(...buildReportCards(state, cls.id, examName));
+    all.push(...buildReportCards(state, cls.id, examName, orgType, lang));
   }
   return all
     .filter((c) => c.avgPct !== null)
@@ -265,7 +279,10 @@ export function schoolTop10(state: AppState, examName: string, top = 10): Report
 }
 
 /** Class averages for every class that has this exam set. */
-export function classAverages(state: AppState, examName: string): { className: string; avgPct: number | null; satCount: number; totalStudents: number }[] {
+export function classAverages(
+  state: AppState,
+  examName: string,
+): { className: string; avgPct: number | null; satCount: number; totalStudents: number }[] {
   return state.classes
     .map((cls) => {
       const s = examResultsSummary(state, cls.id, examName);
@@ -276,5 +293,10 @@ export function classAverages(state: AppState, examName: string): { className: s
         totalStudents: s.totalStudents,
       };
     })
-    .filter((r) => r.totalStudents > 0 && examsInSet(state, state.classes.find((c) => c.name === r.className)?.id ?? "", examName).length > 0);
+    .filter(
+      (r) =>
+        r.totalStudents > 0 &&
+        examsInSet(state, state.classes.find((c) => c.name === r.className)?.id ?? "", examName)
+          .length > 0,
+    );
 }

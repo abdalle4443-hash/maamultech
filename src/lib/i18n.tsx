@@ -109,6 +109,134 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
   "Add teacher": { so: "Ku dar macallin", ar: "إضافة معلم" },
   "Monthly salary": { so: "Mushaharka bisha", ar: "الراتب الشهري" },
 
+  // ---- Phase 34: madrasa services, batch invoices, grade levels ----
+  Excellent: { so: "Aad u fiican", ar: "ممتاز" },
+  "Very good": { so: "Aad u wanaagsan", ar: "جيد جدا" },
+  Good: { so: "Wanaagsan", ar: "جيد" },
+  Acceptable: { so: "La aqbalay", ar: "مقبول" },
+  Fail: { so: "Dhacay", ar: "راسب" },
+  Categories: { so: "Qaybaha", ar: "الفئات" },
+  "New category": { so: "Qayb cusub", ar: "فئة جديدة" },
+  "No categories yet.": { so: "Wali qaybo ma jiraan.", ar: "لا توجد فئات بعد." },
+  "New service": { so: "Adeeg cusub", ar: "خدمة جديدة" },
+  "Add a category first.": { so: "Marka hore qayb ku dar.", ar: "أضف فئة أولاً." },
+  Unit: { so: "Cutubka", ar: "الوحدة" },
+  "Price (USD)": { so: "Qiimaha (USD)", ar: "السعر (دولار)" },
+  Services: { so: "Adeegyo", ar: "الخدمات" },
+  "Search service or category": {
+    so: "Raadi adeeg ama qayb",
+    ar: "ابحث عن خدمة أو فئة",
+  },
+  "No services yet.": { so: "Wali adeegyo ma jiraan.", ar: "لا توجد خدمات بعد." },
+  "No services match your search.": {
+    so: "Adeegyo raadinataada la mid ah ma jiraan.",
+    ar: "لا توجد خدمات تطابق بحثك.",
+  },
+  Service: { so: "Adeeg", ar: "الخدمة" },
+  Price: { so: "Qiimaha", ar: "السعر" },
+  "Add service": { so: "Ku dar adeeg", ar: "إضافة خدمة" },
+  "Fee items (monthly fee, registration…) and their default prices.": {
+    so: "Lacagaha (lacagta bisha, diiwaangelin…) iyo qiimahooda caadiga ah.",
+    ar: "بنود الرسوم (الرسوم الشهرية، التسجيل…) وأسعارها الافتراضية.",
+  },
+  "Fee items (tuition, registration, uniform…) and their default prices.": {
+    so: "Lacagaha (lacagta waxbarashada, diiwaangelin, darees…) iyo qiimahooda caadiga ah.",
+    ar: "بنود الرسوم (الرسوم الدراسية، التسجيل، الزي…) وأسعارها الافتراضية.",
+  },
+  "Change a price and tap outside the box to save it. Old invoices are not changed.": {
+    so: "Qiimaha beddel oo meel ka baxsan sanduuqa taabo si uu u kaydsamo. Qaansheegyada hore isma beddelaan.",
+    ar: "غيّر السعر واضغط خارج المربع لحفظه. لا تتغير الفواتير القديمة.",
+  },
+  "Service added": { so: "Adeeggii waa lagu daray", ar: "تمت إضافة الخدمة" },
+  "Enter a name and choose a category.": {
+    so: "Magac geli oo qayb dooro.",
+    ar: "أدخل اسماً واختر فئة.",
+  },
+  "Enter a price of 0 or more.": {
+    so: "Qiime 0 ama ka badan geli.",
+    ar: "أدخل سعراً قدره 0 أو أكثر.",
+  },
+  "Create the same invoice for every student in a class at once.": {
+    so: "Hal mar u samee qaansheeg isku mid ah arday kasta oo fasalka ku jira.",
+    ar: "أنشئ نفس الفاتورة لكل طالب في الفصل دفعة واحدة.",
+  },
+  "New batch": { so: "Qaansheegyo badan oo cusub", ar: "دفعة جديدة" },
+  "Add classes in Settings first.": {
+    so: "Marka hore fasallo ku dar Dejinta.",
+    ar: "أضف الفصول في الإعدادات أولاً.",
+  },
+  "Add classes in Settings (or buses in Buses) first.": {
+    so: "Marka hore fasallo ku dar Dejinta (ama basas ku dar Basaska).",
+    ar: "أضف الفصول في الإعدادات (أو الحافلات في الحافلات) أولاً.",
+  },
+  "Fee type": { so: "Nooca lacagta", ar: "نوع الرسوم" },
+  "Service (per class)": { so: "Adeeg (fasal kasta)", ar: "خدمة (لكل فصل)" },
+  "Bus Fee (per bus)": { so: "Lacagta Basaska (bas kasta)", ar: "رسوم الحافلة (لكل حافلة)" },
+  "Employee sponsored Fee": {
+    so: "Lacagta shaqaalaha ay bixiyaan",
+    ar: "رسوم مكفولة من الموظفين",
+  },
+  Quantity: { so: "Tirada", ar: "الكمية" },
+  "Unit price (USD)": { so: "Qiimaha cutubka (USD)", ar: "سعر الوحدة (دولار)" },
+  "Invoice date": { so: "Taariikhda qaansheegta", ar: "تاريخ الفاتورة" },
+  "Required date": { so: "Taariikhda loo baahan yahay", ar: "التاريخ المطلوب" },
+  "Skip students with a Full or Free scholarship": {
+    so: "Ka bood ardayda deeqda waxbarasho ee buuxda ama bilaashka ah leh",
+    ar: "تخطَّ الطلاب ذوي المنحة الكاملة أو المجانية",
+  },
+  "Give Half-scholarship students a 50% discount": {
+    so: "Ardayda deeqda badhka leh sii dhimis 50%",
+    ar: "امنح طلاب نصف المنحة خصماً 50٪",
+  },
+  "No fee set yet — add one in Services (Adeegyo) first, e.g. the monthly fee with its price, then come back here.":
+    {
+      so: "Wali lacag lama dejin — marka hore mid ku dar Adeegyo, tusaale lacagta bisha iyo qiimaheeda, ka dib halkan ku soo noqo.",
+      ar: "لم تُحدد رسوم بعد — أضف واحدة في الخدمات أولاً، مثل الرسوم الشهرية وسعرها، ثم عد إلى هنا.",
+    },
+  "Create invoices": { so: "Samee qaansheegyo", ar: "إنشاء الفواتير" },
+  "Past batches": { so: "Qaansheegyadii hore", ar: "الدفعات السابقة" },
+  "Search class, item or date": {
+    so: "Raadi fasal, shay ama taariikh",
+    ar: "ابحث عن فصل أو بند أو تاريخ",
+  },
+  "No batch invoices yet.": {
+    so: "Wali qaansheegyo badan ma jiraan.",
+    ar: "لا توجد فواتير جماعية بعد.",
+  },
+  "No batches match your search.": {
+    so: "Qaansheegyo raadinataada la mid ah ma jiraan.",
+    ar: "لا توجد دفعات تطابق بحثك.",
+  },
+  Item: { so: "Shayga", ar: "البند" },
+  "Save marks": { so: "Kaydi dhibcaha", ar: "حفظ الدرجات" },
+  "Choose a service.": { so: "Adeeg dooro.", ar: "اختر خدمة." },
+  "Quantity must be more than 0.": {
+    so: "Tiradu waa inay ka badnaataa 0.",
+    ar: "يجب أن تكون الكمية أكبر من 0.",
+  },
+  "Price must be more than 0.": {
+    so: "Qiimuhu waa inuu ka badnaadaa 0.",
+    ar: "يجب أن يكون السعر أكبر من 0.",
+  },
+  "Invoice date is required.": {
+    so: "Taariikhda qaansheegta waa loo baahan yahay.",
+    ar: "تاريخ الفاتورة مطلوب.",
+  },
+  "Required date cannot be before the invoice date.": {
+    so: "Taariikhda loo baahan yahay kama horrayn karto taariikhda qaansheegta.",
+    ar: "لا يمكن أن يكون التاريخ المطلوب قبل تاريخ الفاتورة.",
+  },
+  "Every student already has this invoice for the month.": {
+    so: "Arday kasta horay ayuu u leeyahay qaansheegtan bisha.",
+    ar: "كل طالب لديه هذه الفاتورة لهذا الشهر بالفعل.",
+  },
+  "No students to invoice.": {
+    so: "Arday qaansheeg loo sameeyo ma jiraan.",
+    ar: "لا يوجد طلاب لإصدار فواتير لهم.",
+  },
+  "Batch deleted": { so: "Qaansheegyadii waa la tirtiray", ar: "تم حذف الدفعة" },
+  "Add a bus first.": { so: "Marka hore bas ku dar.", ar: "أضف حافلة أولاً." },
+
   // ---- Phase 20: mobile-money SMS reconciliation ----
   "Mobile Money": { so: "Lacagta Moobilka", ar: "الأموال عبر الهاتف" },
   "Paste payment SMS": { so: "Ku dheji SMS-ka lacagta", ar: "الصق رسائل الدفع" },
@@ -2352,9 +2480,22 @@ export function useT() {
   return useLanguage().t;
 }
 
-/** Language picker shown in the header and on the sign-in screen. */
-export function LanguageSwitcher({ className }: { className?: string }) {
+/** Language picker shown in the header and on the sign-in screen.
+ * `languages` restricts/orders the choices (Phase 34: a madrasa offers
+ * only العربية / Soomaali). */
+export function LanguageSwitcher({
+  className,
+  languages,
+}: {
+  className?: string;
+  languages?: Language[];
+}) {
   const { lang, setLang } = useLanguage();
+  const options = languages
+    ? languages
+        .map((code) => LANGUAGES.find((l) => l.code === code))
+        .filter((l): l is (typeof LANGUAGES)[number] => !!l)
+    : LANGUAGES;
   return (
     <select
       aria-label="Language"
@@ -2365,7 +2506,7 @@ export function LanguageSwitcher({ className }: { className?: string }) {
         "h-9 rounded-md border bg-background px-2 text-sm font-semibold text-foreground"
       }
     >
-      {LANGUAGES.map((l) => (
+      {options.map((l) => (
         <option key={l.code} value={l.code}>
           {l.native}
         </option>
