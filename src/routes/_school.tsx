@@ -19,7 +19,13 @@ import {
 import { useEffect, useMemo, useState } from "react";
 
 import { exitSchool } from "@/lib/backend";
-import { normalizeOrgType, routeAllowedForOrg } from "@/lib/madrasa";
+import {
+  languageForOrg,
+  languagesForOrg,
+  MADRASA_LANGUAGE_STORAGE_KEY,
+  normalizeOrgType,
+  routeAllowedForOrg,
+} from "@/lib/madrasa";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { formatDate, money, todayISO } from "@/lib/format";
 import { LanguageSwitcher, useLanguage, useT } from "@/lib/i18n";
@@ -51,10 +57,28 @@ function SchoolLayout() {
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
   const t = useT();
-  const { lang } = useLanguage();
+  const { lang, setLang } = useLanguage();
   const state = useAppState();
 
   const signedIn = !!session;
+  const orgType = normalizeOrgType(session?.orgType);
+  // Phase 34: a madrasa is Arabic + Somali only. English falls back to
+  // the previously chosen madrasa language, else Somali; the choice is
+  // remembered for the next time English is active on entry.
+  useEffect(() => {
+    if (!session || orgType !== "madrasa") return;
+    try {
+      if (lang === "ar" || lang === "so") {
+        window.localStorage.setItem(MADRASA_LANGUAGE_STORAGE_KEY, lang);
+      } else {
+        setLang(
+          languageForOrg(lang, orgType, window.localStorage.getItem(MADRASA_LANGUAGE_STORAGE_KEY)),
+        );
+      }
+    } catch {
+      if (lang === "en") setLang("so");
+    }
+  }, [session, orgType, lang, setLang]);
   // Phase 29: do not render modules, run the route guard, or start sync
   // until the server has confirmed who the cookie session belongs to and
   // with which role. The localStorage copy can be a previous admin's.
@@ -183,7 +207,10 @@ function SchoolLayout() {
             <SchoolLogoBadge logoFileId={state.school.logoFileId} schoolName={state.school.name} />
           </Link>
           <div className="flex items-center gap-1">
-            <LanguageSwitcher className="h-9 rounded-md border border-header-foreground/25 bg-transparent px-2 text-sm font-semibold text-header-foreground" />
+            <LanguageSwitcher
+              languages={languagesForOrg(orgType)}
+              className="h-9 rounded-md border border-header-foreground/25 bg-transparent px-2 text-sm font-semibold text-header-foreground"
+            />
             <Link
               to="/dashboard"
               aria-label={t("Home")}
