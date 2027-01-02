@@ -26,6 +26,7 @@ import { employeeFeeServiceId, planEmployeeFeeBatch } from "@/lib/employee-fee";
 import { addDaysISO, formatDate, money, todayISO, uid } from "@/lib/format";
 import { pageHead } from "@/lib/head";
 import { useT } from "@/lib/i18n";
+import { batchFeeTypesForOrg, normalizeOrgType, type BatchFeeType } from "@/lib/madrasa";
 import {
   alreadyInvoiced,
   alreadyInvoicedAny,
@@ -33,7 +34,7 @@ import {
   issueNumber,
   round2,
 } from "@/lib/school";
-import { update, useAppState } from "@/lib/store";
+import { update, useAppState, useSession } from "@/lib/store";
 import type { Invoice } from "@/lib/types";
 
 export const Route = createFileRoute("/_school/batch-invoices")({
@@ -44,8 +45,13 @@ export const Route = createFileRoute("/_school/batch-invoices")({
 
 function BatchInvoicesPage() {
   const s = useAppState();
+  const session = useSession();
   const t = useT();
-  const [feeType, setFeeType] = useState<"service" | "bus" | "employee" | "combined">("service");
+  // Phase 34: a madrasa has no buses — Bus Fee / Combined modes hidden.
+  const isMadrasa = normalizeOrgType(session?.orgType) === "madrasa";
+  const feeTypes = batchFeeTypesForOrg(isMadrasa ? "madrasa" : "school");
+  const [feeTypeChoice, setFeeType] = useState<BatchFeeType>("service");
+  const feeType = feeTypes.includes(feeTypeChoice) ? feeTypeChoice : "service";
   const [busChoice, setBusChoice] = useState("");
   const [classChoice, setClassChoice] = useState("");
   const [serviceChoice, setServiceChoice] = useState("");
@@ -168,7 +174,8 @@ function BatchInvoicesPage() {
 
   function create(e: FormEvent) {
     e.preventDefault();
-    const qty = feeType === "bus" || feeType === "employee" || feeType === "combined" ? 1 : Number(quantity);
+    const qty =
+      feeType === "bus" || feeType === "employee" || feeType === "combined" ? 1 : Number(quantity);
     const unitPrice =
       feeType === "bus"
         ? (bus?.monthlyFee ?? 0)
@@ -177,40 +184,40 @@ function BatchInvoicesPage() {
           : Number(price);
     if (feeType === "bus" || feeType === "combined") {
       if (!bus) {
-        toast.error("Add a bus first.");
+        toast.error(t("Add a bus first."));
         return;
       }
     }
     if (feeType === "combined") {
       if (!schoolService || !busService) {
-        toast.error("Choose a service.");
+        toast.error(t("Choose a service."));
         return;
       }
     } else if (feeType !== "bus" && !service) {
-      toast.error("Choose a service.");
+      toast.error(t("Choose a service."));
       return;
     }
     if (!(qty > 0)) {
-      toast.error("Quantity must be more than 0.");
+      toast.error(t("Quantity must be more than 0."));
       return;
     }
     if (!(unitPrice > 0)) {
-      toast.error("Price must be more than 0.");
+      toast.error(t("Price must be more than 0."));
       return;
     }
     if (!date) {
-      toast.error("Invoice date is required.");
+      toast.error(t("Invoice date is required."));
       return;
     }
     if (requiredDate && requiredDate < date) {
-      toast.error("Required date cannot be before the invoice date.");
+      toast.error(t("Required date cannot be before the invoice date."));
       return;
     }
     if (targets.length === 0) {
       toast.error(
         duplicates.size > 0
-          ? "Every student already has this invoice for the month."
-          : "No students to invoice.",
+          ? t("Every student already has this invoice for the month.")
+          : t("No students to invoice."),
       );
       return;
     }
@@ -325,42 +332,44 @@ function BatchInvoicesPage() {
     }
     if (!window.confirm(`Delete all ${count} invoices in this batch?`)) return;
     update((x) => ({ ...x, invoices: x.invoices.filter((i) => i.batchId !== id) }));
-    toast.success("Batch deleted");
+    toast.success(t("Batch deleted"));
   }
 
   return (
     <PageShell
       module="batch"
-      description="Create the same invoice for every student in a class at once."
+      description={t("Create the same invoice for every student in a class at once.")}
       actions={
         <Button variant="outline" onClick={() => window.print()}>
-          <Printer /> Print
+          <Printer /> {t("Print")}
         </Button>
       }
     >
       <div className="grid gap-4 lg:grid-cols-[1fr_1.3fr]">
         <Card>
-          <CardTitle>New batch</CardTitle>
-          {s.classes.length === 0 && s.buses.length === 0 ? (
-            <EmptyState>Add classes in Settings (or buses in Buses) first.</EmptyState>
+          <CardTitle>{t("New batch")}</CardTitle>
+          {s.classes.length === 0 && (isMadrasa || s.buses.length === 0) ? (
+            <EmptyState>
+              {isMadrasa
+                ? t("Add classes in Settings first.")
+                : t("Add classes in Settings (or buses in Buses) first.")}
+            </EmptyState>
           ) : (
             <form onSubmit={create} className="grid grid-cols-2 gap-3">
-              <Field label="Fee type" required>
+              <Field label={t("Fee type")} required>
                 <NativeSelect
                   value={feeType}
-                  onChange={(e) =>
-                    setFeeType(e.target.value as "service" | "bus" | "employee" | "combined")
-                  }
+                  onChange={(e) => setFeeType(e.target.value as BatchFeeType)}
                 >
-                  <option value="service">Service (per class)</option>
-                  <option value="bus">Bus Fee (per bus)</option>
-                  <option value="employee">Employee sponsored Fee</option>
-                  <option value="combined">{t("Combined (school + bus)")}</option>
+                  <option value="service">{t("Service (per class)")}</option>
+                  {!isMadrasa && <option value="bus">{t("Bus Fee (per bus)")}</option>}
+                  <option value="employee">{t("Employee sponsored Fee")}</option>
+                  {!isMadrasa && <option value="combined">{t("Combined (school + bus)")}</option>}
                 </NativeSelect>
               </Field>
               {feeType === "combined" ? (
                 <>
-                  <Field label="Bus" required>
+                  <Field label={t("Bus")} required>
                     <NativeSelect
                       value={bus?.id ?? ""}
                       onChange={(e) => setBusChoice(e.target.value)}
@@ -404,7 +413,7 @@ function BatchInvoicesPage() {
                   </Field>
                 </>
               ) : feeType === "bus" ? (
-                <Field label="Bus" required>
+                <Field label={t("Bus")} required>
                   <NativeSelect
                     value={bus?.id ?? ""}
                     onChange={(e) => setBusChoice(e.target.value)}
@@ -417,7 +426,7 @@ function BatchInvoicesPage() {
                   </NativeSelect>
                 </Field>
               ) : feeType === "employee" ? (
-                <Field label="Service" required>
+                <Field label={t("Service")} required>
                   <NativeSelect
                     value={serviceId}
                     onChange={(e) => {
@@ -434,7 +443,7 @@ function BatchInvoicesPage() {
                 </Field>
               ) : (
                 <>
-                  <Field label="Class" required>
+                  <Field label={t("Class")} required>
                     <NativeSelect value={classId} onChange={(e) => setClassChoice(e.target.value)}>
                       {s.classes.map((c) => (
                         <option key={c.id} value={c.id}>
@@ -443,7 +452,7 @@ function BatchInvoicesPage() {
                       ))}
                     </NativeSelect>
                   </Field>
-                  <Field label="Service" required>
+                  <Field label={t("Service")} required>
                     <NativeSelect
                       value={serviceId}
                       onChange={(e) => {
@@ -458,7 +467,7 @@ function BatchInvoicesPage() {
                       ))}
                     </NativeSelect>
                   </Field>
-                  <Field label="Quantity" required>
+                  <Field label={t("Quantity")} required>
                     <Input
                       className="h-10"
                       type="number"
@@ -496,7 +505,7 @@ function BatchInvoicesPage() {
                   </Field>
                 </>
               ) : (
-                <Field label="Unit price (USD)" required>
+                <Field label={t("Unit price (USD)")} required>
                   <Input
                     className="h-10"
                     type="number"
@@ -509,7 +518,7 @@ function BatchInvoicesPage() {
                   />
                 </Field>
               )}
-              <Field label="Invoice date" required>
+              <Field label={t("Invoice date")} required>
                 <Input
                   className="h-10"
                   type="date"
@@ -517,7 +526,7 @@ function BatchInvoicesPage() {
                   onChange={(e) => setDate(e.target.value)}
                 />
               </Field>
-              <Field label="Required date">
+              <Field label={t("Required date")}>
                 <Input
                   className="h-10"
                   type="date"
@@ -532,7 +541,7 @@ function BatchInvoicesPage() {
                   checked={skipFull}
                   onChange={(e) => setSkipFull(e.target.checked)}
                 />
-                Skip students with a Full or Free scholarship
+                {t("Skip students with a Full or Free scholarship")}
               </label>
               <label className="col-span-2 flex items-center gap-2 text-sm">
                 <input
@@ -541,7 +550,7 @@ function BatchInvoicesPage() {
                   checked={halfDiscount}
                   onChange={(e) => setHalfDiscount(e.target.checked)}
                 />
-                Give Half-scholarship students a 50% discount
+                {t("Give Half-scholarship students a 50% discount")}
               </label>
               <p className="col-span-2 text-sm text-muted-foreground">
                 {feeType === "combined" ? (
@@ -579,19 +588,28 @@ function BatchInvoicesPage() {
                     ? ` ${t("{count} already invoiced for one of these services this month — skipped.", { count: duplicates.size })}`
                     : ` ${duplicates.size} already invoiced for this service this month — skipped.`)}
               </p>
+              {s.services.length === 0 && (
+                <p className="col-span-2 text-sm text-muted-foreground">
+                  {t(
+                    "No fee set yet — add one in Services (Adeegyo) first, e.g. the monthly fee with its price, then come back here.",
+                  )}
+                </p>
+              )}
               <Button type="submit" className="col-span-2 h-10">
-                <FileStack /> Create invoices
+                <FileStack /> {t("Create invoices")}
               </Button>
             </form>
           )}
         </Card>
         <Card>
-          <CardTitle>Past batches ({batches.length})</CardTitle>
+          <CardTitle>
+            {t("Past batches")} ({batches.length})
+          </CardTitle>
           <div className="relative mb-3">
             <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               className="h-10 pl-9"
-              placeholder="Search class, item or date"
+              placeholder={t("Search class, item or date")}
               value={q}
               onChange={(e) => setQ(e.target.value)}
             />
@@ -600,7 +618,7 @@ function BatchInvoicesPage() {
             <ExportButtons
               filename="batch-invoices"
               title="Batch invoices"
-              columns={["Date", "Class / Bus", "Item", "Invoices", "Total"]}
+              columns={["Date", isMadrasa ? "Class" : "Class / Bus", "Item", "Invoices", "Total"]}
               rows={visibleBatches.map((b) => [
                 b.date,
                 b.className,
@@ -612,17 +630,19 @@ function BatchInvoicesPage() {
           </div>
           {visibleBatches.length === 0 ? (
             <EmptyState>
-              {batches.length === 0 ? "No batch invoices yet." : "No batches match your search."}
+              {batches.length === 0
+                ? t("No batch invoices yet.")
+                : t("No batches match your search.")}
             </EmptyState>
           ) : (
             <TableWrap>
               <thead>
                 <tr>
-                  <th>Date</th>
-                  <th>Class</th>
-                  <th>Item</th>
-                  <th className="text-right">Invoices</th>
-                  <th className="text-right">Total</th>
+                  <th>{t("Date")}</th>
+                  <th>{t("Class")}</th>
+                  <th>{t("Item")}</th>
+                  <th className="text-right">{t("Invoices")}</th>
+                  <th className="text-right">{t("Total")}</th>
                   <th />
                 </tr>
               </thead>
@@ -641,7 +661,7 @@ function BatchInvoicesPage() {
                         className="text-destructive"
                         onClick={() => removeBatch(b.id, b.list.length)}
                       >
-                        Delete
+                        {t("Delete")}
                       </Button>
                     </td>
                   </tr>
