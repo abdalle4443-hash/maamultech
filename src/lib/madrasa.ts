@@ -15,6 +15,7 @@ import type {
   Student,
   XifdiRecord,
 } from "./types";
+import { formatCurrentSurah, formatSubcisPortion } from "./surahs";
 import { PAYMENT_METHODS } from "./types";
 
 export function normalizeOrgType(value: unknown): OrgType {
@@ -595,13 +596,13 @@ export function parentChildMadrasaView(state: AppState, studentId: string): Pare
       bracketSomali: bracket.somali,
       bracketArabic: bracket.arabic,
       pct: Math.round((juz / 30) * 100),
-      currentSurah: student?.currentSurah ?? "",
+      currentSurah: formatCurrentSurah(student?.currentSurah),
       updatedAt: latestXifdiRecord(state.xifdiRecords, studentId)?.date ?? null,
     },
     latestQuran: quran ? { date: quran.date, knew: quran.knew, note: quran.note } : null,
     latestSubcis:
       subcis && subcisMark
-        ? { date: subcis.date, portion: subcis.portion, knew: subcisMark.knew }
+        ? { date: subcis.date, portion: formatSubcisPortion(subcis), knew: subcisMark.knew }
         : null,
     advanceBalance: studentAdvanceBalance(state.extraPayments ?? [], studentId),
   };
