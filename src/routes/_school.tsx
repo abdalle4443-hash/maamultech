@@ -19,16 +19,11 @@ import {
 import { useEffect, useMemo, useState } from "react";
 
 import { exitSchool } from "@/lib/backend";
-import {
-  languageForOrg,
-  languagesForOrg,
-  MADRASA_LANGUAGE_STORAGE_KEY,
-  normalizeOrgType,
-  routeAllowedForOrg,
-} from "@/lib/madrasa";
+import { languageForOrg, normalizeOrgType, routeAllowedForOrg } from "@/lib/madrasa";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { formatDate, money, todayISO } from "@/lib/format";
-import { LanguageSwitcher, useLanguage, useT } from "@/lib/i18n";
+import { LanguageSwitcher, moduleTitle, translate, useLanguage, useT } from "@/lib/i18n";
+import { MODULES } from "@/lib/modules";
 import { summarizeInvoice } from "@/lib/school";
 import { getSchoolLogoDataUrl } from "@/lib/school-logo";
 import { SchoolLogoBadge } from "@/components/school/SchoolLogoBadge";
@@ -62,23 +57,36 @@ function SchoolLayout() {
 
   const signedIn = !!session;
   const orgType = normalizeOrgType(session?.orgType);
-  // Phase 34: a madrasa is Arabic + Somali only. English falls back to
-  // the previously chosen madrasa language, else Somali; the choice is
-  // remembered for the next time English is active on entry.
+  // Phase 37: a madrasa is Arabic only. Entering one forces Arabic
+  // (RTL via the language provider) whatever language was active
+  // before, and the header shows no language picker there. A school
+  // keeps so/en/ar and its picker, unchanged.
   useEffect(() => {
     if (!session || orgType !== "madrasa") return;
-    try {
-      if (lang === "ar" || lang === "so") {
-        window.localStorage.setItem(MADRASA_LANGUAGE_STORAGE_KEY, lang);
-      } else {
-        setLang(
-          languageForOrg(lang, orgType, window.localStorage.getItem(MADRASA_LANGUAGE_STORAGE_KEY)),
-        );
-      }
-    } catch {
-      if (lang === "en") setLang("so");
-    }
+    const forced = languageForOrg(lang, orgType);
+    if (forced !== lang) setLang(forced);
   }, [session, orgType, lang, setLang]);
+  // Phase 37: the browser tab title is a word in the madrasa too. Route
+  // head() titles are English (shared with schools), so in a madrasa the
+  // tab shows the Arabic module name + the madrasa's own name instead.
+  const schoolName = state.school.name;
+  useEffect(() => {
+    if (!session || orgType !== "madrasa") return;
+    const mod = MODULES.find(
+      (m) => pathname === m.to || (m.to === "/invoices" && pathname.startsWith("/invoices/")),
+    );
+    const page =
+      pathname === "/dashboard"
+        ? translate("ar", "Dashboard")
+        : pathname === "/invoices/dashboard"
+          ? translate("ar", "Invoicing dashboard")
+          : pathname === "/invoices/new"
+            ? translate("ar", "New Invoice")
+            : mod
+              ? moduleTitle(mod, "ar")
+              : translate("ar", "Dashboard");
+    document.title = schoolName ? `${page} | ${schoolName}` : page;
+  }, [session, orgType, pathname, schoolName]);
   // Phase 29: do not render modules, run the route guard, or start sync
   // until the server has confirmed who the cookie session belongs to and
   // with which role. The localStorage copy can be a previous admin's.
@@ -196,6 +204,16 @@ function SchoolLayout() {
     window.location.href = "/admin";
   }
 
+  // Phase 37: never flash Somali/English inside a madrasa while the
+  // forced-Arabic effect above is still applying.
+  if (session && orgType === "madrasa" && lang !== "ar") {
+    return (
+      <div dir="rtl" lang="ar" className="grid min-h-screen place-items-center bg-background">
+        <p className="text-sm text-muted-foreground">جارٍ التحميل…</p>
+      </div>
+    );
+  }
+
   return (
     <div className="flex min-h-screen flex-col bg-background">
       <PrintHeader />
@@ -208,10 +226,9 @@ function SchoolLayout() {
             <SchoolLogoBadge logoFileId={state.school.logoFileId} schoolName={state.school.name} />
           </Link>
           <div className="flex items-center gap-1">
-            <LanguageSwitcher
-              languages={languagesForOrg(orgType)}
-              className="h-9 rounded-md border border-header-foreground/25 bg-transparent px-2 text-sm font-semibold text-header-foreground"
-            />
+            {orgType !== "madrasa" && (
+              <LanguageSwitcher className="h-9 rounded-md border border-header-foreground/25 bg-transparent px-2 text-sm font-semibold text-header-foreground" />
+            )}
             <Link
               to="/dashboard"
               aria-label={t("Home")}
@@ -250,7 +267,7 @@ function SchoolLayout() {
           <button
             type="button"
             onClick={() => void handleExitViewing()}
-            className="ml-3 inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-bold hover:bg-accent"
+            className="ms-3 inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-bold hover:bg-accent"
           >
             <X className="size-3" /> {t("Exit")}
           </button>
@@ -316,7 +333,16 @@ function PrintHeader() {
 
 function SyncBadge() {
   const t = useT();
+  const { lang } = useLanguage();
   const info = useSyncInfo();
+  // Phase 37: sync error details are English from the server; in
+  // Arabic show the translated known message or an Arabic fallback.
+  const infoMessage =
+    lang === "ar" && info.message
+      ? t(info.message.replace(/^Not saved: /, "")) === info.message.replace(/^Not saved: /, "")
+        ? t("Something went wrong.")
+        : t(info.message.replace(/^Not saved: /, ""))
+      : info.message;
   const label =
     info.status === "saving"
       ? t("Saving…")
@@ -362,7 +388,7 @@ function SyncBadge() {
         )}
         {info.status === "error" && (
           <>
-            <p className="text-destructive">{info.message}</p>
+            <p className="text-destructive">{infoMessage}</p>
             <p className="text-muted-foreground">
               {t(
                 "Your changes are kept on this device. Do not clear the browser data until this says Saved.",
@@ -422,7 +448,7 @@ function NotificationBell() {
         >
           <Bell className="size-5" />
           {items.length > 0 && (
-            <span className="absolute right-1.5 top-1.5 grid min-w-4 place-items-center rounded-full bg-destructive px-1 text-[10px] font-bold text-destructive-foreground">
+            <span className="absolute end-1.5 top-1.5 grid min-w-4 place-items-center rounded-full bg-destructive px-1 text-[10px] font-bold text-destructive-foreground">
               {items.length}
             </span>
           )}
