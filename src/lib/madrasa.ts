@@ -5,13 +5,14 @@
  * AppState like assignments do — school_id isolation is the workspace
  * itself, and role projections in backend.server.ts filter them.
  */
-import { grade } from "./school";
+import { grade, round2 } from "./school";
 import type {
   AppState,
   AttendanceRecord,
   ExtraPayment,
   OrgType,
   PaymentMethod,
+  Scholarship,
   Student,
   XifdiRecord,
 } from "./types";
@@ -109,13 +110,55 @@ export function batchFeeTypesForOrg(orgType: OrgType): BatchFeeType[] {
   return ["service", "bus", "employee", "combined"];
 }
 
+/* ---------------- madrasa scholarship (Phase 37) ---------------- */
+
+/**
+ * A madrasa has exactly three scholarship options:
+ * - "None": no waiver, the family pays the full fee (0%).
+ * - "Half": half-fee waiver (50%).
+ * - "Full": full waiver, nothing to pay (100%).
+ * The legacy school value "Free" is also 100%; in a madrasa it displays
+ * as the full waiver and normalises to "Full" when the student is next
+ * saved — the exact same percentage, so no amount ever changes.
+ * A school keeps all four options unchanged.
+ */
+export const MADRASA_SCHOLARSHIPS: readonly Scholarship[] = ["None", "Half", "Full"];
+
+export function scholarshipsForOrg(orgType: OrgType): readonly Scholarship[] {
+  return orgType === "madrasa" ? MADRASA_SCHOLARSHIPS : ["None", "Half", "Full", "Free"];
+}
+
+/** Waiver percentage: None 0, Half 50, Full/Free 100. */
+export function scholarshipWaiverPct(value: Scholarship | string): number {
+  if (value === "Half") return 50;
+  if (value === "Full" || value === "Free") return 100;
+  return 0;
+}
+
+/** Legacy "Free" becomes "Full" in a madrasa (both are a 100% waiver). */
+export function normalizeMadrasaScholarship(value: Scholarship): Scholarship {
+  return value === "Free" ? "Full" : value;
+}
+
+/** i18n key for the madrasa Arabic label of a scholarship value. */
+export function madrasaScholarshipLabelKey(value: Scholarship | string): string {
+  if (value === "Half") return "Half-fee waiver (50%)";
+  if (value === "Full" || value === "Free") return "Full waiver (100%)";
+  return "No waiver (pays in full)";
+}
+
+/** Discount amount a scholarship gives on an invoice amount. */
+export function scholarshipDiscount(amount: number, value: Scholarship | string): number {
+  return round2((amount * scholarshipWaiverPct(value)) / 100);
+}
+
 /* ---------------- exam grade levels (Phase 34) ---------------- */
 
 /**
  * Madrasa exam levels, percent-based so any max-marks total works.
  * A school keeps its letter grades (grade() in school.ts: A≥90 … F<50);
- * a madrasa shows the Arabic level, with the Somali label alongside
- * when the UI language is Somali.
+ * a madrasa shows the Arabic level only (Phase 37: no Somali
+ * parenthetical — every word in the madrasa is Arabic).
  */
 export interface MadrasaGradeLevel {
   minPct: number;
@@ -141,9 +184,9 @@ export function madrasaGradeLevel(pct: number): MadrasaGradeLevel {
 
 export type GradeLabelLang = "so" | "en" | "ar";
 
-export function madrasaGradeLabel(pct: number, lang: GradeLabelLang = "ar"): string {
-  const level = madrasaGradeLevel(pct);
-  return lang === "so" ? `${level.arabic} (${level.somali})` : level.arabic;
+export function madrasaGradeLabel(pct: number, _lang: GradeLabelLang = "ar"): string {
+  // Phase 37: Arabic only, whatever language was active before.
+  return madrasaGradeLevel(pct).arabic;
 }
 
 /** Grade shown for a percent: Arabic level in a madrasa, letter in a school. */
@@ -155,27 +198,31 @@ export function gradeLabelForOrg(
   return orgType === "madrasa" ? madrasaGradeLabel(pct, lang) : grade(pct);
 }
 
-/* ---------------- madrasa languages (Phase 34) ---------------- */
+/* ---------------- madrasa language (Phase 37) ---------------- */
 
-/** A madrasa is Arabic + Somali only — no English. A school keeps all three. */
+/**
+ * Phase 37: a madrasa is Arabic only — every word Arabic, RTL, no
+ * language picker. A school keeps all three (so/en/ar) unchanged.
+ */
 export function languagesForOrg(orgType: OrgType): GradeLabelLang[] {
-  return orgType === "madrasa" ? ["ar", "so"] : ["so", "en", "ar"];
+  return orgType === "madrasa" ? ["ar"] : ["so", "en", "ar"];
 }
 
 /**
- * Language to use on entering an org: English falls back in a madrasa to
- * the previously chosen madrasa language, else Somali.
+ * Language to use on entering an org: a madrasa always forces Arabic,
+ * whatever was chosen before; a school keeps the chosen language.
  */
 export function languageForOrg(
   lang: GradeLabelLang,
   orgType: OrgType,
-  previousMadrasaLang?: string | null,
+  _previousMadrasaLang?: string | null,
 ): GradeLabelLang {
-  if (orgType !== "madrasa" || lang !== "en") return lang;
-  return previousMadrasaLang === "ar" ? "ar" : "so";
+  return orgType === "madrasa" ? "ar" : lang;
 }
 
-/** localStorage key remembering the last Arabic/Somali choice in a madrasa. */
+/** Legacy localStorage key (Phase 34 madrasa language choice). Phase 37
+ *  forces Arabic, so nothing reads or writes it any more; kept only so
+ *  old imports do not break. */
 export const MADRASA_LANGUAGE_STORAGE_KEY = "saafi-madrasa-language";
 
 /**
@@ -231,7 +278,7 @@ export function xifdiBracketForJuz(juz: number): XifdiBracket {
   return XIFDI_BRACKETS.find((b) => j >= b.min && j <= b.max) ?? XIFDI_BRACKETS[0]!;
 }
 
-export function xifdiBracketLabel(bracket: XifdiBracket, lang: GradeLabelLang = "so"): string {
+export function xifdiBracketLabel(bracket: XifdiBracket, lang: GradeLabelLang = "ar"): string {
   return lang === "ar" ? bracket.arabic : bracket.somali;
 }
 
@@ -470,8 +517,9 @@ export function liiskaCas(
 
 /* ---------------- Qur'aan lesson parent notice ---------------- */
 
+/** Phase 37: Arabic, like every other word in the madrasa. */
 export const QURAN_NOT_KNOWN_MESSAGE =
-  "Waalid, ardaygaagii maanta ma uusan garan casharkiisii. Fadlan xafiiska dugsiga la soo xiriir.";
+  "ولي الأمر، لم يعرف طفلك درس القرآن اليوم. يرجى التواصل مع إدارة المدرسة.";
 
 /* ---------------- advances (hormarin) ---------------- */
 

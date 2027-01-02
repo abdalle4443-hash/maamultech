@@ -4,6 +4,10 @@
  * No React and no network here, so it can be unit-tested.
  */
 import { parseCSV } from "./bulk-import";
+import { getFormatLanguage } from "./format";
+
+/** Phase 37: row messages in Arabic in the madrasa; English otherwise. */
+const err = (en: string, ar: string) => (getFormatLanguage() === "ar" ? ar : en);
 import type { Student } from "./types";
 
 /** One row as read from the document (all text; nothing here is trusted yet). */
@@ -89,9 +93,10 @@ export interface ParsedMarks {
 /** Accepts "85", "85.5", "85,5" and "85/100". Anything else (AB, absent, 8l) is reported. */
 export function parseMarks(text: string): ParsedMarks {
   const raw = String(text ?? "").trim();
-  if (!raw) return { value: null, error: "Marks missing." };
+  if (!raw) return { value: null, error: err("Marks missing.", "الدرجات مفقودة.") };
   const first = (raw.split("/")[0] ?? "").trim().replace(",", ".");
-  if (!/^-?\d+(\.\d+)?$/.test(first)) return { value: null, error: `“${raw}” is not a number.` };
+  if (!/^-?\d+(\.\d+)?$/.test(first))
+    return { value: null, error: err(`“${raw}” is not a number.`, `«${raw}» ليس رقماً.`) };
   return { value: Number(first) };
 }
 
@@ -190,34 +195,75 @@ export function validateRows(
   rows.forEach((r) => {
     const student = r.matchedId ? ctx.students.find((s) => s.id === r.matchedId) : undefined;
     if (!student) {
-      add(r.key, "error", "Unmatched student — choose who this is.");
+      add(
+        r.key,
+        "error",
+        err("Unmatched student — choose who this is.", "طالب غير مطابق — اختر من هذا."),
+      );
     } else {
       const same = byStudent.get(student.id) ?? [];
       if (same.length > 1) {
         const rowNo = rows.indexOf(r) + 1;
         const others = same.filter((n) => n !== rowNo).join(", ");
-        add(r.key, "error", `Duplicate: ${student.fullName} is also in row ${others}.`);
+        add(
+          r.key,
+          "error",
+          err(
+            `Duplicate: ${student.fullName} is also in row ${others}.`,
+            `مكرر: ${student.fullName} موجود أيضاً في الصف ${others}.`,
+          ),
+        );
       }
       if (r.how === "similar")
-        add(r.key, "warning", `Matched by similar name to ${student.fullName} — please confirm.`);
+        add(
+          r.key,
+          "warning",
+          err(
+            `Matched by similar name to ${student.fullName} — please confirm.`,
+            `تمت المطابقة باسم مشابه لـ ${student.fullName} — يرجى التأكيد.`,
+          ),
+        );
       if (r.how === "id" && r.name.trim() && nameSimilarity(r.name, student.fullName) < 0.5)
-        add(r.key, "warning", `ID matches ${student.fullName}, but the name on the sheet differs.`);
+        add(
+          r.key,
+          "warning",
+          err(
+            `ID matches ${student.fullName}, but the name on the sheet differs.`,
+            `الرقم يطابق ${student.fullName}، لكن الاسم في الورقة مختلف.`,
+          ),
+        );
       const old = ctx.existing[student.id];
       const parsed = parseMarks(r.marks);
       if (old !== undefined && parsed.value !== null && parsed.value !== old)
-        add(r.key, "warning", `Replaces the saved mark ${old}.`);
+        add(
+          r.key,
+          "warning",
+          err(`Replaces the saved mark ${old}.`, `يستبدل الدرجة المحفوظة ${old}.`),
+        );
     }
 
     const parsed = parseMarks(r.marks);
     if (parsed.error) add(r.key, "error", parsed.error);
     else if (parsed.value !== null) {
-      if (parsed.value < 0) add(r.key, "error", "Marks cannot be negative.");
+      if (parsed.value < 0)
+        add(r.key, "error", err("Marks cannot be negative.", "لا يمكن أن تكون الدرجات سالبة."));
       else if (parsed.value > ctx.maxMarks)
-        add(r.key, "error", `Marks cannot exceed ${ctx.maxMarks}.`);
+        add(
+          r.key,
+          "error",
+          err(`Marks cannot exceed ${ctx.maxMarks}.`, `لا يمكن أن تتجاوز الدرجات ${ctx.maxMarks}.`),
+        );
     }
 
     if (subjectLooksDifferent(r.subject, ctx.subjectName))
-      add(r.key, "warning", `Sheet says “${r.subject}”, this exam is ${ctx.subjectName}.`);
+      add(
+        r.key,
+        "warning",
+        err(
+          `Sheet says “${r.subject}”, this exam is ${ctx.subjectName}.`,
+          `الورقة تقول «${r.subject}»، وهذا الامتحان ${ctx.subjectName}.`,
+        ),
+      );
   });
   return out;
 }
@@ -254,7 +300,12 @@ export function marksToSave(
   const out: Record<string, number> = {};
   for (const r of rows) {
     if ((issues.get(r.key) ?? []).some((i) => i.level === "error"))
-      throw new Error("Fix or remove the rows marked in red before saving.");
+      throw new Error(
+        err(
+          "Fix or remove the rows marked in red before saving.",
+          "أصلح الصفوف المميزة بالأحمر أو أزلها قبل الحفظ.",
+        ),
+      );
     const parsed = parseMarks(r.marks);
     if (r.matchedId && parsed.value !== null) out[r.matchedId] = parsed.value;
   }
@@ -316,7 +367,8 @@ export function parseMarksCSV(text: string, subjectName: string): ParsedMarksCSV
   const clean = text.replace(/^\uFEFF/, "");
   const table = parseCSV(clean).filter((r) => r.some((c) => c.trim() !== ""));
   const errors: string[] = [];
-  if (table.length === 0) return { rows: [], errors: ["The file is empty."], skippedEmpty: 0 };
+  if (table.length === 0)
+    return { rows: [], errors: [err("The file is empty.", "الملف فارغ.")], skippedEmpty: 0 };
 
   const header = (table[0] ?? []).map(normHeader);
   const idIdx = header.findIndex((h) => ID_HEADERS.has(h));
@@ -325,13 +377,23 @@ export function parseMarksCSV(text: string, subjectName: string): ParsedMarksCSV
   if (marksIdx === -1)
     return {
       rows: [],
-      errors: ["The file needs a 'marks' column (admissionNo, name, marks)."],
+      errors: [
+        err(
+          "The file needs a 'marks' column (admissionNo, name, marks).",
+          "يحتاج الملف إلى عمود 'marks' (admissionNo, name, marks).",
+        ),
+      ],
       skippedEmpty: 0,
     };
   if (idIdx === -1 && nameIdx === -1)
     return {
       rows: [],
-      errors: ["The file needs an 'admissionNo' or a 'name' column."],
+      errors: [
+        err(
+          "The file needs an 'admissionNo' or a 'name' column.",
+          "يحتاج الملف إلى عمود 'admissionNo' أو 'name'.",
+        ),
+      ],
       skippedEmpty: 0,
     };
 
@@ -344,7 +406,12 @@ export function parseMarksCSV(text: string, subjectName: string): ParsedMarksCSV
     const name = cell(nameIdx);
     const marks = cell(marksIdx);
     if (!studentId && !name) {
-      errors.push(`Row ${i + 1}: no student name or ID — skipped.`);
+      errors.push(
+        err(
+          `Row ${i + 1}: no student name or ID — skipped.`,
+          `الصف ${i + 1}: لا اسم طالب ولا رقم — تم تخطيه.`,
+        ),
+      );
       continue;
     }
     if (!marks) {
@@ -356,7 +423,12 @@ export function parseMarksCSV(text: string, subjectName: string): ParsedMarksCSV
   if (rows.length > IMPORT_MAX_ROWS) {
     return {
       rows: [],
-      errors: [`Too many rows (${rows.length}). The maximum is ${IMPORT_MAX_ROWS}.`],
+      errors: [
+        err(
+          `Too many rows (${rows.length}). The maximum is ${IMPORT_MAX_ROWS}.`,
+          `صفوف كثيرة جداً (${rows.length}). الحد الأقصى ${IMPORT_MAX_ROWS}.`,
+        ),
+      ],
       skippedEmpty: 0,
     };
   }

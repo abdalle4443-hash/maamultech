@@ -46,7 +46,7 @@ describe("receipt print (blank page / toast-only regression)", () => {
         <PrintReceiptButton data={data} />
       </main>,
     );
-    fireEvent.click(getByLabelText("Print receipt PAY-0001"));
+    fireEvent.click(getByLabelText("Daabac rasiidhka PAY-0001"));
     expect(print).toHaveBeenCalledOnce();
     expect(document.body.classList.contains("printing-receipt")).toBe(true);
     expect(document.querySelector(".receipt-sheet")?.classList.contains("receipt-active")).toBe(

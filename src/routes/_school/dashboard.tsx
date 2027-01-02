@@ -118,9 +118,9 @@ function Dashboard() {
         .map((p) => {
           const inv = s.invoices.find((i) => i.id === p.invoiceId);
           const st = s.students.find((x) => x.id === inv?.studentId);
-          return { p, inv, student: st?.fullName ?? "Unknown student" };
+          return { p, inv, student: st?.fullName ?? t("Unknown student") };
         }),
-    [s],
+    [s, t],
   );
 
   // Phase 8: top students with totals, from the newest exam set.
@@ -205,7 +205,7 @@ function Dashboard() {
               {attendanceRows.map((record) => (
                 <li key={record.id} className="flex justify-between py-2 text-sm">
                   <span>{formatDate(record.date)}</span>
-                  <strong>{record.entries[student!.id]}</strong>
+                  <strong>{t(record.entries[student!.id]!)}</strong>
                 </li>
               ))}
             </ul>
@@ -507,7 +507,7 @@ function Dashboard() {
                   <div className="min-w-0">
                     <div className="truncate font-semibold">{student}</div>
                     <div className="text-xs text-muted-foreground">
-                      {p.number} · {inv?.number ?? "—"} · {p.method} · {formatDate(p.date)}
+                      {p.number} · {inv?.number ?? "—"} · {t(p.method)} · {formatDate(p.date)}
                     </div>
                   </div>
                   <div className="shrink-0 font-bold text-success">{money(p.amount)}</div>
@@ -536,11 +536,12 @@ function Stat({
   to?: "/registration" | "/invoices" | "/payments" | "/attendance";
   outstanding?: boolean;
 }) {
+  const t = useT();
   const body = (
     <>
-      <div className="text-xs font-semibold text-muted-foreground">{label}</div>
+      <div className="text-xs font-semibold text-muted-foreground">{t(label)}</div>
       <div className={cn("mt-1 text-xl font-extrabold sm:text-2xl", tone)}>{value}</div>
-      {hint && <div className="text-xs text-muted-foreground">{hint}</div>}
+      {hint && <div className="text-xs text-muted-foreground">{t(hint)}</div>}
     </>
   );
   const cls = "block rounded-xl border bg-card p-3 shadow-card sm:p-4";

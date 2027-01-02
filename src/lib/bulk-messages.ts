@@ -1,4 +1,4 @@
-import { money, phoneDigits } from "./format";
+import { getFormatLanguage, money, phoneDigits } from "./format";
 import { examsInSet } from "./report-card";
 import { compareStudentsByAdmissionNo, round2, summarizeInvoice } from "./school";
 import type { AppState, Student } from "./types";
@@ -18,6 +18,33 @@ export const DEFAULT_BULK_TEMPLATES: Record<BulkMessageKind, string> = {
     "Assalaamu calaykum {guardian}, {student} waxaa lagu leeyahay {amount} oo ah lacagta {month}. Fadlan bixi sida ugu dhaqsaha badan. - {school}",
   exam: "Assalaamu calaykum {guardian}, natiijada imtixaanka {exam} ({date}) ee {student}: {marks}. - {school}",
 };
+
+/**
+ * Phase 37: a madrasa is Arabic only, so its default bulk messages are
+ * Arabic. A stored template the admin edited is kept as written; only
+ * the untouched Somali default (or a missing one) becomes Arabic.
+ */
+export const MADRASA_BULK_TEMPLATES: Record<BulkMessageKind, string> = {
+  absent:
+    "السلام عليكم {guardian}، نعلمكم أن {student} ({class}) لم يحضر اليوم ({date}) إلى المدرسة. يرجى التواصل معنا. - {school}",
+  invoice:
+    "السلام عليكم {guardian}، على {student} مبلغ {amount} وهو رسم شهر {month}. يرجى الدفع في أقرب وقت. - {school}",
+  exam: "السلام عليكم {guardian}، نتيجة امتحان {exam} ({date}) للطالب {student}: {marks}. - {school}",
+};
+
+export function isMadrasaContext(orgType?: string): boolean {
+  return orgType ? orgType === "madrasa" : getFormatLanguage() === "ar";
+}
+
+export function resolveBulkTemplate(
+  kind: BulkMessageKind,
+  stored: string | undefined,
+  orgType?: string,
+): string {
+  if (isMadrasaContext(orgType) && (!stored || stored === DEFAULT_BULK_TEMPLATES[kind]))
+    return MADRASA_BULK_TEMPLATES[kind];
+  return stored ?? DEFAULT_BULK_TEMPLATES[kind];
+}
 
 export function fillBulkTemplate(body: string, vars: Record<string, string>): string {
   let out = body;
@@ -144,65 +171,97 @@ export function examSetResults(s: AppState, classId: string, examName: string): 
   return [...perStudent.values()]
     .map(({ student, parts, total }) => ({
       student,
-      marksSummary: [...parts, `Total: ${total}/${maxTotal}`].join(", "),
+      marksSummary: [
+        ...parts,
+        `${getFormatLanguage() === "ar" ? "المجموع" : "Total"}: ${total}/${maxTotal}`,
+      ].join(", "),
     }))
     .sort((a, b) => compareStudentsByAdmissionNo(a.student, b.student));
 }
 
 /** Human-readable month label for the invoice reminder, e.g. "November 2026". */
-export function monthLabel(month: string): string {
+export function monthLabel(month: string, orgType?: string): string {
   const [year, m] = month.split("-");
-  const names = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-  ];
+  const names = isMadrasaContext(orgType)
+    ? [
+        "يناير",
+        "فبراير",
+        "مارس",
+        "أبريل",
+        "مايو",
+        "يونيو",
+        "يوليو",
+        "أغسطس",
+        "سبتمبر",
+        "أكتوبر",
+        "نوفمبر",
+        "ديسمبر",
+      ]
+    : [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+      ];
   const idx = Number(m) - 1;
   return idx >= 0 && idx < 12 ? `${names[idx]} ${year}` : month;
 }
 
 /** Fill a bulk template for one student (absent flow). */
-export function absentMessage(s: AppState, row: AbsentRow, date: string): string {
-  return fillBulkTemplate(s.bulkTemplates.absent, {
-    guardian: row.guardianName || "Parent",
+export function absentMessage(s: AppState, row: AbsentRow, date: string, orgType?: string): string {
+  const ar = isMadrasaContext(orgType);
+  return fillBulkTemplate(resolveBulkTemplate("absent", s.bulkTemplates?.absent, orgType), {
+    guardian: row.guardianName || (ar ? "ولي الأمر" : "Parent"),
     student: row.student.fullName,
     class: row.className,
     date,
-    school: s.school.name || "the school",
+    school: s.school.name || (ar ? "المدرسة" : "the school"),
     sender: senderName(s),
   });
 }
 
 /** Fill a bulk template for one student (invoice flow). */
-export function invoiceMessage(s: AppState, row: OutstandingRow, month: string): string {
-  return fillBulkTemplate(s.bulkTemplates.invoice, {
-    guardian: row.student.guardianName || "Parent",
+export function invoiceMessage(
+  s: AppState,
+  row: OutstandingRow,
+  month: string,
+  orgType?: string,
+): string {
+  const ar = isMadrasaContext(orgType);
+  return fillBulkTemplate(resolveBulkTemplate("invoice", s.bulkTemplates?.invoice, orgType), {
+    guardian: row.student.guardianName || (ar ? "ولي الأمر" : "Parent"),
     student: row.student.fullName,
     amount: money(row.balance),
-    month: monthLabel(month),
-    school: s.school.name || "the school",
+    month: monthLabel(month, orgType),
+    school: s.school.name || (ar ? "المدرسة" : "the school"),
     sender: senderName(s),
   });
 }
 
 /** Fill a bulk template for one student (exam flow). */
-export function examMessage(s: AppState, row: ExamRow, examName: string, examDate: string): string {
-  return fillBulkTemplate(s.bulkTemplates.exam, {
-    guardian: row.student.guardianName || "Parent",
+export function examMessage(
+  s: AppState,
+  row: ExamRow,
+  examName: string,
+  examDate: string,
+  orgType?: string,
+): string {
+  const ar = isMadrasaContext(orgType);
+  return fillBulkTemplate(resolveBulkTemplate("exam", s.bulkTemplates?.exam, orgType), {
+    guardian: row.student.guardianName || (ar ? "ولي الأمر" : "Parent"),
     student: row.student.fullName,
     exam: examName,
     date: examDate,
     marks: row.marksSummary,
-    school: s.school.name || "the school",
+    school: s.school.name || (ar ? "المدرسة" : "the school"),
     sender: senderName(s),
   });
 }

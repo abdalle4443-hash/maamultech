@@ -91,9 +91,9 @@ function XifdiPage() {
         <div className="mb-4 grid gap-3 sm:grid-cols-2">
           <Field label={t("Search")}>
             <div className="relative">
-              <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Search className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
-                className="h-10 pl-9"
+                className="h-10 ps-9"
                 placeholder={t("Search student name")}
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
@@ -117,7 +117,7 @@ function XifdiPage() {
             type="button"
             onClick={() => setBracketKey(null)}
             className={cn(
-              "rounded-xl border px-3 py-2 text-left text-sm font-semibold",
+              "rounded-xl border px-3 py-2 text-start text-sm font-semibold",
               bracketKey === null ? "border-primary bg-primary/10" : "hover:bg-accent",
             )}
           >
@@ -131,7 +131,7 @@ function XifdiPage() {
               type="button"
               onClick={() => setBracketKey(bracketKey === bracket.key ? null : bracket.key)}
               className={cn(
-                "rounded-xl border p-3 text-left",
+                "rounded-xl border p-3 text-start",
                 bracketKey === bracket.key ? "border-primary bg-primary/10" : "hover:bg-accent",
               )}
             >

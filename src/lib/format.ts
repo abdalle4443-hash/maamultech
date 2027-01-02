@@ -1,4 +1,18 @@
 import { format, parseISO } from "date-fns";
+import { ar } from "date-fns/locale";
+
+/**
+ * Phase 37: dates follow the UI language. The language provider keeps
+ * this in step, so a madrasa (forced Arabic) shows Arabic month names
+ * instead of "2 Jan 2027". Somali/English keep the previous format.
+ */
+let formatLanguage: "so" | "en" | "ar" = "so";
+export function setFormatLanguage(lang: "so" | "en" | "ar"): void {
+  formatLanguage = lang;
+}
+export function getFormatLanguage(): "so" | "en" | "ar" {
+  return formatLanguage;
+}
 
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 
@@ -21,7 +35,21 @@ export function addDaysISO(iso: string, days: number): string {
 export function formatDate(iso: string | null | undefined): string {
   if (!iso) return "—";
   try {
-    return format(parseISO(iso), "d MMM yyyy");
+    return format(parseISO(iso), "d MMM yyyy", formatLanguage === "ar" ? { locale: ar } : {});
+  } catch {
+    return iso;
+  }
+}
+
+/** Date + time in the UI language (Arabic month names in a madrasa). */
+export function formatDateTime(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  try {
+    return format(
+      parseISO(iso),
+      "d MMM yyyy, HH:mm",
+      formatLanguage === "ar" ? { locale: ar } : {},
+    );
   } catch {
     return iso;
   }

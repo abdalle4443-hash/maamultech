@@ -22,11 +22,7 @@ export const BACKUP_FILE_FORMAT = "maamultech-backup";
 export const BACKUP_FILE_VERSION = 1;
 
 /** Reasons a backup row can carry. */
-export type BackupReason =
-  | "periodic"
-  | "before-large-deletion"
-  | "manual"
-  | "before-restore";
+export type BackupReason = "periodic" | "before-large-deletion" | "manual" | "before-restore";
 
 /** One row of the `school_workspace_backups` table, as the UI sees it. */
 export interface BackupRow {
@@ -62,7 +58,7 @@ export function backupReasonLabel(reason: string): string {
     case "before-restore":
       return "Before a restore";
     default:
-      return reason;
+      return "Backup";
   }
 }
 

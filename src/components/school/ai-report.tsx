@@ -32,9 +32,10 @@ import {
 } from "@/lib/visual-reports";
 
 export function Kpi({ label, value }: { label: string; value: string }) {
+  const t = useT();
   return (
     <div className="rounded-lg bg-muted p-3">
-      <div className="text-xs text-muted-foreground">{label}</div>
+      <div className="text-xs text-muted-foreground">{t(label)}</div>
       <div className="text-lg font-extrabold">{value}</div>
     </div>
   );
@@ -98,8 +99,14 @@ export function AiReportSection({
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           {showFinance && (
             <>
-              <Kpi label={t("Collected this month")} value={money(thisMonthFinance?.collected ?? 0)} />
-              <Kpi label={t("Outstanding balance")} value={money(latestFinance?.outstanding ?? 0)} />
+              <Kpi
+                label={t("Collected this month")}
+                value={money(thisMonthFinance?.collected ?? 0)}
+              />
+              <Kpi
+                label={t("Outstanding balance")}
+                value={money(latestFinance?.outstanding ?? 0)}
+              />
             </>
           )}
           <Kpi
@@ -214,7 +221,7 @@ export function AiReportSection({
         {insights.length === 0 ? (
           <EmptyState>{t("Not enough data for insights yet.")}</EmptyState>
         ) : (
-          <ul className="list-disc space-y-1 pl-5 text-sm">
+          <ul className="list-disc space-y-1 ps-5 text-sm">
             {insights.map((insight, i) => (
               <li key={i}>{t(insight)}</li>
             ))}

@@ -5,7 +5,7 @@
  * The word "AI" in the tab label means automatic charts and insights computed
  * on this school's own data; no external model or service is involved.
  */
-import { todayISO } from "./format";
+import { getFormatLanguage, todayISO } from "./format";
 import { classAverages } from "./report-card";
 import { invoiceTotals, round2 } from "./school";
 import type { AppState } from "./types";
@@ -62,9 +62,7 @@ function monthWindow(endMonth: string, count: number): string[] {
   const out: string[] = [];
   for (let i = n - 1; i >= 0; i--) {
     const d = new Date(Date.UTC(y!, m! - 1 - i, 1));
-    out.push(
-      `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`,
-    );
+    out.push(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`);
   }
   return out;
 }
@@ -104,9 +102,7 @@ export function monthlyFinance(state: AppState, months = 12): MonthlyFinanceRow[
     ]) ?? todayISO().slice(0, 7);
   return monthWindow(anchor, months).map((month) => {
     const collected = round2(
-      state.payments
-        .filter((p) => monthOf(p.date) === month)
-        .reduce((a, p) => a + p.amount, 0),
+      state.payments.filter((p) => monthOf(p.date) === month).reduce((a, p) => a + p.amount, 0),
     );
     const invoiced = round2(
       state.invoices
@@ -119,9 +115,7 @@ export function monthlyFinance(state: AppState, months = 12): MonthlyFinanceRow[
         .reduce((a, i) => a + invoiceTotals(i).total, 0),
     );
     const cumCollected = round2(
-      state.payments
-        .filter((p) => monthOf(p.date) <= month)
-        .reduce((a, p) => a + p.amount, 0),
+      state.payments.filter((p) => monthOf(p.date) <= month).reduce((a, p) => a + p.amount, 0),
     );
     return { month, collected, invoiced, outstanding: round2(cumInvoiced - cumCollected) };
   });
@@ -224,10 +218,7 @@ function fmtPct(n: number): string {
  * (Phase 11 dashboard: teachers): the collection-trend insight is skipped
  * and only attendance / enrolment / exam insights are returned.
  */
-export function buildInsights(
-  state: AppState,
-  opts?: { includeFinance?: boolean },
-): string[] {
+export function buildInsights(state: AppState, opts?: { includeFinance?: boolean }): string[] {
   const includeFinance = opts?.includeFinance ?? true;
   const insights: string[] = [];
   const finance = monthlyFinance(state, 12);
@@ -254,7 +245,9 @@ export function buildInsights(
   }
   if (includeFinance && worstDrop) {
     insights.push(
-      `Collection in ${worstDrop.month} was ${fmtPct(worstDrop.pct)}% lower than ${worstDrop.prevMonth}.`,
+      getFormatLanguage() === "ar"
+        ? `كان التحصيل في ${worstDrop.month} أقل بنسبة ${fmtPct(worstDrop.pct)}% من ${worstDrop.prevMonth}.`
+        : `Collection in ${worstDrop.month} was ${fmtPct(worstDrop.pct)}% lower than ${worstDrop.prevMonth}.`,
     );
   }
 
@@ -262,13 +255,19 @@ export function buildInsights(
   const withRate = perClass.filter((c) => c.ratePct !== null);
   if (withRate.length > 0) {
     const lowest = withRate.reduce((a, b) => ((b.ratePct ?? 100) < (a.ratePct ?? 100) ? b : a));
-    insights.push(`${lowest.className} has the lowest attendance at ${lowest.ratePct}%.`);
+    insights.push(
+      getFormatLanguage() === "ar"
+        ? `${lowest.className} لديه أقل حضور بنسبة ${lowest.ratePct}%.`
+        : `${lowest.className} has the lowest attendance at ${lowest.ratePct}%.`,
+    );
   }
 
   // Gender split.
   if (gender.total > 0) {
     insights.push(
-      `Male students are ${gender.malePct}% of enrolment and female students are ${gender.femalePct}%.`,
+      getFormatLanguage() === "ar"
+        ? `الطلاب الذكور ${gender.malePct}% من المسجلين والطالبات الإناث ${gender.femalePct}%.`
+        : `Male students are ${gender.malePct}% of enrolment and female students are ${gender.femalePct}%.`,
     );
   }
 
@@ -278,13 +277,17 @@ export function buildInsights(
     if (avgs.length > 0) {
       const best = avgs.reduce((a, b) => ((b.avgPct ?? 0) > (a.avgPct ?? 0) ? b : a));
       insights.push(
-        `${best.className} has the highest class average at ${best.avgPct}% in ${exam.examName}.`,
+        getFormatLanguage() === "ar"
+          ? `${best.className} لديه أعلى متوسط فصل بنسبة ${best.avgPct}% في ${exam.examName}.`
+          : `${best.className} has the highest class average at ${best.avgPct}% in ${exam.examName}.`,
       );
       if (avgs.length > 1) {
         const worst = avgs.reduce((a, b) => ((b.avgPct ?? 100) < (a.avgPct ?? 100) ? b : a));
         if (worst.className !== best.className) {
           insights.push(
-            `${worst.className} has the lowest class average at ${worst.avgPct}% in ${exam.examName}.`,
+            getFormatLanguage() === "ar"
+              ? `${worst.className} لديه أقل متوسط فصل بنسبة ${worst.avgPct}% في ${exam.examName}.`
+              : `${worst.className} has the lowest class average at ${worst.avgPct}% in ${exam.examName}.`,
           );
         }
       }

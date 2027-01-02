@@ -89,10 +89,14 @@ function PaymentsPage() {
   const total = round2(rows.reduce((a, r) => a + r.p.amount, 0));
 
   function remove(id: string, number: string) {
-    if (!window.confirm(`Delete payment record ${number}? The invoice balance will go back up.`))
+    if (
+      !window.confirm(
+        t("Delete payment record {number}? The invoice balance will go back up.", { number }),
+      )
+    )
       return;
     update((x) => ({ ...x, payments: x.payments.filter((p) => p.id !== id) }));
-    toast.success("Payment record deleted");
+    toast.success(t("Payment record deleted"));
   }
 
   return (
@@ -108,11 +112,12 @@ function PaymentsPage() {
       <RecordsOnlyNotice />
       <div className="grid gap-4 lg:grid-cols-[1fr_1.3fr]">
         <Card>
-          <CardTitle>Record payment</CardTitle>
+          <CardTitle>{t("Record payment")}</CardTitle>
           <PaymentForm />
           <p className="mt-3 text-xs text-muted-foreground">
-            Invoice status updates automatically: Unpaid → Partial → Paid. Payments larger than the
-            remaining balance are blocked.
+            {t(
+              "Invoice status updates automatically: Unpaid → Partial → Paid. Payments larger than the remaining balance are blocked.",
+            )}
           </p>
         </Card>
         <Card>
@@ -122,11 +127,13 @@ function PaymentsPage() {
                 className="h-9 w-40"
                 value={method}
                 onChange={(e) => setMethod(e.target.value)}
-                aria-label="Filter by method"
+                aria-label={t("Filter by method")}
               >
-                <option value="">All methods</option>
+                <option value="">{t("All methods")}</option>
                 {paymentMethodsForOrg(normalizeOrgType(session?.orgType)).map((m) => (
-                  <option key={m}>{m}</option>
+                  <option key={m} value={m}>
+                    {t(m)}
+                  </option>
                 ))}
               </NativeSelect>
             }
@@ -134,10 +141,10 @@ function PaymentsPage() {
             Payment records ({rows.length}) · {money(total)}
           </CardTitle>
           <div className="relative mb-3">
-            <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Search className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
-              className="h-10 pl-9"
-              placeholder="Search student, invoice no. or payment no."
+              className="h-10 ps-9"
+              placeholder={t("Search student, invoice no. or payment no.")}
               value={q}
               onChange={(e) => setQ(e.target.value)}
             />
@@ -145,7 +152,7 @@ function PaymentsPage() {
           <div className="mb-3 flex justify-end">
             <ExportButtons
               filename="payments"
-              title="Payments"
+              title={t("Payments")}
               columns={["No.", "Date", "Student", "Invoice", "Method", "Amount"]}
               rows={rows.map(({ p, inv, student }) => [
                 p.number,
@@ -158,17 +165,17 @@ function PaymentsPage() {
             />
           </div>
           {rows.length === 0 ? (
-            <EmptyState>No payments recorded.</EmptyState>
+            <EmptyState>{t("No payments recorded.")}</EmptyState>
           ) : (
             <TableWrap>
               <thead>
                 <tr>
-                  <th>No.</th>
-                  <th className="hidden sm:table-cell">Date</th>
-                  <th>Student</th>
-                  <th className="hidden sm:table-cell">Invoice</th>
-                  <th>Method</th>
-                  <th className="text-right">Amount</th>
+                  <th>{t("No.")}</th>
+                  <th className="hidden sm:table-cell">{t("Date")}</th>
+                  <th>{t("Student")}</th>
+                  <th className="hidden sm:table-cell">{t("Invoice")}</th>
+                  <th>{t("Method")}</th>
+                  <th className="text-end">{t("Amount")}</th>
                   <th />
                 </tr>
               </thead>
@@ -195,8 +202,8 @@ function PaymentsPage() {
                           "—"
                         )}
                       </td>
-                      <td className="whitespace-nowrap">{p.method}</td>
-                      <td className="whitespace-nowrap text-right font-bold text-success">
+                      <td className="whitespace-nowrap">{t(p.method)}</td>
+                      <td className="whitespace-nowrap text-end font-bold text-success">
                         {money(p.amount)}
                       </td>
                       <td className="whitespace-nowrap">
@@ -220,7 +227,7 @@ function PaymentsPage() {
                         <Button
                           size="icon"
                           variant="ghost"
-                          aria-label={`Edit ${p.number}`}
+                          aria-label={t("Edit {number}", { number: p.number })}
                           onClick={() => setEditing(p)}
                         >
                           <Pencil />
@@ -229,7 +236,7 @@ function PaymentsPage() {
                           size="icon"
                           variant="ghost"
                           className="text-destructive"
-                          aria-label={`Delete ${p.number}`}
+                          aria-label={t("Delete {number}", { number: p.number })}
                           onClick={() => remove(p.id, p.number)}
                         >
                           <Trash2 />
@@ -259,6 +266,7 @@ function PaymentsPage() {
 }
 
 function EditPaymentForm({ payment, onDone }: { payment: Payment; onDone: () => void }) {
+  const t = useT();
   const s = useAppState();
   const session = useSession();
   const [amount, setAmount] = useState(String(payment.amount));
@@ -271,7 +279,7 @@ function EditPaymentForm({ payment, onDone }: { payment: Payment; onDone: () => 
     e.preventDefault();
     const inv = s.invoices.find((i) => i.id === payment.invoiceId);
     if (!inv) {
-      toast.error("The invoice for this payment no longer exists.");
+      toast.error(t("The invoice for this payment no longer exists."));
       return;
     }
     const others = round2(
@@ -286,7 +294,7 @@ function EditPaymentForm({ payment, onDone }: { payment: Payment; onDone: () => 
       return;
     }
     if (!date) {
-      toast.error("Payment date is required.");
+      toast.error(t("Payment date is required."));
       return;
     }
     update((x) => ({
@@ -304,7 +312,7 @@ function EditPaymentForm({ payment, onDone }: { payment: Payment; onDone: () => 
           : p,
       ),
     }));
-    toast.success(`Payment ${payment.number} updated`);
+    toast.success(t("Payment {number} updated", { number: payment.number }));
     onDone();
   }
 
@@ -324,7 +332,9 @@ function EditPaymentForm({ payment, onDone }: { payment: Payment; onDone: () => 
       <Field label="Method" required>
         <NativeSelect value={method} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
           {paymentMethodsForOrg(normalizeOrgType(session?.orgType)).map((m) => (
-            <option key={m}>{m}</option>
+            <option key={m} value={m}>
+              {t(m)}
+            </option>
           ))}
         </NativeSelect>
       </Field>
@@ -346,7 +356,7 @@ function EditPaymentForm({ payment, onDone }: { payment: Payment; onDone: () => 
         <Button type="button" variant="outline" onClick={onDone}>
           Cancel
         </Button>
-        <Button type="submit">Save changes</Button>
+        <Button type="submit">{t("Save changes")}</Button>
       </div>
     </form>
   );
@@ -375,11 +385,11 @@ function OtherPayments() {
     e.preventDefault();
     const amount = Number(f.amount);
     if (!(amount > 0)) {
-      toast.error("Enter an amount greater than 0.");
+      toast.error(t("Enter an amount greater than 0."));
       return;
     }
     if (!f.date) {
-      toast.error("Enter the payment date.");
+      toast.error(t("Enter the payment date."));
       return;
     }
     let name = f.name.trim();
@@ -388,7 +398,7 @@ function OtherPayments() {
     if (f.kind === "Employee Advance") {
       const emp = s.employees.find((x) => x.id === f.employeeId);
       if (!emp) {
-        toast.error("Choose a staff member.");
+        toast.error(t("Choose a staff member."));
         return;
       }
       employeeId = emp.id;
@@ -396,13 +406,13 @@ function OtherPayments() {
     } else if (f.kind === "Customer Advance") {
       const st = s.students.find((x) => x.id === f.studentId);
       if (!st) {
-        toast.error("Choose a student.");
+        toast.error(t("Choose a student."));
         return;
       }
       studentId = st.id;
       name = st.fullName;
     } else if (!name) {
-      toast.error("Enter who the dividend is for.");
+      toast.error(t("Enter who the dividend is for."));
       return;
     }
     const created = new Date().toISOString();
@@ -447,7 +457,7 @@ function OtherPayments() {
       note: "",
       months: "2",
     });
-    toast.success("Payment recorded");
+    toast.success(t("Payment recorded"));
   }
 
   const list = [...s.extraPayments].sort((a, b) => b.date.localeCompare(a.date));
@@ -457,10 +467,11 @@ function OtherPayments() {
   return (
     <div className="grid gap-4 lg:grid-cols-[1fr_1.5fr]">
       <Card>
-        <CardTitle>Other payment</CardTitle>
+        <CardTitle>{t("Other payment")}</CardTitle>
         <p className="mb-3 text-sm text-muted-foreground">
-          Advances and dividends are records only — no money is moved. An employee advance is taken
-          from a future salary; a customer advance is money a family pays ahead.
+          {t(
+            "Advances and dividends are records only — no money is moved. An employee advance is taken from a future salary; a customer advance is money a family pays ahead.",
+          )}
         </p>
         <form onSubmit={add} className="grid grid-cols-2 gap-3">
           <Field label="Type" required className="col-span-2">
@@ -470,7 +481,7 @@ function OtherPayments() {
             >
               {EXTRA_PAYMENT_KINDS.map((k) => (
                 <option key={k} value={k}>
-                  {k}
+                  {t(k)}
                 </option>
               ))}
             </NativeSelect>
@@ -481,10 +492,10 @@ function OtherPayments() {
                 value={f.employeeId}
                 onChange={(e) => setF({ ...f, employeeId: e.target.value })}
               >
-                <option value="">Choose a staff member…</option>
+                <option value="">{t("Choose a staff member…")}</option>
                 {s.employees.map((e) => (
                   <option key={e.id} value={e.id}>
-                    {e.fullName} — {e.role}
+                    {e.fullName} — {t(e.role)}
                   </option>
                 ))}
               </NativeSelect>
@@ -495,7 +506,7 @@ function OtherPayments() {
                 value={f.studentId}
                 onChange={(e) => setF({ ...f, studentId: e.target.value })}
               >
-                <option value="">Choose a student…</option>
+                <option value="">{t("Choose a student…")}</option>
                 {s.students.map((st) => (
                   <option key={st.id} value={st.id}>
                     {st.fullName} — {st.admissionNo}
@@ -509,7 +520,7 @@ function OtherPayments() {
                 className="h-10"
                 value={f.name}
                 onChange={(e) => setF({ ...f, name: e.target.value })}
-                placeholder="e.g. School owner"
+                placeholder={t("e.g. School owner")}
               />
             </Field>
           )}
@@ -542,7 +553,9 @@ function OtherPayments() {
               onChange={(e) => setF({ ...f, method: e.target.value as PaymentMethod })}
             >
               {paymentMethodsForOrg(normalizeOrgType(session?.orgType)).map((m) => (
-                <option key={m}>{m}</option>
+                <option key={m} value={m}>
+                  {t(m)}
+                </option>
               ))}
             </NativeSelect>
           </Field>
@@ -562,28 +575,28 @@ function OtherPayments() {
             />
           </Field>
           <Button type="submit" className="col-span-2 h-10">
-            Record payment
+            {t("Record payment")}
           </Button>
         </form>
       </Card>
       <Card>
-        <CardTitle>Other payments ({list.length})</CardTitle>
+        <CardTitle>{t("Other payments ({count})", { count: list.length })}</CardTitle>
         <p className="mb-3 text-sm text-muted-foreground">
-          Employee advances {money(totalByKind("Employee Advance"))} · Dividends{" "}
-          {money(totalByKind("Dividends"))} · Customer advances{" "}
+          {t("Employee advances")} {money(totalByKind("Employee Advance"))} · {t("Dividends")}{" "}
+          {money(totalByKind("Dividends"))} · {t("Customer advances")}{" "}
           {money(totalByKind("Customer Advance"))}
         </p>
         {list.length === 0 ? (
-          <EmptyState>No other payments recorded.</EmptyState>
+          <EmptyState>{t("No other payments recorded.")}</EmptyState>
         ) : (
           <TableWrap>
             <thead>
               <tr>
-                <th>No.</th>
-                <th className="hidden sm:table-cell">Date</th>
-                <th>Type</th>
-                <th>For</th>
-                <th className="text-right">Amount</th>
+                <th>{t("No.")}</th>
+                <th className="hidden sm:table-cell">{t("Date")}</th>
+                <th>{t("Type")}</th>
+                <th>{t("For")}</th>
+                <th className="text-end">{t("Amount")}</th>
                 <th />
               </tr>
             </thead>
@@ -592,10 +605,10 @@ function OtherPayments() {
                 <tr key={v.id}>
                   <td className="whitespace-nowrap font-semibold">{v.number}</td>
                   <td className="hidden whitespace-nowrap sm:table-cell">{formatDate(v.date)}</td>
-                  <td>{v.kind}</td>
+                  <td>{t(v.kind)}</td>
                   <td>
                     {v.name}
-                    <span className="block text-xs text-muted-foreground">{v.method}</span>
+                    <span className="block text-xs text-muted-foreground">{t(v.method)}</span>
                     {v.kind === "Employee Advance" && v.employeeId && (
                       <span className="block text-xs text-muted-foreground">
                         {t("Advance balance")}:{" "}
@@ -609,15 +622,20 @@ function OtherPayments() {
                       </span>
                     )}
                   </td>
-                  <td className="whitespace-nowrap text-right font-bold">{money(v.amount)}</td>
+                  <td className="whitespace-nowrap text-end font-bold">{money(v.amount)}</td>
                   <td>
                     <Button
                       size="icon"
                       variant="ghost"
                       className="text-destructive"
-                      aria-label={`Delete ${v.number}`}
+                      aria-label={t("Delete {number}", { number: v.number })}
                       onClick={() => {
-                        if (!window.confirm(`Delete payment record ${v.number}?`)) return;
+                        if (
+                          !window.confirm(
+                            t("Delete payment record {number}?", { number: v.number }),
+                          )
+                        )
+                          return;
                         update((x) => ({
                           ...x,
                           extraPayments: x.extraPayments.filter((y) => y.id !== v.id),
@@ -778,6 +796,7 @@ function MadrasaAdvances() {
 /* ---------------- Supplier balances (Phase 3) ---------------- */
 
 function SupplierBalances() {
+  const t = useT();
   const s = useAppState();
   const session = useSession();
   const [f, setF] = useState({
@@ -793,16 +812,21 @@ function SupplierBalances() {
     const sup = s.suppliers.find((x) => x.id === f.supplierId);
     const amount = Number(f.amount);
     if (!sup) {
-      toast.error("Choose a supplier.");
+      toast.error(t("Choose a supplier."));
       return;
     }
     if (!(amount > 0)) {
-      toast.error("Enter an amount greater than 0.");
+      toast.error(t("Enter an amount greater than 0."));
       return;
     }
     const { toPay } = supplierSummary(s, sup);
     if (amount > toPay) {
-      toast.error(`That is more than the ${money(toPay)} owed to ${sup.name}.`);
+      toast.error(
+        t("That is more than the {amount} owed to {name}.", {
+          amount: money(toPay),
+          name: sup.name,
+        }),
+      );
       return;
     }
     update((x) => ({
@@ -821,27 +845,29 @@ function SupplierBalances() {
       ],
     }));
     setF({ supplierId: "", amount: "", method: "Cash", date: todayISO(), note: "" });
-    toast.success(`Payment of ${money(amount)} recorded for ${sup.name}`);
+    toast.success(
+      t("Payment of {amount} recorded for {name}", { amount: money(amount), name: sup.name }),
+    );
   }
 
   return (
     <Card>
-      <CardTitle>Supplier balances</CardTitle>
+      <CardTitle>{t("Supplier balances")}</CardTitle>
       <p className="mb-3 text-sm text-muted-foreground">
         To pay = goods received but not yet paid for. Paying a supplier reduces what is owed.
       </p>
       {s.suppliers.length === 0 ? (
-        <EmptyState>No suppliers yet.</EmptyState>
+        <EmptyState>{t("No suppliers yet.")}</EmptyState>
       ) : (
         <>
           <TableWrap>
             <thead>
               <tr>
-                <th>Supplier</th>
-                <th className="text-right">Ordered</th>
-                <th className="text-right">Received</th>
-                <th className="text-right">Paid</th>
-                <th className="text-right">To pay</th>
+                <th>{t("Supplier")}</th>
+                <th className="text-end">{t("Ordered")}</th>
+                <th className="text-end">{t("Received")}</th>
+                <th className="text-end">{t("Paid")}</th>
+                <th className="text-end">{t("To pay")}</th>
               </tr>
             </thead>
             <tbody>
@@ -850,11 +876,11 @@ function SupplierBalances() {
                 return (
                   <tr key={sup.id}>
                     <td className="font-semibold">{sup.name}</td>
-                    <td className="whitespace-nowrap text-right">{money(sum.ordered)}</td>
-                    <td className="whitespace-nowrap text-right">{money(sum.received)}</td>
-                    <td className="whitespace-nowrap text-right">{money(sum.paid)}</td>
+                    <td className="whitespace-nowrap text-end">{money(sum.ordered)}</td>
+                    <td className="whitespace-nowrap text-end">{money(sum.received)}</td>
+                    <td className="whitespace-nowrap text-end">{money(sum.paid)}</td>
                     <td
-                      className={`whitespace-nowrap text-right font-bold ${sum.toPay > 0 ? "text-destructive" : ""}`}
+                      className={`whitespace-nowrap text-end font-bold ${sum.toPay > 0 ? "text-destructive" : ""}`}
                     >
                       {money(sum.toPay)}
                     </td>
@@ -869,7 +895,7 @@ function SupplierBalances() {
                 value={f.supplierId}
                 onChange={(e) => setF({ ...f, supplierId: e.target.value })}
               >
-                <option value="">Choose…</option>
+                <option value="">{t("Choose…")}</option>
                 {s.suppliers.map((sup) => (
                   <option key={sup.id} value={sup.id}>
                     {sup.name}
@@ -894,7 +920,9 @@ function SupplierBalances() {
                 onChange={(e) => setF({ ...f, method: e.target.value as PaymentMethod })}
               >
                 {paymentMethodsForOrg(normalizeOrgType(session?.orgType)).map((m) => (
-                  <option key={m}>{m}</option>
+                  <option key={m} value={m}>
+                    {t(m)}
+                  </option>
                 ))}
               </NativeSelect>
             </Field>
@@ -908,7 +936,7 @@ function SupplierBalances() {
             </Field>
             <div className="flex items-end">
               <Button type="submit" className="h-10 w-full">
-                Pay supplier
+                {t("Pay supplier")}
               </Button>
             </div>
           </form>

@@ -26,7 +26,12 @@ import { employeeFeeServiceId, planEmployeeFeeBatch } from "@/lib/employee-fee";
 import { addDaysISO, formatDate, money, todayISO, uid } from "@/lib/format";
 import { pageHead } from "@/lib/head";
 import { useT } from "@/lib/i18n";
-import { batchFeeTypesForOrg, normalizeOrgType, type BatchFeeType } from "@/lib/madrasa";
+import {
+  batchFeeTypesForOrg,
+  normalizeOrgType,
+  scholarshipDiscount,
+  type BatchFeeType,
+} from "@/lib/madrasa";
 import {
   alreadyInvoiced,
   alreadyInvoicedAny,
@@ -64,8 +69,13 @@ function BatchInvoicesPage() {
   const [q, setQ] = useState("");
   const [date, setDate] = useState(todayISO());
   const [requiredDate, setRequiredDate] = useState(addDaysISO(todayISO(), 14));
-  const [skipFull, setSkipFull] = useState(true);
-  const [halfDiscount, setHalfDiscount] = useState(true);
+  const [skipFullChoice, setSkipFull] = useState(true);
+  const [halfDiscountChoice, setHalfDiscount] = useState(true);
+  // Phase 37: in a madrasa the 3 scholarship options always apply —
+  // full waiver (100%) skipped, half waiver (50%) pays half, no waiver
+  // pays in full. The toggles are a school choice and hide there.
+  const skipFull = isMadrasa ? true : skipFullChoice;
+  const halfDiscount = isMadrasa ? true : halfDiscountChoice;
 
   // The choices fall back to the first class/service, so they are right even when
   // the data finished loading after this page opened.
@@ -229,7 +239,12 @@ function BatchInvoicesPage() {
           : feeType === "combined"
             ? `${schoolService!.name} + ${busService!.name}`
             : service!.name;
-    if (!window.confirm(`Create ${targets.length} invoice(s) for "${itemName}"?`)) return;
+    if (
+      !window.confirm(
+        t('Create {count} invoice(s) for "{itemName}"?', { count: targets.length, itemName }),
+      )
+    )
+      return;
 
     const batchId = uid();
     const created = new Date().toISOString();
@@ -307,7 +322,12 @@ function BatchInvoicesPage() {
                     taxPct: 0,
                   },
                 ],
-          discount: halfDiscount && st.scholarship === "Half" ? round2(amount / 2) : 0,
+          // Madrasa: exact 0/50/100 waiver. School: existing toggles.
+          discount: isMadrasa
+            ? scholarshipDiscount(amount, st.scholarship)
+            : halfDiscount && st.scholarship === "Half"
+              ? round2(amount / 2)
+              : 0,
           batchId,
           createdAt: created,
         };
@@ -316,10 +336,10 @@ function BatchInvoicesPage() {
       return { ...x, counters, invoices: [...x.invoices, ...newInvoices] };
     });
     if (made === 0) {
-      toast.info("Nothing was created — every student already has this invoice for the month.");
+      toast.info(t("Nothing was created — every student already has this invoice for the month."));
       return;
     }
-    toast.success(`${made} invoice(s) created`);
+    toast.success(t("{count} invoice(s) created", { count: made }));
   }
 
   function removeBatch(id: string, count: number) {
@@ -327,10 +347,10 @@ function BatchInvoicesPage() {
       (p) => s.invoices.find((i) => i.id === p.invoiceId)?.batchId === id,
     );
     if (hasPayments) {
-      toast.error("Some invoices in this batch already have payments, so it can't be deleted.");
+      toast.error(t("Some invoices in this batch already have payments, so it can't be deleted."));
       return;
     }
-    if (!window.confirm(`Delete all ${count} invoices in this batch?`)) return;
+    if (!window.confirm(t("Delete all {count} invoices in this batch?", { count }))) return;
     update((x) => ({ ...x, invoices: x.invoices.filter((i) => i.batchId !== id) }));
     toast.success(t("Batch deleted"));
   }
@@ -534,24 +554,34 @@ function BatchInvoicesPage() {
                   onChange={(e) => setRequiredDate(e.target.value)}
                 />
               </Field>
-              <label className="col-span-2 flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  className="size-4"
-                  checked={skipFull}
-                  onChange={(e) => setSkipFull(e.target.checked)}
-                />
-                {t("Skip students with a Full or Free scholarship")}
-              </label>
-              <label className="col-span-2 flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  className="size-4"
-                  checked={halfDiscount}
-                  onChange={(e) => setHalfDiscount(e.target.checked)}
-                />
-                {t("Give Half-scholarship students a 50% discount")}
-              </label>
+              {isMadrasa ? (
+                <p className="col-span-2 text-sm text-muted-foreground">
+                  {t(
+                    "Scholarship is applied automatically: full waiver students are skipped, half-waiver students pay half, everyone else pays in full.",
+                  )}
+                </p>
+              ) : (
+                <>
+                  <label className="col-span-2 flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      className="size-4"
+                      checked={skipFull}
+                      onChange={(e) => setSkipFull(e.target.checked)}
+                    />
+                    {t("Skip students with a Full or Free scholarship")}
+                  </label>
+                  <label className="col-span-2 flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      className="size-4"
+                      checked={halfDiscount}
+                      onChange={(e) => setHalfDiscount(e.target.checked)}
+                    />
+                    {t("Give Half-scholarship students a 50% discount")}
+                  </label>
+                </>
+              )}
               <p className="col-span-2 text-sm text-muted-foreground">
                 {feeType === "combined" ? (
                   <>
@@ -573,20 +603,31 @@ function BatchInvoicesPage() {
                   </>
                 ) : feeType === "employee" ? (
                   <>
-                    {targets.length} of {s.students.filter((st) => st.employeeSponsored).length}{" "}
-                    employee-sponsored student(s) will get an invoice of{" "}
-                    {money(round2(Number(price) || 0))} each.
+                    {t(
+                      "{count} of {total} employee-sponsored student(s) will get an invoice of {amount} each.",
+                      {
+                        count: targets.length,
+                        total: s.students.filter((st) => st.employeeSponsored).length,
+                        amount: money(round2(Number(price) || 0)),
+                      },
+                    )}
                   </>
                 ) : (
                   <>
-                    {targets.length} of {classStudents.length} student(s) will get an invoice of{" "}
-                    {money(round2((Number(quantity) || 0) * (Number(price) || 0)))}.
+                    {t(
+                      "{count} of {total} student(s) in this class will get an invoice of {amount}.",
+                      {
+                        count: targets.length,
+                        total: classStudents.length,
+                        amount: money(round2((Number(quantity) || 0) * (Number(price) || 0))),
+                      },
+                    )}
                   </>
                 )}
                 {duplicates.size > 0 &&
                   (feeType === "combined"
                     ? ` ${t("{count} already invoiced for one of these services this month — skipped.", { count: duplicates.size })}`
-                    : ` ${duplicates.size} already invoiced for this service this month — skipped.`)}
+                    : ` ${t("{count} already invoiced for this service this month — skipped.", { count: duplicates.size })}`)}
               </p>
               {s.services.length === 0 && (
                 <p className="col-span-2 text-sm text-muted-foreground">
@@ -606,9 +647,9 @@ function BatchInvoicesPage() {
             {t("Past batches")} ({batches.length})
           </CardTitle>
           <div className="relative mb-3">
-            <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Search className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
-              className="h-10 pl-9"
+              className="h-10 ps-9"
               placeholder={t("Search class, item or date")}
               value={q}
               onChange={(e) => setQ(e.target.value)}
@@ -617,7 +658,7 @@ function BatchInvoicesPage() {
           <div className="mb-3 flex justify-end">
             <ExportButtons
               filename="batch-invoices"
-              title="Batch invoices"
+              title={t("Batch invoices")}
               columns={["Date", isMadrasa ? "Class" : "Class / Bus", "Item", "Invoices", "Total"]}
               rows={visibleBatches.map((b) => [
                 b.date,
@@ -641,8 +682,8 @@ function BatchInvoicesPage() {
                   <th>{t("Date")}</th>
                   <th>{t("Class")}</th>
                   <th>{t("Item")}</th>
-                  <th className="text-right">{t("Invoices")}</th>
-                  <th className="text-right">{t("Total")}</th>
+                  <th className="text-end">{t("Invoices")}</th>
+                  <th className="text-end">{t("Total")}</th>
                   <th />
                 </tr>
               </thead>
@@ -652,8 +693,8 @@ function BatchInvoicesPage() {
                     <td className="whitespace-nowrap">{formatDate(b.date)}</td>
                     <td>{b.className}</td>
                     <td>{b.description}</td>
-                    <td className="text-right">{b.list.length}</td>
-                    <td className="whitespace-nowrap text-right font-bold">{money(b.total)}</td>
+                    <td className="text-end">{b.list.length}</td>
+                    <td className="whitespace-nowrap text-end font-bold">{money(b.total)}</td>
                     <td>
                       <Button
                         size="sm"

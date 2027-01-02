@@ -1,4 +1,5 @@
 import { attendancePercentage } from "./school";
+import { getFormatLanguage } from "./format";
 import type { AppState, AttendanceStatus, Student } from "./types";
 
 /**
@@ -82,7 +83,10 @@ export function flagForStudent(s: AppState, st: Student): AttendanceFlag | null 
     return {
       student: st,
       reason: "absence-streak",
-      detail: `Absent ${run.days} days in a row (${run.from} – ${run.to})`,
+      detail:
+        getFormatLanguage() === "ar"
+          ? `غائب ${run.days} أيام متتالية (${run.from} – ${run.to})`
+          : `Absent ${run.days} days in a row (${run.from} – ${run.to})`,
     };
   }
   const pct = attendancePercentage(
@@ -90,14 +94,21 @@ export function flagForStudent(s: AppState, st: Student): AttendanceFlag | null 
     st.id,
   );
   if (pct !== null && pct < warnBelow) {
-    return { student: st, reason: "low-attendance", detail: `Attendance ${pct}%` };
+    return {
+      student: st,
+      reason: "low-attendance",
+      detail: getFormatLanguage() === "ar" ? `الحضور ${pct}%` : `Attendance ${pct}%`,
+    };
   }
   const open = s.attendanceCases.filter((c) => c.studentId === st.id && c.status === "open");
   if (open.length > 0) {
     return {
       student: st,
       reason: "open-case",
-      detail: `${open.length} open case${open.length > 1 ? "s" : ""}`,
+      detail:
+        getFormatLanguage() === "ar"
+          ? `${open.length} حالة مفتوحة`
+          : `${open.length} open case${open.length > 1 ? "s" : ""}`,
     };
   }
   return null;

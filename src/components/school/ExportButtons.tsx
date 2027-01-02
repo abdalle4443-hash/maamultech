@@ -18,23 +18,32 @@ export function ExportButtons({
   rows: ExportRow[];
 }) {
   const t = useT();
+  // Phase 37: exported headers/title follow the UI language (Arabic in
+  // a madrasa). Callers pass English keys; t() of an already-translated
+  // title is a no-op.
+  const localColumns = columns.map((c) => t(c));
+  const localTitle = t(title);
   const base = filename.replace(/\.(xlsx|csv|pdf)$/i, "");
   return (
     <div className="flex flex-wrap gap-2">
       <Button
         size="sm"
         variant="outline"
-        onClick={() => downloadExcel(`${base}.xlsx`, columns, rows)}
+        onClick={() => downloadExcel(`${base}.xlsx`, localColumns, rows)}
       >
         {t("Excel")}
       </Button>
-      <Button size="sm" variant="outline" onClick={() => downloadCSV(`${base}.csv`, columns, rows)}>
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={() => downloadCSV(`${base}.csv`, localColumns, rows)}
+      >
         {t("CSV")}
       </Button>
       <Button
         size="sm"
         variant="outline"
-        onClick={() => downloadPDF(`${base}.pdf`, title, columns, rows)}
+        onClick={() => downloadPDF(`${base}.pdf`, localTitle, localColumns, rows)}
       >
         {t("PDF")}
       </Button>

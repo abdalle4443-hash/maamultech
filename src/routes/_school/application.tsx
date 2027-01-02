@@ -81,28 +81,30 @@ function ApplicationPage() {
       description="What a parent would see for their child."
       actions={
         <Button variant="outline" onClick={() => window.print()}>
-          <Printer /> Print
+          <Printer /> {t("Print")}
         </Button>
       }
     >
       {isParent ? (
         <Notice>
-          Parent portal: this account can only view the child records linked by the school
-          administrator.
+          {t(
+            "Parent portal: this account can only view the child records linked by the school administrator.",
+          )}
         </Notice>
       ) : (
         <Notice>
-          Parent portal preview. A school administrator can invite a parent and link the account to
-          one or more students.
+          {t(
+            "Parent portal preview. A school administrator can invite a parent and link the account to one or more students.",
+          )}
         </Notice>
       )}
       <Card>
         <Field label="Student">
           <div className="relative">
-            <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Search className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
-              className="h-10 pl-9"
-              placeholder="Search student by name, guardian, admission no. or phone"
+              className="h-10 ps-9"
+              placeholder={t("Search student by name, guardian, admission no. or phone")}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -111,7 +113,7 @@ function ApplicationPage() {
         {st ? (
           <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
             <span>
-              Selected: <strong>{st.fullName}</strong> ({st.admissionNo})
+              {t("Selected:")} <strong>{st.fullName}</strong> ({st.admissionNo})
             </span>
             <button
               type="button"
@@ -121,19 +123,19 @@ function ApplicationPage() {
                 setQuery("");
               }}
             >
-              Clear
+              {t("Clear")}
             </button>
           </div>
         ) : (
           <ul className="mt-2 max-h-72 divide-y overflow-y-auto text-sm">
             {matches.length === 0 ? (
-              <li className="py-2 text-muted-foreground">No students match your search.</li>
+              <li className="py-2 text-muted-foreground">{t("No students match your search.")}</li>
             ) : (
               matches.map((x) => (
                 <li key={x.id}>
                   <button
                     type="button"
-                    className="flex w-full items-center justify-between gap-2 py-2 text-left hover:underline"
+                    className="flex w-full items-center justify-between gap-2 py-2 text-start hover:underline"
                     onClick={() => setStudentId(x.id)}
                   >
                     <span>{x.fullName}</span>
@@ -148,23 +150,23 @@ function ApplicationPage() {
         )}
       </Card>
       {!st || !data ? (
-        <EmptyState>Choose a student to see their records.</EmptyState>
+        <EmptyState>{t("Choose a student to see their records.")}</EmptyState>
       ) : (
         <div className="grid gap-4 lg:grid-cols-2">
           <Card className="lg:col-span-2">
             <div className="text-lg font-extrabold">{st.fullName}</div>
             <div className="text-sm text-muted-foreground">
-              {s.classes.find((c) => c.id === st.classId)?.name} · Guardian: {st.guardianName} ·
-              Balance due{" "}
+              {s.classes.find((c) => c.id === st.classId)?.name} · {t("Guardian")}:{" "}
+              {st.guardianName} · {t("Balance due")}{" "}
               <strong className={data.balance > 0 ? "text-destructive" : "text-success"}>
                 {money(data.balance)}
               </strong>
             </div>
           </Card>
           <Card>
-            <CardTitle>Attendance records</CardTitle>
+            <CardTitle>{t("Attendance records")}</CardTitle>
             {data.attendance.length === 0 ? (
-              <EmptyState>No attendance recorded.</EmptyState>
+              <EmptyState>{t("No attendance recorded.")}</EmptyState>
             ) : (
               <ul className="divide-y text-sm">
                 {data.attendance.map((a) => (
@@ -178,7 +180,7 @@ function ApplicationPage() {
                         a.status === "Late" && "text-warning-foreground",
                       )}
                     >
-                      {a.status}
+                      {a.status ? t(a.status) : "—"}
                     </span>
                   </li>
                 ))}
@@ -186,9 +188,9 @@ function ApplicationPage() {
             )}
           </Card>
           <Card>
-            <CardTitle>Exam results</CardTitle>
+            <CardTitle>{t("Exam results")}</CardTitle>
             {data.results.length === 0 ? (
-              <EmptyState>No exam results yet.</EmptyState>
+              <EmptyState>{t("No exam results yet.")}</EmptyState>
             ) : (
               <ul className="divide-y text-sm">
                 {data.results.map((r) => (
@@ -268,9 +270,9 @@ function ApplicationPage() {
               );
             })()}
           <Card className="lg:col-span-2">
-            <CardTitle>Fees</CardTitle>
+            <CardTitle>{t("Fees")}</CardTitle>
             {data.invoices.length === 0 ? (
-              <EmptyState>No invoices.</EmptyState>
+              <EmptyState>{t("No invoices.")}</EmptyState>
             ) : (
               <ul className="divide-y text-sm">
                 {data.invoices.map(({ inv, sum }) => (

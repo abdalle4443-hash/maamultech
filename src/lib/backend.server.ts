@@ -3654,6 +3654,7 @@ async function queueInvoiceRemindersForSchool(
   schoolId: string,
   state: AppState,
   month: string,
+  orgType?: string,
 ): Promise<{ queued: number; skippedAlreadyQueued: number; skippedNoPhone: number }> {
   const existing = await db().query(
     "select dedupe_key from message_queue where school_id = $1 and kind = 'invoice_reminder' and month = $2",
@@ -3666,7 +3667,7 @@ async function queueInvoiceRemindersForSchool(
   const plan =
     s.smsProvider === "whatsapp"
       ? planInvoiceWhatsApp(s, month, undefined, existingKeys)
-      : planInvoiceReminders(state, month, existingKeys);
+      : planInvoiceReminders(state, month, existingKeys, orgType);
   const queued = await insertSmsCandidates(
     schoolId,
     "invoice_reminder",
@@ -3729,7 +3730,13 @@ export const postgresQueueAbsenceSms = createServerFn({ method: "POST" })
     const plan =
       s.smsProvider === "whatsapp"
         ? planAbsenceWhatsApp(s, data.date, data.classId, data.studentIds)
-        : planAbsenceSms(s, data.date, data.classId, data.studentIds);
+        : planAbsenceSms(
+            s,
+            data.date,
+            data.classId,
+            data.studentIds,
+            normalizeOrgType(user.school_type),
+          );
     // A correction after saving must not leave a stale SMS behind: drop
     // pending absence rows for this class + date whose student is no
     // longer absent. Sent rows are untouched — they already left.
@@ -3859,7 +3866,12 @@ export const postgresQueueInvoiceReminders = createServerFn({ method: "POST" })
         skippedNoPhone: plan.skippedNoPhone,
       };
     }
-    const result = await queueInvoiceRemindersForSchool(user.school_id, s, data.month);
+    const result = await queueInvoiceRemindersForSchool(
+      user.school_id,
+      s,
+      data.month,
+      normalizeOrgType(user.school_type),
+    );
     return { ...result, provider: s.smsProvider };
   });
 
@@ -4240,8 +4252,14 @@ async function smsMonthlyReminderCheck(): Promise<void> {
   const today = new Date().toISOString().slice(0, 10);
   if (Number(today.slice(8, 10)) > 7) return;
   const month = today.slice(0, 7);
-  const schools = await db().query("select school_id, app_state from school_workspace_data");
-  for (const row of schools.rows as { school_id: string; app_state: AppState }[]) {
+  const schools = await db().query(
+    "select w.school_id, w.app_state, sc.type as school_type from school_workspace_data w left join schools sc on sc.id = w.school_id",
+  );
+  for (const row of schools.rows as {
+    school_id: string;
+    app_state: AppState;
+    school_type: string | null;
+  }[]) {
     const state = withSmsDefaults(row.app_state);
     if (state.smsProvider === "manual") continue;
     // Invoice reminders are off by default — only queue when the
@@ -4253,7 +4271,12 @@ async function smsMonthlyReminderCheck(): Promise<void> {
       if (!whatsappTemplateConfigured(process.env)) continue;
     } else if (!schoolTextbeeApiKey(state)) continue;
     try {
-      await queueInvoiceRemindersForSchool(row.school_id, state, month);
+      await queueInvoiceRemindersForSchool(
+        row.school_id,
+        state,
+        month,
+        normalizeOrgType(row.school_type),
+      );
     } catch (error) {
       console.error("[sms-worker] monthly reminders failed for a school", error);
     }

@@ -1,3 +1,4 @@
+import { getFormatLanguage } from "./format";
 import type { AppState, Gender, Scholarship, Student } from "./types";
 
 /**
@@ -106,6 +107,9 @@ function parseYesNo(value: string): boolean {
 }
 
 export function parseStudentsCSV(text: string, s: AppState): ParsedStudentRow[] {
+  // Phase 37: row errors in Arabic in the madrasa; English otherwise.
+  const ar = getFormatLanguage() === "ar";
+  const err = (en: string, arabic: string) => (ar ? arabic : en);
   const rows = parseCSV(text);
   if (rows.length === 0) return [];
   const header = rows[0]!.map((h) => h.trim().toLowerCase());
@@ -121,7 +125,7 @@ export function parseStudentsCSV(text: string, s: AppState): ParsedStudentRow[] 
     const line = r + 1;
     const errors: string[] = [];
     const fullName = get(row, "fullName");
-    if (!fullName) errors.push("Full name is required.");
+    if (!fullName) errors.push(err("Full name is required.", "الاسم الكامل مطلوب."));
     const genderRaw = get(row, "gender");
     const gender =
       genderRaw.toLowerCase() === "male"
@@ -129,43 +133,70 @@ export function parseStudentsCSV(text: string, s: AppState): ParsedStudentRow[] 
         : genderRaw.toLowerCase() === "female"
           ? "Female"
           : null;
-    if (!gender) errors.push(`Gender must be Male or Female (got "${genderRaw}").`);
+    if (!gender)
+      errors.push(
+        err(
+          `Gender must be Male or Female (got "${genderRaw}").`,
+          `يجب أن يكون الجنس Male أو Female (وُجد "${genderRaw}").`,
+        ),
+      );
     const className = get(row, "class");
     const classId =
       s.classes.find((c) => c.name.toLowerCase() === className.toLowerCase())?.id ??
       s.classes.find((c) => c.id === className)?.id ??
       "";
-    if (!className) errors.push("Class is required.");
-    else if (!classId) errors.push(`Class "${className}" does not exist.`);
+    if (!className) errors.push(err("Class is required.", "الفصل مطلوب."));
+    else if (!classId)
+      errors.push(err(`Class "${className}" does not exist.`, `الفصل "${className}" غير موجود.`));
     const scholarshipRaw = get(row, "scholarship") || "None";
-    const scholarship = (["None", "Half", "Full", "Free"] as const).find(
+    const scholarshipFound = (["None", "Half", "Full", "Free"] as const).find(
       (x) => x.toLowerCase() === scholarshipRaw.toLowerCase(),
     );
+    // Phase 37: a madrasa (Arabic UI) has 3 options; legacy "Free"
+    // imports as "Full" — both are a 100% waiver.
+    const scholarship =
+      scholarshipFound === "Free" && getFormatLanguage() === "ar" ? "Full" : scholarshipFound;
     if (!scholarship)
-      errors.push(`Scholarship must be None, Half, Full or Free (got "${scholarshipRaw}").`);
+      errors.push(
+        err(
+          `Scholarship must be None, Half, Full or Free (got "${scholarshipRaw}").`,
+          `يجب أن تكون المنحة None أو Half أو Full أو Free (وُجد "${scholarshipRaw}").`,
+        ),
+      );
     const sponsorName = get(row, "sponsor");
     const sponsorId = sponsorName
       ? (s.sponsors.find((x) => x.name.toLowerCase() === sponsorName.toLowerCase())?.id ?? "")
       : null;
-    if (sponsorName && !sponsorId) errors.push(`Sponsor "${sponsorName}" does not exist.`);
+    if (sponsorName && !sponsorId)
+      errors.push(
+        err(`Sponsor "${sponsorName}" does not exist.`, `الكفيل "${sponsorName}" غير موجود.`),
+      );
     // Phase 35: optional madrasa xifdi column (juz / xifdiJuz / xifdi).
     const juzRaw = get(row, "juz") || get(row, "xifdiJuz") || get(row, "xifdi");
     let xifdiJuz: number | undefined;
     if (juzRaw !== "") {
       const n = Number(juzRaw);
       if (!Number.isInteger(n) || n < 0 || n > 30)
-        errors.push(`Juz (xifdi) must be a whole number from 0 to 30 (got "${juzRaw}").`);
+        errors.push(
+          err(
+            `Juz (xifdi) must be a whole number from 0 to 30 (got "${juzRaw}").`,
+            `يجب أن يكون عدد الأجزاء عدداً صحيحاً من 0 إلى 30 (وُجد "${juzRaw}").`,
+          ),
+        );
       else xifdiJuz = n;
     }
     const guardianName = get(row, "guardianName");
-    if (!guardianName) errors.push("Guardian name is required.");
+    if (!guardianName) errors.push(err("Guardian name is required.", "اسم ولي الأمر مطلوب."));
     const phone = get(row, "phone");
-    if (!phone) errors.push("Phone is required.");
+    if (!phone) errors.push(err("Phone is required.", "الهاتف مطلوب."));
     const key = `${fullName.toLowerCase()}|${phone.replace(/\D/g, "")}`;
     if (fullName && phone) {
       // Only valid rows claim the key: a bad row must not block a good twin.
       if (errors.length === 0) {
-        if (seen.has(key)) errors.push("Duplicate of another row in this file.");
+        if (seen.has(key))
+          errors.push(
+            err("Duplicate of another row in this file.", "مكرر مع صف آخر في هذا الملف."),
+          );
         seen.add(key);
       }
       if (
@@ -175,12 +206,17 @@ export function parseStudentsCSV(text: string, s: AppState): ParsedStudentRow[] 
             st.phone.replace(/\D/g, "") === phone.replace(/\D/g, ""),
         )
       ) {
-        errors.push("A student with this name and phone already exists.");
+        errors.push(
+          err(
+            "A student with this name and phone already exists.",
+            "يوجد طالب بهذا الاسم والهاتف من قبل.",
+          ),
+        );
       }
     }
     out.push({
       line,
-      fullName: fullName || "(no name)",
+      fullName: fullName || err("(no name)", "(بدون اسم)"),
       errors,
       data:
         errors.length === 0

@@ -34,13 +34,11 @@ export function PageShell({
   const isMadrasa = normalizeOrgType(session?.orgType) === "madrasa";
   // Main title in the active language; the small subtitle shows the English
   // name when the language is Somali/Arabic, and the Arabic name in English
-  // mode. Phase 34: a madrasa is Arabic + Somali only, so its subtitle is
-  // the other of those two, never English.
+  // mode. Phase 37: a madrasa is Arabic only, so it gets NO subtitle —
+  // the old Somali subtitle next to the Arabic title is gone.
   const displayTitle = title ? t(title) : m ? moduleTitle(m, lang) : undefined;
   const subtitle = isMadrasa
-    ? lang === "ar"
-      ? m?.somali
-      : (arabic ?? m?.arabic)
+    ? undefined
     : lang === "en"
       ? (arabic ?? m?.arabic)
       : (title ?? m?.title);
@@ -53,14 +51,14 @@ export function PageShell({
               to="/dashboard"
               className="no-print mb-1 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-primary"
             >
-              <ArrowLeft className="size-4" /> {t("Dashboard")}
+              <ArrowLeft className="size-4 rtl:-scale-x-100" /> {t("Dashboard")}
             </Link>
           ) : (
             <Link
               to="/invoices"
               className="no-print mb-1 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-primary"
             >
-              <ArrowLeft className="size-4" /> {t("All invoices")}
+              <ArrowLeft className="size-4 rtl:-scale-x-100" /> {t("All invoices")}
             </Link>
           )}
           <div className="flex items-center gap-3">
@@ -74,17 +72,19 @@ export function PageShell({
               {subtitle && subtitle !== displayTitle && (
                 <span
                   className="font-arabic text-base font-bold text-primary"
-                  dir={lang === "en" || (isMadrasa && lang !== "ar") ? "rtl" : "ltr"}
-                  lang={
-                    lang === "en" || (isMadrasa && lang !== "ar") ? "ar" : isMadrasa ? "so" : "en"
-                  }
+                  dir={lang === "en" ? "rtl" : "ltr"}
+                  lang={lang === "en" ? "ar" : "en"}
                 >
                   {subtitle}
                 </span>
               )}
             </h1>
           </div>
-          {description && <p className="mt-1 text-sm text-muted-foreground">{description}</p>}
+          {description && (
+            <p className="mt-1 text-sm text-muted-foreground">
+              {typeof description === "string" ? t(description) : description}
+            </p>
+          )}
         </div>
         {actions && <div className="no-print flex flex-wrap gap-2">{actions}</div>}
       </div>
@@ -146,10 +146,11 @@ export function RecordsOnlyNotice() {
 }
 
 export function ComingSoon({ title, children }: { title: string; children?: ReactNode }) {
+  const t = useT();
   return (
     <div className="rounded-xl border border-dashed bg-card/60 p-4">
       <div className="flex flex-wrap items-center gap-2">
-        <h3 className="font-bold">{title}</h3>
+        <h3 className="font-bold">{t(title)}</h3>
         <ComingSoonBadge />
       </div>
       {children && <p className="mt-1 text-sm text-muted-foreground">{children}</p>}
@@ -179,14 +180,19 @@ export function Field({
   className?: string;
   hint?: ReactNode;
 }) {
+  const t = useT();
   return (
     <label className={cn("block space-y-1", className)}>
       <span className="text-sm font-semibold">
-        {label}
+        {t(label)}
         {required && <span className="text-destructive"> *</span>}
       </span>
       {children}
-      {hint && <span className="block text-xs text-muted-foreground">{hint}</span>}
+      {hint && (
+        <span className="block text-xs text-muted-foreground">
+          {typeof hint === "string" ? t(hint) : hint}
+        </span>
+      )}
     </label>
   );
 }
@@ -207,6 +213,7 @@ export const NativeSelect = forwardRef<HTMLSelectElement, ComponentProps<"select
 );
 
 export function StatusBadge({ status }: { status: InvoiceStatus }) {
+  const t = useT();
   const cls: Record<InvoiceStatus, string> = {
     Paid: "bg-success/15 text-success",
     Partial: "bg-warning/20 text-warning-foreground",
@@ -214,7 +221,7 @@ export function StatusBadge({ status }: { status: InvoiceStatus }) {
   };
   return (
     <span className={cn("inline-flex rounded-full px-2 py-0.5 text-xs font-bold", cls[status])}>
-      {status}
+      {t(status)}
     </span>
   );
 }
@@ -230,7 +237,7 @@ export function EmptyState({ children }: { children: ReactNode }) {
 export function TableWrap({ children }: { children: ReactNode }) {
   return (
     <div className="-mx-4 overflow-x-auto sm:mx-0">
-      <table className="w-full min-w-full text-sm [&_td]:px-3 [&_td]:py-2.5 [&_th]:px-3 [&_th]:py-2 [&_th]:text-left [&_th]:text-xs [&_th]:font-bold [&_th]:uppercase [&_th]:tracking-wide [&_th]:text-muted-foreground [&_tbody_tr]:border-t">
+      <table className="w-full min-w-full text-sm [&_td]:px-3 [&_td]:py-2.5 [&_th]:px-3 [&_th]:py-2 [&_th]:text-start [&_th]:text-xs [&_th]:font-bold [&_th]:uppercase [&_th]:tracking-wide [&_th]:text-muted-foreground [&_tbody_tr]:border-t">
         {children}
       </table>
     </div>
@@ -246,6 +253,7 @@ export function SegmentTabs<T extends string>({
   onChange: (v: T) => void;
   options: { value: T; label: ReactNode }[];
 }) {
+  const t = useT();
   return (
     <div className="no-print -mx-1 flex gap-1 overflow-x-auto px-1 pb-1">
       {options.map((o) => (
@@ -260,7 +268,7 @@ export function SegmentTabs<T extends string>({
               : "bg-card text-foreground hover:bg-accent",
           )}
         >
-          {o.label}
+          {typeof o.label === "string" ? t(o.label) : o.label}
         </button>
       ))}
     </div>

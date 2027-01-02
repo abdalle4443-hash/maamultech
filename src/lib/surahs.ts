@@ -9,6 +9,8 @@
  * canonical form. A value that matches no surah is kept exactly as
  * written — never dropped or guessed.
  */
+import { getFormatLanguage } from "./format";
+
 export interface Surah {
   number: number;
   /** Arabic name, e.g. "الفاتحة". */
@@ -152,9 +154,18 @@ export const SURAHS: Surah[] = NAMES.map(([arabic, somali], i) => ({
   ayahs: AYAH_COUNTS[i]!,
 }));
 
-/** The stored/display form of a selection, e.g. "67. الملك (Al-Mulk)". */
+/** The stored form of a selection, e.g. "67. الملك (Al-Mulk)". */
 export function surahValue(surah: Surah): string {
   return `${surah.number}. ${surah.arabic} (${surah.somali})`;
+}
+
+/**
+ * Phase 37: what the user reads. In Arabic (the madrasa, always) the
+ * Somali transliteration in parentheses is dropped — "67. الملك" —
+ * while the stored value above is unchanged.
+ */
+export function surahLabel(surah: Surah): string {
+  return getFormatLanguage() === "ar" ? `${surah.number}. ${surah.arabic}` : surahValue(surah);
 }
 
 /**
@@ -205,7 +216,7 @@ export function formatCurrentSurah(value: string | null | undefined): string {
   const raw = (value ?? "").trim();
   if (!raw) return "";
   const surah = findSurah(raw);
-  return surah ? surahValue(surah) : raw;
+  return surah ? surahLabel(surah) : raw;
 }
 
 /**
@@ -216,7 +227,7 @@ export function formatCurrentSurah(value: string | null | undefined): string {
 export function surahOptions(
   currentValue: string | null | undefined,
 ): { value: string; label: string }[] {
-  const options = SURAHS.map((s) => ({ value: surahValue(s), label: surahValue(s) }));
+  const options = SURAHS.map((s) => ({ value: surahValue(s), label: surahLabel(s) }));
   const raw = (currentValue ?? "").trim();
   if (raw && !findSurah(raw)) options.unshift({ value: raw, label: raw });
   return options;
@@ -256,11 +267,16 @@ export function validateSubcisRange(range: SubcisRange): SubcisRangeError | null
   return null;
 }
 
-/** "البقرة (Al-Baqara) 1 → البقرة (Al-Baqara) 20" — start → end. */
+/**
+ * "البقرة (Al-Baqara) 1 → البقرة (Al-Baqara) 20" — start → end.
+ * Phase 37: in Arabic, Arabic names only: "البقرة 1 إلى البقرة 20".
+ */
 export function formatSubcisRange(range: SubcisRange): string {
   const from = surahByNumber(range.fromSurah);
   const to = surahByNumber(range.toSurah);
   if (!from || !to) return "";
+  if (getFormatLanguage() === "ar")
+    return `${from.arabic} ${range.fromAyah} إلى ${to.arabic} ${range.toAyah}`;
   return `${from.arabic} (${from.somali}) ${range.fromAyah} → ${to.arabic} (${to.somali}) ${range.toAyah}`;
 }
 

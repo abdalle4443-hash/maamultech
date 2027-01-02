@@ -52,7 +52,7 @@ function ServicesPage() {
 
   function removeCategory(id: string, name: string) {
     if (s.services.some((sv) => sv.categoryId === id)) {
-      toast.error(`"${name}" still has services. Delete them first.`);
+      toast.error(t('"{name}" still has services. Delete them first.', { name }));
       return;
     }
     update((x) => ({ ...x, serviceCategories: x.serviceCategories.filter((c) => c.id !== id) }));
@@ -117,7 +117,7 @@ function ServicesPage() {
             <form onSubmit={addCategory} className="mb-3 flex gap-2">
               <Input
                 className="h-10"
-                placeholder={isMadrasa ? "e.g. Lacag Bille" : "e.g. Transport"}
+                placeholder={t(isMadrasa ? "e.g. Lacag Bille" : "e.g. Transport")}
                 value={catName}
                 onChange={(e) => setCatName(e.target.value)}
                 aria-label={t("New category")}
@@ -137,7 +137,7 @@ function ServicesPage() {
                       size="icon"
                       variant="ghost"
                       className="text-destructive"
-                      aria-label={`Delete ${c.name}`}
+                      aria-label={t("Delete {name}", { name: c.name })}
                       onClick={() => removeCategory(c.id, c.name)}
                     >
                       <Trash2 />
@@ -202,9 +202,9 @@ function ServicesPage() {
             {t("Services")} ({s.services.length})
           </CardTitle>
           <div className="relative mb-3">
-            <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Search className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
-              className="h-10 pl-9"
+              className="h-10 ps-9"
               placeholder={t("Search service or category")}
               value={q}
               onChange={(e) => setQ(e.target.value)}
@@ -234,7 +234,7 @@ function ServicesPage() {
                     <td className="hidden sm:table-cell">
                       {s.serviceCategories.find((c) => c.id === sv.categoryId)?.name ?? "—"}
                     </td>
-                    <td>{sv.unit}</td>
+                    <td>{t(sv.unit)}</td>
                     <td>
                       <Input
                         key={`${sv.id}-${sv.defaultPrice}`}
@@ -244,7 +244,10 @@ function ServicesPage() {
                         min="0"
                         step="0.01"
                         defaultValue={sv.defaultPrice}
-                        aria-label={`Price for ${sv.name} (now ${money(sv.defaultPrice)})`}
+                        aria-label={t("Price for {name} (now {price})", {
+                          name: sv.name,
+                          price: money(sv.defaultPrice),
+                        })}
                         onBlur={(e) => setPrice(sv.id, e.target.value)}
                       />
                     </td>
@@ -253,7 +256,7 @@ function ServicesPage() {
                         size="icon"
                         variant="ghost"
                         className="text-destructive"
-                        aria-label={`Delete ${sv.name}`}
+                        aria-label={t("Delete {name}", { name: sv.name })}
                         onClick={() => {
                           if (
                             !window.confirm(

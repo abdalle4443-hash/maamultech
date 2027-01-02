@@ -42,11 +42,11 @@ function InvoiceDetail() {
 
   if (!inv) {
     return (
-      <PageShell module="invoices" title="Invoice not found" backTo="invoices">
+      <PageShell module="invoices" title={t("Invoice not found")} backTo="invoices">
         <EmptyState>
-          This invoice does not exist (it may have been deleted).{" "}
+          {t("This invoice does not exist (it may have been deleted).")}{" "}
           <Link to="/invoices" className="font-semibold text-primary">
-            Back to invoices
+            {t("Back to invoices")}
           </Link>
         </EmptyState>
       </PageShell>
@@ -62,32 +62,32 @@ function InvoiceDetail() {
 
   function remove() {
     if (payments.length) {
-      toast.error("This invoice has payments recorded. Delete those payments first.");
+      toast.error(t("This invoice has payments recorded. Delete those payments first."));
       return;
     }
-    if (!window.confirm(`Delete invoice ${inv!.number}?`)) return;
+    if (!window.confirm(t("Delete invoice {number}?", { number: inv!.number }))) return;
     update((x) => ({ ...x, invoices: x.invoices.filter((i) => i.id !== invoiceId) }));
-    toast.success("Invoice deleted");
+    toast.success(t("Invoice deleted"));
     navigate({ to: "/invoices" });
   }
 
   return (
     <PageShell
       module="invoices"
-      title={`Invoice ${inv.number}`}
+      title={t("Invoice {number}", { number: inv.number })}
       backTo="invoices"
       actions={
         <>
           <Button variant="outline" onClick={() => window.print()}>
-            <Printer /> Print
+            <Printer /> {t("Print")}
           </Button>
           <Button asChild variant="outline">
             <Link to="/invoices/new" search={{ edit: inv.id }}>
-              <Pencil /> Edit
+              <Pencil /> {t("Edit")}
             </Link>
           </Button>
           <Button variant="outline" className="text-destructive" onClick={remove}>
-            <Trash2 /> Delete
+            <Trash2 /> {t("Delete")}
           </Button>
         </>
       }
@@ -95,27 +95,28 @@ function InvoiceDetail() {
       <Card>
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <div className="text-xs text-muted-foreground">{s.school.name || "School"}</div>
+            <div className="text-xs text-muted-foreground">{s.school.name || t("School")}</div>
             <div className="text-2xl font-extrabold">{inv.number}</div>
             <div className="mt-1">
               <StatusBadge status={sum.status} />
             </div>
           </div>
           <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm">
-            <span className="text-muted-foreground">Invoice Date</span>
+            <span className="text-muted-foreground">{t("Invoice Date")}</span>
             <span>{formatDate(inv.date)}</span>
-            <span className="text-muted-foreground">Required Date</span>
+            <span className="text-muted-foreground">{t("Required Date")}</span>
             <span>{formatDate(inv.requiredDate)}</span>
-            <span className="text-muted-foreground">Reference</span>
+            <span className="text-muted-foreground">{t("Reference")}</span>
             <span>{inv.reference || "—"}</span>
-            <span className="text-muted-foreground">Location</span>
+            <span className="text-muted-foreground">{t("Location")}</span>
             <span>{inv.location || "—"}</span>
           </div>
         </div>
         <div className="mt-4 rounded-lg bg-muted p-3 text-sm">
-          <div className="font-bold">{student?.fullName ?? "Unknown student"}</div>
+          <div className="font-bold">{student?.fullName ?? t("Unknown student")}</div>
           <div className="text-muted-foreground">
-            {cls?.name ?? "—"} · Guardian: {student?.guardianName ?? "—"} · {student?.phone ?? ""}
+            {cls?.name ?? "—"} · {t("Guardian")}: {student?.guardianName ?? "—"} ·{" "}
+            {student?.phone ?? ""}
           </div>
           <div className="text-muted-foreground">{inv.address}</div>
         </div>
@@ -124,60 +125,60 @@ function InvoiceDetail() {
           <TableWrap>
             <thead>
               <tr>
-                <th>Description</th>
-                <th className="hidden sm:table-cell">Unit</th>
-                <th className="text-right">Qty</th>
-                <th className="text-right">Price</th>
-                <th className="hidden text-right sm:table-cell">Tax %</th>
-                <th className="text-right">Amount</th>
+                <th>{t("Description")}</th>
+                <th className="hidden sm:table-cell">{t("Unit")}</th>
+                <th className="text-end">{t("Qty")}</th>
+                <th className="text-end">{t("Price")}</th>
+                <th className="hidden text-end sm:table-cell">{t("Tax %")}</th>
+                <th className="text-end">{t("Amount")}</th>
               </tr>
             </thead>
             <tbody>
               {inv.lines.map((l) => (
                 <tr key={l.id}>
                   <td>{l.description}</td>
-                  <td className="hidden sm:table-cell">{l.unit}</td>
-                  <td className="text-right">{l.quantity}</td>
-                  <td className="text-right">{money(l.unitPrice)}</td>
-                  <td className="hidden text-right sm:table-cell">{l.taxPct}</td>
-                  <td className="text-right font-semibold">{money(lineAmount(l))}</td>
+                  <td className="hidden sm:table-cell">{t(l.unit)}</td>
+                  <td className="text-end">{l.quantity}</td>
+                  <td className="text-end">{money(l.unitPrice)}</td>
+                  <td className="hidden text-end sm:table-cell">{l.taxPct}</td>
+                  <td className="text-end font-semibold">{money(lineAmount(l))}</td>
                 </tr>
               ))}
             </tbody>
           </TableWrap>
         </div>
 
-        <div className="mt-4 ml-auto max-w-xs space-y-1.5 text-sm">
+        <div className="mt-4 ms-auto max-w-xs space-y-1.5 text-sm">
           <Line label="Sub Total" value={money(sum.subTotal)} />
           <Line label="Discount" value={`− ${money(sum.discount)}`} />
           <Line label="Tax" value={money(sum.tax)} />
           <div className="flex justify-between border-t pt-2 text-base font-extrabold">
-            <span>Total</span>
+            <span>{t("Total")}</span>
             <span>{money(sum.total)}</span>
           </div>
           <Line label="Paid" value={money(sum.paid)} />
           <div className="flex justify-between text-base font-extrabold text-destructive">
-            <span>Balance</span>
+            <span>{t("Balance")}</span>
             <span>{money(sum.balance)}</span>
           </div>
         </div>
       </Card>
 
       <Card>
-        <CardTitle>Payments ({payments.length})</CardTitle>
+        <CardTitle>{t("Payments ({count})", { count: payments.length })}</CardTitle>
         {payments.length === 0 ? (
-          <EmptyState>No payments recorded for this invoice.</EmptyState>
+          <EmptyState>{t("No payments recorded for this invoice.")}</EmptyState>
         ) : (
           <ul className="divide-y">
             {payments.map((p) => (
               <li key={p.id} className="flex justify-between gap-2 py-2 text-sm">
                 <div>
                   <div className="font-semibold">
-                    {p.number} · {p.method}
+                    {p.number} · {t(p.method)}
                   </div>
                   <div className="text-xs text-muted-foreground">
                     {formatDate(p.date)}
-                    {p.reference ? ` · Ref ${p.reference}` : ""}
+                    {p.reference ? ` · ${t("Ref")} ${p.reference}` : ""}
                     {p.note ? ` · ${p.note}` : ""}
                     {p.sponsorId
                       ? ` · ${t("Sponsor")}: ${s.sponsors.find((x) => x.id === p.sponsorId)?.name ?? "—"}`
@@ -210,7 +211,7 @@ function InvoiceDetail() {
       </Card>
 
       <Card className="no-print">
-        <CardTitle>Record a payment</CardTitle>
+        <CardTitle>{t("Record a payment")}</CardTitle>
         <div className="space-y-3">
           <RecordsOnlyNotice />
           <PaymentForm invoiceId={inv.id} />
@@ -314,7 +315,9 @@ function SponsorPayCard({ inv, student }: { inv: Invoice; student?: Student | un
         <Field label={t("Method")} required>
           <NativeSelect value={method} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
             {paymentMethodsForOrg(normalizeOrgType(session?.orgType)).map((m) => (
-              <option key={m}>{m}</option>
+              <option key={m} value={m}>
+                {t(m)}
+              </option>
             ))}
           </NativeSelect>
         </Field>
@@ -342,9 +345,10 @@ function SponsorPayCard({ inv, student }: { inv: Invoice; student?: Student | un
 }
 
 function Line({ label, value }: { label: string; value: string }) {
+  const t = useT();
   return (
     <div className="flex justify-between">
-      <span className="text-muted-foreground">{label}</span>
+      <span className="text-muted-foreground">{t(label)}</span>
       <span className="font-semibold">{value}</span>
     </div>
   );

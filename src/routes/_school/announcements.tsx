@@ -21,8 +21,9 @@ import {
   listAnnouncements,
   type AnnouncementRow,
 } from "@/lib/backend";
+import { formatDateTime } from "@/lib/format";
 import { pageHead } from "@/lib/head";
-import { useT } from "@/lib/i18n";
+import { useT, useErrorText } from "@/lib/i18n";
 import { useAppState, useSession } from "@/lib/store";
 
 export const Route = createFileRoute("/_school/announcements")({
@@ -33,6 +34,7 @@ export const Route = createFileRoute("/_school/announcements")({
 
 function AnnouncementsPage() {
   const t = useT();
+  const errorText = useErrorText();
   const session = useSession();
   const state = useAppState();
   const isAdmin = session?.role === "school_admin";
@@ -51,11 +53,11 @@ function AnnouncementsPage() {
     try {
       setRows(await listAnnouncements());
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not load announcements.");
+      toast.error(errorText(error, "Could not load announcements."));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [errorText]);
 
   useEffect(() => {
     void load();
@@ -81,7 +83,7 @@ function AnnouncementsPage() {
       setExpiresOn("");
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not publish.");
+      toast.error(errorText(error, "Could not publish."));
     } finally {
       setSaving(false);
     }
@@ -93,7 +95,7 @@ function AnnouncementsPage() {
       await deleteAnnouncement(id);
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not delete.");
+      toast.error(errorText(error, "Could not delete."));
     }
   }
 
@@ -202,7 +204,7 @@ function AnnouncementsPage() {
             </div>
             <p className="mt-1 whitespace-pre-wrap text-sm">{row.body}</p>
             <p className="mt-2 text-xs text-muted-foreground">
-              {row.createdByName} · {new Date(row.createdAt).toLocaleString()}
+              {row.createdByName} · {formatDateTime(row.createdAt)}
               {row.audience === "class" && row.className ? ` · ${row.className}` : ""}
               {row.audience === "teachers" ? ` · ${t("Teachers only")}` : ""}
             </p>

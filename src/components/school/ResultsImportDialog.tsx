@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { extractResults } from "@/lib/backend";
+import { useT, useErrorText } from "@/lib/i18n";
 import { uid } from "@/lib/format";
 import {
   buildRows,
@@ -119,6 +120,8 @@ export function ResultsImportDialog({
   subjectName: string;
   className: string;
 }) {
+  const t = useT();
+  const errorText = useErrorText();
   const [step, setStep] = useState<Step>("upload");
   const [prepared, setPrepared] = useState<Prepared | null>(null);
   const [rows, setRows] = useState<ImportRow[]>([]);
@@ -170,7 +173,7 @@ export function ResultsImportDialog({
       try {
         next = await prepareFile(file);
       } catch (e) {
-        setError(e instanceof Error ? e.message : "The file could not be read.");
+        setError(errorText(e, "The file could not be read."));
         return;
       }
       if (preparedRef.current) URL.revokeObjectURL(preparedRef.current.previewUrl);
@@ -185,7 +188,7 @@ export function ResultsImportDialog({
           maxMarks: exam.maxMarks,
         });
         if (extracted.length === 0) {
-          setError("No marks were found in this document. Try a clearer, straighter photo.");
+          setError(t("No marks were found in this document. Try a clearer, straighter photo."));
           setStep("upload");
           return;
         }
@@ -193,11 +196,11 @@ export function ResultsImportDialog({
         setShowPreview(false);
         setStep("review");
       } catch (e) {
-        setError(e instanceof Error ? e.message : "Could not read the document.");
+        setError(errorText(e, "Could not read the document."));
         setStep("upload");
       }
     },
-    [className, exam.maxMarks, students, subjectName],
+    [className, exam.maxMarks, students, subjectName, errorText, t],
   );
 
   function downloadTemplate() {
@@ -219,41 +222,39 @@ export function ResultsImportDialog({
       setError("");
       setCsvNotes([]);
       if (!/\.csv$/i.test(file.name) && file.type !== "text/csv") {
-        setError("Upload a CSV file (ends with .csv).");
+        setError(t("Upload a CSV file (ends with .csv)."));
         return;
       }
       if (file.size > IMPORT_MAX_BYTES) {
-        setError("The CSV is too large. Use one under 6 MB.");
+        setError(t("The CSV is too large. Use one under 6 MB."));
         return;
       }
       let text: string;
       try {
         text = await file.text();
       } catch {
-        setError("The file could not be read.");
+        setError(t("The file could not be read."));
         return;
       }
       const parsed = parseMarksCSV(text, subjectName);
       if (parsed.rows.length === 0) {
         setError(
           parsed.errors[0] ??
-            "No marks were found in this file. Fill in the marks column and try again.",
+            t("No marks were found in this file. Fill in the marks column and try again."),
         );
         return;
       }
       const notes = [...parsed.errors];
       if (parsed.skippedEmpty > 0)
         notes.push(
-          `${parsed.skippedEmpty} row${parsed.skippedEmpty === 1 ? "" : "s"} had no marks and ${
-            parsed.skippedEmpty === 1 ? "was" : "were"
-          } skipped.`,
+          t("{count} row(s) had no marks and were skipped.", { count: parsed.skippedEmpty }),
         );
       setCsvNotes(notes);
       setCsvName(file.name);
       setRows(buildRows(parsed.rows, students, uid));
       setStep("review");
     },
-    [students, subjectName],
+    [students, subjectName, t],
   );
 
   function onDrop(e: DragEvent) {
@@ -277,12 +278,12 @@ export function ResultsImportDialog({
     try {
       toSave = marksToSave(rows, issues);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Fix the rows marked in red first.");
+      toast.error(errorText(e, "Fix the rows marked in red first."));
       return;
     }
     const count = Object.keys(toSave).length;
     if (count === 0) {
-      toast.error("There are no marks to save.");
+      toast.error(t("There are no marks to save."));
       return;
     }
     update((x) => ({
@@ -291,7 +292,7 @@ export function ResultsImportDialog({
         e.id === exam.id ? { ...e, marks: { ...e.marks, ...toSave } } : e,
       ),
     }));
-    toast.success(`${count} mark${count === 1 ? "" : "s"} saved from the imported sheet`);
+    toast.success(t("{count} mark(s) saved from the imported sheet", { count }));
     onOpenChange(false);
   }
 
@@ -302,48 +303,49 @@ export function ResultsImportDialog({
       <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-5xl">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Sparkles className="size-5 text-primary" /> Import results
+            <Sparkles className="size-5 text-primary" /> {t("Import results")}
           </DialogTitle>
           <DialogDescription>
-            {exam.name} · {subjectName} · {className} · out of {exam.maxMarks}
+            {exam.name} · {subjectName} · {className} · {t("out of {max}", { max: exam.maxMarks })}
           </DialogDescription>
         </DialogHeader>
 
         {step === "upload" && (
           <div className="space-y-3">
-            <div className="flex flex-wrap gap-2" role="tablist" aria-label="Import method">
+            <div className="flex flex-wrap gap-2" role="tablist" aria-label={t("Import method")}>
               <Button
                 type="button"
                 variant={mode === "csv" ? "default" : "outline"}
                 onClick={() => setMode("csv")}
               >
-                <FileSpreadsheet /> CSV file
+                <FileSpreadsheet /> {t("CSV file")}
               </Button>
               <Button
                 type="button"
                 variant={mode === "photo" ? "default" : "outline"}
                 onClick={() => setMode("photo")}
               >
-                <Sparkles /> Photo (OCR)
+                <Sparkles /> {t("Photo (OCR)")}
               </Button>
             </div>
             {mode === "csv" ? (
               <div className="flex flex-col items-start gap-3 rounded-xl border px-4 py-6">
                 <FileSpreadsheet className="size-8 text-muted-foreground" />
                 <div>
-                  <p className="font-semibold">Upload a CSV file with the marks</p>
+                  <p className="font-semibold">{t("Upload a CSV file with the marks")}</p>
                   <p className="text-sm text-muted-foreground">
-                    Download the template — every student in {className} is already listed. Fill in
-                    the marks column, save the file, and upload it here. No API key needed, and the
-                    marks are exact.
+                    {t(
+                      "Download the template — every student in {className} is already listed. Fill in the marks column, save the file, and upload it here. No API key needed, and the marks are exact.",
+                      { className },
+                    )}
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <Button type="button" variant="outline" onClick={downloadTemplate}>
-                    <Download /> Download CSV template
+                    <Download /> {t("Download CSV template")}
                   </Button>
                   <Button type="button" onClick={() => csvInput.current?.click()}>
-                    <FileText /> Choose CSV file
+                    <FileText /> {t("Choose CSV file")}
                   </Button>
                   <input
                     ref={csvInput}
@@ -357,7 +359,9 @@ export function ResultsImportDialog({
                   />
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  Columns: admissionNo, name, marks. Rows with an empty marks cell are skipped.
+                  {t(
+                    "Columns: admissionNo, name, marks. Rows with an empty marks cell are skipped.",
+                  )}
                 </p>
               </div>
             ) : (
@@ -375,13 +379,13 @@ export function ResultsImportDialog({
               >
                 <Upload className="size-8 text-muted-foreground" />
                 <div>
-                  <p className="font-semibold">Drag and drop the result sheet here</p>
+                  <p className="font-semibold">{t("Drag and drop the result sheet here")}</p>
                   <p className="text-sm text-muted-foreground">
-                    JPG, PNG or PDF · up to 6 MB. A straight, well-lit photo works best.
+                    {t("JPG, PNG or PDF · up to 6 MB. A straight, well-lit photo works best.")}
                   </p>
                 </div>
                 <Button type="button" onClick={() => fileInput.current?.click()}>
-                  <FileText /> Choose file
+                  <FileText /> {t("Choose file")}
                 </Button>
                 <input
                   ref={fileInput}
@@ -402,8 +406,12 @@ export function ResultsImportDialog({
             )}
             <p className="text-xs text-muted-foreground">
               {mode === "csv"
-                ? "Marks come straight from your file — no automatic reading. Nothing is saved until you review and confirm the marks."
-                : "The sheet is read automatically (OCR) and nothing is saved until you review and confirm the marks."}
+                ? t(
+                    "Marks come straight from your file — no automatic reading. Nothing is saved until you review and confirm the marks.",
+                  )
+                : t(
+                    "The sheet is read automatically (OCR) and nothing is saved until you review and confirm the marks.",
+                  )}
             </p>
           </div>
         )}
@@ -411,22 +419,26 @@ export function ResultsImportDialog({
         {step === "reading" && (
           <div className="flex flex-col items-center gap-3 py-14 text-center">
             <Loader2 className="size-8 animate-spin text-primary" />
-            <p className="font-semibold">Reading the result sheet…</p>
-            <p className="text-sm text-muted-foreground">This can take up to a minute.</p>
+            <p className="font-semibold">{t("Reading the result sheet…")}</p>
+            <p className="text-sm text-muted-foreground">{t("This can take up to a minute.")}</p>
           </div>
         )}
 
         {step === "review" && (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-2 text-sm">
-              <span className="font-semibold">{summary.total} rows read</span>
+              <span className="font-semibold">
+                {t("{count} rows read", { count: summary.total })}
+              </span>
               <span className="text-muted-foreground">·</span>
-              <span className="text-emerald-700">{summary.ready} ready</span>
+              <span className="text-emerald-700">
+                {t("{count} ready", { count: summary.ready })}
+              </span>
               {summary.errors > 0 && (
                 <>
                   <span className="text-muted-foreground">·</span>
                   <span className="font-semibold text-destructive">
-                    {summary.errors} need fixing
+                    {t("{count} need fixing", { count: summary.errors })}
                   </span>
                 </>
               )}
@@ -434,16 +446,16 @@ export function ResultsImportDialog({
                 <>
                   <span className="text-muted-foreground">·</span>
                   <span className="font-semibold text-destructive">
-                    {summary.unmatched} unmatched
+                    {t("{count} unmatched", { count: summary.unmatched })}
                   </span>
                 </>
               )}
             </div>
             {mode === "csv" ? (
               <Notice tone="info">
-                Check every mark before saving. Nothing is saved until you confirm below.
+                {t("Check every mark before saving. Nothing is saved until you confirm below.")}
                 {csvNotes.length > 0 && (
-                  <ul className="mt-1 list-disc pl-4">
+                  <ul className="mt-1 list-disc ps-4">
                     {csvNotes.map((n, i) => (
                       <li key={i}>{n}</li>
                     ))}
@@ -452,8 +464,9 @@ export function ResultsImportDialog({
               </Notice>
             ) : (
               <Notice tone="warning">
-                Automatic reading can misread handwriting. Check every mark against the document
-                before saving.
+                {t(
+                  "Automatic reading can misread handwriting. Check every mark against the document before saving.",
+                )}
               </Notice>
             )}
 
@@ -467,7 +480,7 @@ export function ResultsImportDialog({
                     className="mb-2 lg:hidden"
                     onClick={() => setShowPreview((v) => !v)}
                   >
-                    <FileText /> {showPreview ? "Hide document" : "Show document"}
+                    <FileText /> {showPreview ? t("Hide document") : t("Show document")}
                   </Button>
                   <div
                     className={cn(
@@ -480,7 +493,7 @@ export function ResultsImportDialog({
                     </p>
                     {prepared.isPdf ? (
                       <iframe
-                        title="Uploaded result sheet"
+                        title={t("Uploaded result sheet")}
                         src={prepared.previewUrl}
                         className="h-[60vh] w-full"
                       />
@@ -488,7 +501,7 @@ export function ResultsImportDialog({
                       <div className="max-h-[60vh] overflow-auto">
                         <img
                           src={prepared.previewUrl}
-                          alt="Uploaded result sheet"
+                          alt={t("Uploaded result sheet")}
                           className="w-full"
                         />
                       </div>
@@ -498,11 +511,11 @@ export function ResultsImportDialog({
               ) : (
                 <div className="rounded-lg border bg-muted/30 p-3 text-sm lg:sticky lg:top-0">
                   <p className="font-semibold">
-                    <FileSpreadsheet className="mr-1 inline size-4" />
-                    {csvName ?? "CSV file"}
+                    <FileSpreadsheet className="me-1 inline size-4" />
+                    {csvName ?? t("CSV file")}
                   </p>
                   <p className="mt-1 text-muted-foreground">
-                    Marks typed by the teacher — no automatic reading.
+                    {t("Marks typed by the teacher — no automatic reading.")}
                   </p>
                 </div>
               )}
@@ -514,16 +527,16 @@ export function ResultsImportDialog({
                     checked={onlyProblems}
                     onChange={(e) => setOnlyProblems(e.target.checked)}
                   />
-                  Show only rows that need attention
+                  {t("Show only rows that need attention")}
                 </label>
                 <TableWrap>
                   <thead>
                     <tr>
                       <th>#</th>
-                      <th>On the sheet</th>
-                      <th>Student in system</th>
-                      <th>Marks</th>
-                      <th>Check</th>
+                      <th>{t("On the sheet")}</th>
+                      <th>{t("Student in system")}</th>
+                      <th>{t("Marks")}</th>
+                      <th>{t("Check")}</th>
                       <th />
                     </tr>
                   </thead>
@@ -545,15 +558,15 @@ export function ResultsImportDialog({
                             <div className="grid gap-1">
                               <Input
                                 className="h-8 min-w-36"
-                                aria-label={`Name on row ${index}`}
-                                placeholder="Name"
+                                aria-label={t("Name on row {index}", { index })}
+                                placeholder={t("Name")}
                                 value={r.name}
                                 onChange={(e) => patch(r.key, { name: e.target.value }, true)}
                               />
                               <Input
                                 className="h-8 w-28"
-                                aria-label={`Student ID on row ${index}`}
-                                placeholder="ID"
+                                aria-label={t("Student ID on row {index}", { index })}
+                                placeholder={t("ID")}
                                 value={r.studentId}
                                 onChange={(e) => patch(r.key, { studentId: e.target.value }, true)}
                               />
@@ -562,7 +575,7 @@ export function ResultsImportDialog({
                           <td>
                             <NativeSelect
                               className={cn("h-9 min-w-40", !r.matchedId && "border-destructive")}
-                              aria-label={`Student for row ${index}`}
+                              aria-label={t("Student for row {index}", { index })}
                               value={r.matchedId ?? ""}
                               onChange={(e) =>
                                 patch(r.key, {
@@ -572,7 +585,7 @@ export function ResultsImportDialog({
                                 })
                               }
                             >
-                              <option value="">— Choose student —</option>
+                              <option value="">{t("— Choose student —")}</option>
                               {students.map((s) => (
                                 <option key={s.id} value={s.id}>
                                   {s.fullName} ({s.admissionNo})
@@ -584,7 +597,7 @@ export function ResultsImportDialog({
                             <Input
                               className="h-9 w-20"
                               inputMode="decimal"
-                              aria-label={`Marks for row ${index}`}
+                              aria-label={t("Marks for row {index}", { index })}
                               value={r.marks}
                               onChange={(e) => patch(r.key, { marks: e.target.value })}
                             />
@@ -592,7 +605,7 @@ export function ResultsImportDialog({
                           <td className="min-w-40 text-xs">
                             {list.length === 0 ? (
                               <span className="inline-flex items-center gap-1 text-emerald-700">
-                                <CheckCircle2 className="size-4" /> Ready
+                                <CheckCircle2 className="size-4" /> {t("Ready")}
                               </span>
                             ) : (
                               <ul className="space-y-0.5">
@@ -619,7 +632,7 @@ export function ResultsImportDialog({
                               size="icon"
                               variant="ghost"
                               className="text-destructive"
-                              aria-label={`Remove row ${index}`}
+                              aria-label={t("Remove row {index}", { index })}
                               onClick={() => setRows((l) => l.filter((x) => x.key !== r.key))}
                             >
                               <Trash2 />
@@ -632,14 +645,15 @@ export function ResultsImportDialog({
                 </TableWrap>
                 {visible.length === 0 && (
                   <p className="py-4 text-center text-sm text-muted-foreground">
-                    {rows.length === 0 ? "All rows were removed." : "No rows need attention."}
+                    {rows.length === 0 ? t("All rows were removed.") : t("No rows need attention.")}
                   </p>
                 )}
                 {notOnSheet > 0 && rows.length > 0 && (
                   <p className="text-xs text-muted-foreground">
-                    {notOnSheet} student{notOnSheet === 1 ? "" : "s"} in this class{" "}
-                    {notOnSheet === 1 ? "is" : "are"} not on the sheet; their marks stay as they
-                    are.
+                    {t(
+                      "{count} student(s) in this class are not on the sheet; their marks stay as they are.",
+                      { count: notOnSheet },
+                    )}
                   </p>
                 )}
               </div>
@@ -657,18 +671,18 @@ export function ResultsImportDialog({
                   setStep("upload");
                 }}
               >
-                <ArrowLeft /> Choose another file
+                <ArrowLeft className="rtl:-scale-x-100" /> {t("Choose another file")}
               </Button>
               <div className="flex gap-2">
                 <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-                  Cancel
+                  {t("Cancel")}
                 </Button>
                 <Button
                   type="button"
                   onClick={save}
                   disabled={rows.length === 0 || summary.errors > 0}
                 >
-                  Save Results ({summary.ready})
+                  {t("Save Results ({count})", { count: summary.ready })}
                 </Button>
               </div>
             </div>

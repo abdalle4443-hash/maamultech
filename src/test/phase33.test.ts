@@ -232,10 +232,9 @@ describe("Phase 33 parent view isolation", () => {
     expect(view.latestSubcis).toEqual({ date: "2027-01-02", portion: "Al-Mulk 1-10", knew: true });
   });
 
-  it("quran not-known parent message is the exact Somali wording", () => {
-    expect(QURAN_NOT_KNOWN_MESSAGE).toContain(
-      "Waalid, ardaygaagii maanta ma uusan garan casharkiisii",
-    );
+  it("Phase 37: quran not-known parent message is Arabic (madrasa is Arabic only)", () => {
+    expect(QURAN_NOT_KNOWN_MESSAGE).toContain("ولي الأمر، لم يعرف طفلك درس القرآن اليوم");
+    expect(QURAN_NOT_KNOWN_MESSAGE).not.toMatch(/[A-Za-z]/);
   });
 });
 

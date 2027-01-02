@@ -64,6 +64,7 @@ function ReportsPage() {
 }
 
 function PeriodReport({ mode }: { mode: "day" | "month" }) {
+  const t = useT();
   const s = useAppState();
   const [day, setDay] = useState(todayISO());
   const [month, setMonth] = useState(todayISO().slice(0, 7));
@@ -108,27 +109,27 @@ function PeriodReport({ mode }: { mode: "day" | "month" }) {
         <Kpi label="Invoices issued" value={String(invoices.length)} />
         <Kpi label="Invoiced amount" value={money(invoiced)} />
       </div>
-      <h3 className="mt-5 mb-2 font-bold">By payment method</h3>
+      <h3 className="mt-5 mb-2 font-bold">{t("By payment method")}</h3>
       <TableWrap>
         <thead>
           <tr>
-            <th>Method</th>
-            <th className="text-right">Count</th>
-            <th className="text-right">Amount</th>
+            <th>{t("Method")}</th>
+            <th className="text-end">{t("Count")}</th>
+            <th className="text-end">{t("Amount")}</th>
           </tr>
         </thead>
         <tbody>
           {byMethod.map((r) => (
             <tr key={r.m}>
-              <td>{r.m}</td>
-              <td className="text-right">{r.n}</td>
-              <td className="text-right font-semibold">{money(r.total)}</td>
+              <td>{t(r.m)}</td>
+              <td className="text-end">{r.n}</td>
+              <td className="text-end font-semibold">{money(r.total)}</td>
             </tr>
           ))}
           <tr className="font-extrabold">
-            <td>Total</td>
-            <td className="text-right">{payments.length}</td>
-            <td className="text-right">{money(collected)}</td>
+            <td>{t("Total")}</td>
+            <td className="text-end">{payments.length}</td>
+            <td className="text-end">{money(collected)}</td>
           </tr>
         </tbody>
       </TableWrap>
@@ -137,18 +138,19 @@ function PeriodReport({ mode }: { mode: "day" | "month" }) {
 }
 
 function SalesSummary() {
+  const t = useT();
   const s = useAppState();
   const byItem = useMemo(() => {
     const map = new Map<string, { qty: number; amount: number }>();
     s.invoices.forEach((inv) =>
       inv.lines.forEach((l) => {
-        const k = l.description || "Untitled";
+        const k = l.description || t("Untitled");
         const cur = map.get(k) ?? { qty: 0, amount: 0 };
         map.set(k, { qty: cur.qty + l.quantity, amount: round2(cur.amount + lineAmount(l)) });
       }),
     );
     return [...map.entries()].sort((a, b) => b[1].amount - a[1].amount);
-  }, [s.invoices]);
+  }, [s.invoices, t]);
   const byClass = s.classes.map((c) => {
     const ids = new Set(s.students.filter((st) => st.classId === c.id).map((st) => st.id));
     const invs = s.invoices.filter((i) => ids.has(i.studentId));
@@ -162,24 +164,24 @@ function SalesSummary() {
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <Card>
-        <CardTitle>By service / item (before discount and tax)</CardTitle>
+        <CardTitle>{t("By service / item (before discount and tax)")}</CardTitle>
         {byItem.length === 0 ? (
-          <EmptyState>No invoices yet.</EmptyState>
+          <EmptyState>{t("No invoices yet.")}</EmptyState>
         ) : (
           <TableWrap>
             <thead>
               <tr>
-                <th>Item</th>
-                <th className="text-right">Qty</th>
-                <th className="text-right">Amount</th>
+                <th>{t("Item")}</th>
+                <th className="text-end">{t("Qty")}</th>
+                <th className="text-end">{t("Amount")}</th>
               </tr>
             </thead>
             <tbody>
               {byItem.map(([k, v]) => (
                 <tr key={k}>
                   <td>{k}</td>
-                  <td className="text-right">{v.qty}</td>
-                  <td className="text-right font-semibold">{money(v.amount)}</td>
+                  <td className="text-end">{v.qty}</td>
+                  <td className="text-end font-semibold">{money(v.amount)}</td>
                 </tr>
               ))}
             </tbody>
@@ -187,21 +189,21 @@ function SalesSummary() {
         )}
       </Card>
       <Card>
-        <CardTitle>By class (invoice totals)</CardTitle>
+        <CardTitle>{t("By class (invoice totals)")}</CardTitle>
         <TableWrap>
           <thead>
             <tr>
-              <th>Class</th>
-              <th className="text-right">Invoices</th>
-              <th className="text-right">Total</th>
+              <th>{t("Class")}</th>
+              <th className="text-end">{t("Invoices")}</th>
+              <th className="text-end">{t("Total")}</th>
             </tr>
           </thead>
           <tbody>
             {byClass.map((r) => (
               <tr key={r.c.id}>
                 <td>{r.c.name}</td>
-                <td className="text-right">{r.n}</td>
-                <td className="text-right font-semibold">{money(r.total)}</td>
+                <td className="text-end">{r.n}</td>
+                <td className="text-end font-semibold">{money(r.total)}</td>
               </tr>
             ))}
           </tbody>
@@ -212,6 +214,7 @@ function SalesSummary() {
 }
 
 function PaymentsDetail() {
+  const t = useT();
   const s = useAppState();
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -243,26 +246,28 @@ function PaymentsDetail() {
         </Field>
         <Field label="Method">
           <NativeSelect value={method} onChange={(e) => setMethod(e.target.value)}>
-            <option value="">All</option>
+            <option value="">{t("All")}</option>
             {PAYMENT_METHODS.map((m) => (
-              <option key={m}>{m}</option>
+              <option key={m} value={m}>
+                {t(m)}
+              </option>
             ))}
           </NativeSelect>
         </Field>
       </div>
       {rows.length === 0 ? (
-        <EmptyState>No payments in this range.</EmptyState>
+        <EmptyState>{t("No payments in this range.")}</EmptyState>
       ) : (
         <TableWrap>
           <thead>
             <tr>
-              <th>Date</th>
-              <th>No.</th>
-              <th>Student</th>
-              <th className="hidden sm:table-cell">Invoice</th>
-              <th>Method</th>
-              <th className="hidden sm:table-cell">Ref</th>
-              <th className="text-right">Amount</th>
+              <th>{t("Date")}</th>
+              <th>{t("No.")}</th>
+              <th>{t("Student")}</th>
+              <th className="hidden sm:table-cell">{t("Invoice")}</th>
+              <th>{t("Method")}</th>
+              <th className="hidden sm:table-cell">{t("Ref")}</th>
+              <th className="text-end">{t("Amount")}</th>
             </tr>
           </thead>
           <tbody>
@@ -274,9 +279,9 @@ function PaymentsDetail() {
                   <td>{p.number}</td>
                   <td>{name}</td>
                   <td className="hidden sm:table-cell">{inv?.number ?? "—"}</td>
-                  <td>{p.method}</td>
+                  <td>{t(p.method)}</td>
                   <td className="hidden sm:table-cell">{p.reference || "—"}</td>
-                  <td className="text-right font-semibold">{money(p.amount)}</td>
+                  <td className="text-end font-semibold">{money(p.amount)}</td>
                 </tr>
               );
             })}
@@ -285,7 +290,7 @@ function PaymentsDetail() {
               <td className="hidden sm:table-cell" />
               <td />
               <td className="hidden sm:table-cell" />
-              <td className="text-right">{money(total)}</td>
+              <td className="text-end">{money(total)}</td>
             </tr>
           </tbody>
         </TableWrap>
