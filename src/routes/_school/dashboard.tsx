@@ -7,6 +7,7 @@ import { assignmentsDueForStudent } from "@/lib/assignments";
 import { schoolTop10 } from "@/lib/report-card";
 import { newestExamSetName } from "@/lib/visual-reports";
 import { AiReportSection } from "@/components/school/ai-report";
+import { LiiskaCasSection } from "@/components/school/LiiskaCas";
 import { Card, CardTitle, EmptyState } from "@/components/school/ui";
 import { Button } from "@/components/ui/button";
 import { formatDate, money, todayISO } from "@/lib/format";
@@ -43,6 +44,7 @@ function Dashboard() {
           "quraanka",
           "attendance",
           "subcis",
+          "xifdi",
           "exams",
           "messages",
           "timetable",
@@ -325,6 +327,8 @@ function Dashboard() {
           />
         )}
       </section>
+
+      {orgType === "madrasa" && showAttendance && <LiiskaCasSection />}
 
       <section>
         <h2 className="mb-3 text-sm font-bold uppercase tracking-wide text-muted-foreground">

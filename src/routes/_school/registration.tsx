@@ -21,13 +21,19 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Input } from "@/components/ui/input";
 import { downloadFile, uploadFile } from "@/lib/backend";
 import { studentWarning } from "@/lib/attendance-depth";
-import { uid } from "@/lib/format";
+import { todayISO, uid } from "@/lib/format";
 import { pageHead } from "@/lib/head";
-import { useT } from "@/lib/i18n";
+import { useLanguage, useT } from "@/lib/i18n";
 import { isStudentActive } from "@/lib/report-card";
 import { compareStudentsByAdmissionNo, issueNumber } from "@/lib/school";
 import { update, useAppState, useSession } from "@/lib/store";
-import { normalizeOrgType } from "@/lib/madrasa";
+import {
+  applyXifdiUpdate,
+  normalizeOrgType,
+  studentXifdiJuz,
+  xifdiBracketForJuz,
+  xifdiBracketLabel,
+} from "@/lib/madrasa";
 import { cn } from "@/lib/utils";
 import {
   GENDERS,
@@ -488,6 +494,9 @@ function StudentDetail({
 }) {
   const t = useT();
   const s = useAppState();
+  const session = useSession();
+  const { lang } = useLanguage();
+  const isMadrasa = normalizeOrgType(session?.orgType) === "madrasa";
   const [uploading, setUploading] = useState(false);
   const photoSrc = useStudentPhoto(student.photoFileId);
   const active = isStudentActive(student);
@@ -556,6 +565,15 @@ function StudentDetail({
     [t("Boarding"), student.boarding ? t("Yes") : t("No")],
     [t("Employee sponsored"), student.employeeSponsored ? t("Yes") : t("No")],
     [t("Status"), active ? t("Active") : t("Inactive")],
+    ...(isMadrasa
+      ? ([
+          [t("Current surah"), student.currentSurah || "—"],
+          [
+            t("Juz memorised (xifdi)"),
+            `${t("{juz} of 30 juz", { juz: studentXifdiJuz(student, s.xifdiRecords) })} · ${xifdiBracketLabel(xifdiBracketForJuz(studentXifdiJuz(student, s.xifdiRecords)), lang)}`,
+          ],
+        ] as [string, string][])
+      : []),
   ];
 
   return (
@@ -630,6 +648,7 @@ function StudentForm({ student, onDone }: { student: Student | null; onDone: () 
     phone: student?.phone ?? "",
     address: student?.address ?? "",
     currentSurah: student?.currentSurah ?? "",
+    xifdiJuz: String(student ? studentXifdiJuz(student, s.xifdiRecords) : 0),
   });
   const [error, setError] = useState("");
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((p) => ({ ...p, [k]: v }));
@@ -639,6 +658,11 @@ function StudentForm({ student, onDone }: { student: Student | null; onDone: () 
     e.preventDefault();
     if (!f.fullName.trim() || !f.classId || !f.guardianName.trim() || !f.phone.trim()) {
       setError("Full name, class, guardian name and phone are required.");
+      return;
+    }
+    const xifdiJuz = Number(f.xifdiJuz);
+    if (isMadrasa && (!Number.isInteger(xifdiJuz) || xifdiJuz < 0 || xifdiJuz > 30)) {
+      setError(t("Enter a whole number from 0 to 30 for the memorised juz."));
       return;
     }
     const data = {
@@ -655,11 +679,27 @@ function StudentForm({ student, onDone }: { student: Student | null; onDone: () 
       // Madrasa form has no address (Phase 33); keep any old value.
       address: isMadrasa ? (student?.address ?? "") : f.address.trim(),
       currentSurah: f.currentSurah.trim(),
+      // Phase 35 madrasa xifdi starting value; a school keeps any old value.
+      ...(isMadrasa
+        ? { xifdiJuz }
+        : student?.xifdiJuz !== undefined
+          ? { xifdiJuz: student.xifdiJuz }
+          : {}),
     };
     if (student) {
+      const juzChanged = isMadrasa && xifdiJuz !== studentXifdiJuz(student, s.xifdiRecords);
       update((x) => ({
         ...x,
         students: x.students.map((y) => (y.id === student.id ? { ...y, ...data } : y)),
+        xifdiRecords: juzChanged
+          ? applyXifdiUpdate(x.xifdiRecords, {
+              id: uid(),
+              student: { id: student.id, classId: f.classId },
+              juz: xifdiJuz,
+              date: todayISO(),
+              createdAt: new Date().toISOString(),
+            })
+          : x.xifdiRecords,
       }));
       toast.success("Student updated");
     } else {
@@ -786,14 +826,29 @@ function StudentForm({ student, onDone }: { student: Student | null; onDone: () 
         />
       </Field>
       {isMadrasa ? (
-        <Field label={t("Current surah")} className="sm:col-span-2">
-          <Input
-            className="h-10"
-            value={f.currentSurah}
-            onChange={(e) => set("currentSurah", e.target.value)}
-            placeholder={t("e.g. Al-Mulk")}
-          />
-        </Field>
+        <>
+          <Field label={t("Current surah")}>
+            <Input
+              className="h-10"
+              value={f.currentSurah}
+              onChange={(e) => set("currentSurah", e.target.value)}
+              placeholder={t("e.g. Al-Mulk")}
+            />
+          </Field>
+          <Field label={t("Juz memorised (xifdi)")}>
+            <Input
+              className="h-10"
+              type="number"
+              min={0}
+              max={30}
+              step={1}
+              inputMode="numeric"
+              value={f.xifdiJuz}
+              onChange={(e) => set("xifdiJuz", e.target.value)}
+              placeholder={t("Juz memorised, 0 to 30")}
+            />
+          </Field>
+        </>
       ) : (
         <Field label="Address" className="sm:col-span-2">
           <Input
