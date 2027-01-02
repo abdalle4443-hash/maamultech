@@ -1665,7 +1665,7 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
   "{count} users": { so: "{count} isticmaale", ar: "{count} مستخدمين" },
   Locked: { so: "Waa la xiray", ar: "مقفل" },
   Lock: { so: "Xir", ar: "قفل" },
-  Unlock: { so: "Fur", ar: "فتح القفل" },
+  Unlock: { so: "Fur", ar: "إلغاء القفل" },
   Enter: { so: "Gal", ar: "دخول" },
   "Lock {name}? Locked schools cannot sign in.": {
     so: "Ma xireysaa {name}? Dugsiyada la xiray ma gali karaan.",
@@ -2151,6 +2151,44 @@ export const TRANSLATIONS: Record<string, { so: string; ar: string }> = {
     so: "Isticmaalaha lama saari karin.",
     ar: "تعذّرت إزالة المستخدم.",
   },
+  // ---- Phase 38: user lock + auto-deactivate absent students ----
+  "Lock user": { so: "Xir isticmaalaha", ar: "قفل المستخدم" },
+  "Unlock user": { so: "Fur isticmaalaha", ar: "إلغاء قفل المستخدم" },
+  "Lock {{name}}?": { so: "{{name}} ma xireysaa?", ar: "هل تريد قفل {{name}}؟" },
+  "Unlock {{name}}?": { so: "{{name}} ma fureysaa?", ar: "هل تريد إلغاء قفل {{name}}؟" },
+  "They will lose access to this school at once and cannot sign in to it until you unlock them. Their data is kept, and other schools are not affected.":
+    {
+      so: "Isla markiiba wuu ka go'ayaa dugsigan, mana gali karo ilaa aad furto. Xogtiisu waa haraysaa, dugsiyada kalena waxba kama gaaraan.",
+      ar: "سيفقد الوصول إلى هذه المدرسة فوراً ولن يتمكن من تسجيل الدخول إليها حتى تلغي القفل. تبقى بياناته، ولا تتأثر المدارس الأخرى.",
+    },
+  "They will be able to sign in to this school again.": {
+    so: "Mar kale ayuu gali karaa dugsigan.",
+    ar: "سيتمكن من تسجيل الدخول إلى هذه المدرسة مرة أخرى.",
+  },
+  "{{name}} was locked.": { so: "{{name}} waa la xiray.", ar: "تم قفل {{name}}." },
+  "{{name}} was unlocked.": { so: "{{name}} waa la furay.", ar: "تم إلغاء قفل {{name}}." },
+  "Could not lock the user.": {
+    so: "Isticmaalaha lama xiri karin.",
+    ar: "تعذّر قفل المستخدم.",
+  },
+  "Could not unlock the user.": {
+    so: "Isticmaalaha lama furi karin.",
+    ar: "تعذّر إلغاء قفل المستخدم.",
+  },
+  "Your account is locked for this school. Contact the school administrator to unlock it.": {
+    so: "Akoonkaaga waa laga xiray dugsigan. La xiriir maamulaha dugsiga si uu kuu furo.",
+    ar: "حسابك مقفل في هذه المدرسة. تواصل مع مدير المدرسة لإلغاء القفل.",
+  },
+  Deactivated: { so: "Waa la demiyay", ar: "غير نشط" },
+  "{name} was deactivated after 3 weeks absent. An admin can reactivate them.": {
+    so: "{name} waa la demiyay 3 toddobaad oo uu maqnaa kadib. Maamuluhu wuu dib u daayi karaa.",
+    ar: "تم تعطيل {name} بعد غياب 3 أسابيع. يمكن للمدير إعادة تفعيله.",
+  },
+  "{count} student(s) were deactivated after 3 weeks absent. They are out of attendance lists and new batch invoices; history is kept.":
+    {
+      so: "{count} arday waa la demiyay 3 toddobaad oo ay maqnaayeen kadib. Kuma jiraan liisaska xaadiriska iyo qaansheegyada cusub; taariikhdoodu waa haraysaa.",
+      ar: "تم تعطيل {count} طالب بعد غياب 3 أسابيع. هم خارج قوائم الحضور والفواتير الجماعية الجديدة؛ يبقى السجل محفوظاً.",
+    },
   "Reset password": { so: "Dib u deji password-ka", ar: "إعادة تعيين كلمة المرور" },
   "Reset password for {{name}}": {
     so: "Dib u deji password-ka {{name}}",

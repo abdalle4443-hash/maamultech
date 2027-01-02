@@ -44,6 +44,7 @@ import {
   postgresAdminResetPassword,
   postgresCurrentSession,
   postgresRemoveSchoolUser,
+  postgresSetSchoolUserLock,
   postgresUploadFile,
   postgresQueueAbsenceSms,
   postgresQueueExamSms,
@@ -353,6 +354,13 @@ export async function adminResetPassword(userId: string, newPassword: string) {
  *  is kept and can be re-invited). School/super admin only, server-checked. */
 export async function removeSchoolUser(userId: string, schoolId?: string) {
   return postgresRemoveSchoolUser({ data: { userId, schoolId } });
+}
+
+/** Phase 38: lock/unlock a user in this school only (membership-level).
+ *  Locked: cannot sign in to this school, existing session loses it at
+ *  once; data and other schools untouched. School/super admin only. */
+export async function setSchoolUserLock(userId: string, locked: boolean, schoolId?: string) {
+  return postgresSetSchoolUserLock({ data: { userId, schoolId, locked } });
 }
 
 /** Phase 7 (item 6): real file uploads — bytes go to the server disk. */

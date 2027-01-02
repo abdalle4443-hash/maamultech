@@ -93,8 +93,11 @@ export function planCombinedFeeBatch(
   const schoolPrice = opts.schoolPrice ?? schoolService.defaultPrice;
   const busPrice = opts.busPrice ?? busService.defaultPrice;
   const onBus = busStudents(s, bus.id);
+  // Phase 38: deactivated/inactive students get no new batch invoices.
   const eligible = onBus.filter(
-    (st) => !(skipFull && (st.scholarship === "Full" || st.scholarship === "Free")),
+    (st) =>
+      st.isActive !== false &&
+      !(skipFull && (st.scholarship === "Full" || st.scholarship === "Free")),
   );
   const duplicates = alreadyInvoicedAny(
     s.invoices,
@@ -110,5 +113,15 @@ export function planCombinedFeeBatch(
       0,
     ),
   );
-  return { bus, schoolService, busService, targets, duplicates, schoolPrice, busPrice, unitPrice, total };
+  return {
+    bus,
+    schoolService,
+    busService,
+    targets,
+    duplicates,
+    schoolPrice,
+    busPrice,
+    unitPrice,
+    total,
+  };
 }

@@ -138,6 +138,49 @@ export function validateRemoveUser(input: RemoveUserGuardInput): string | null {
   return null;
 }
 
+export interface LockUserGuardInput {
+  callerId: string;
+  callerRole: string | null;
+  callerPlatformRole: string | null;
+  targetId: string;
+  targetRole: string | null;
+  targetPlatformRole: string | null;
+  /** True when locking, false when unlocking. */
+  locked: boolean;
+  /** Active, unlocked school_admin memberships, including the target. */
+  usableSchoolAdminCount: number;
+}
+
+/**
+ * Phase 38: DB-free guards for locking/unlocking a user in one school
+ * (membership-level: other schools are untouched). Returns an error
+ * message, or null when allowed. Only a school_admin (or the platform
+ * super admin) may lock or unlock — never a teacher/cashier. Locking
+ * additionally refuses: yourself, the platform super admin (whoever asks),
+ * and the school's last usable administrator (locking them would leave
+ * nobody able to sign in and unlock anyone). Unlocking only restores
+ * access, so those three refusals do not apply to it.
+ */
+export function validateLockUser(input: LockUserGuardInput): string | null {
+  const callerIsSuper = input.callerPlatformRole === "super_admin";
+  if (!callerIsSuper && input.callerRole !== "school_admin") {
+    return input.locked
+      ? "You do not have permission to lock users."
+      : "You do not have permission to unlock users.";
+  }
+  if (!input.locked) return null;
+  if (input.callerId === input.targetId) {
+    return "You cannot lock yourself.";
+  }
+  if (input.targetPlatformRole === "super_admin") {
+    return "You do not have permission to lock this user.";
+  }
+  if (input.targetRole === "school_admin" && input.usableSchoolAdminCount <= 1) {
+    return "This is the school's last administrator and cannot be locked.";
+  }
+  return null;
+}
+
 /** Phase 30: mobile-money notifications, payees and reports are finance —
  *  school_admin + cashier only. Teachers never see them. */
 export function canUseFinance(role: string | null | undefined): boolean {
